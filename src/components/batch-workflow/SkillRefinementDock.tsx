@@ -1023,7 +1023,7 @@ export function SkillRefinementDock({
             value={feedback}
             onChange={(event) => setFeedback(event.target.value)}
             placeholder={hasQuotedSnippet && quotedSnippet
-              ? `已引用「${quotedSnippet.label}」，可直接点击下方「✦ AI 优化 Skill 并试跑」，或在此补充更具体的调优要求…`
+              ? `已引用「${quotedSnippet.label}」，可直接点击下方「AI 优化 Skill 并试跑」，或在此补充更具体的调优要求…`
               : `告诉 AI 哪里不够理想，例如：「${stageChips.slice(0, 2).join('，')}，输出再克制一点不要出现口号感」`}
           />
           <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
@@ -1040,7 +1040,7 @@ export function SkillRefinementDock({
                   ? 'AI 正在生成优化方案…'
                   : trialRunning
                     ? '正在锁上游试跑对比…'
-                    : '✦ AI 优化 Skill 并试跑'}
+                    : 'AI 优化 Skill 并试跑'}
               </span>
             </button>
             <button
@@ -1451,11 +1451,12 @@ export function SkillRefinementDock({
               aria-expanded={advancedOpen}
               onClick={() => setAdvancedOpen((prev) => !prev)}
             >
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <AppIcon name="settingsHex" className="h-3.5 w-3.5" />
-                <span>展开专业配置（System Prompt / Few-Shot / QC Rules）</span>
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <AppIcon name="settingsHex" className="h-3.5 w-3.5 shrink-0" />
+                <span className="shrink-0">专业配置</span>
+                <span className="wf-field-hint truncate font-medium">System Prompt · Few-Shot · QC Rules</span>
               </span>
-              <AppIcon name={advancedOpen ? 'chevronUp' : 'chevronDown'} className="h-3.5 w-3.5" />
+              <AppIcon name={advancedOpen ? 'chevronUp' : 'chevronDown'} className="h-3.5 w-3.5 shrink-0" />
             </button>
 
             {advancedOpen ? (

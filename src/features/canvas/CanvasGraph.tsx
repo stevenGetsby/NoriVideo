@@ -340,6 +340,7 @@ type Props = {
   onSelectProject?: (projectId: string) => void
   canvasHomeHref?: string
   createProjectHref?: string
+  batchWorkflowHref?: string
   onCanvasUpdated?: (canvas: Canvas) => void
   /** Opt-in summary graph; old story/editor callers keep the full document. */
   lightGraph?: boolean
@@ -469,7 +470,7 @@ const FLOW_PAN_ON_DRAG = [1]
 const FLOW_VISIBLE_ONLY_NODE_THRESHOLD = 40
 const FLOW_MULTI_SELECTION_KEYS = ['Shift', 'Meta', 'Control']
 
-function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, lightGraph = false, projectionEnabled = true, focusNodeId, onSelectCanvas, onCreateCanvas, onRenameCanvas, onDeleteCanvas, projectOptions, parentProjectId, parentProjectName, onSelectProject, canvasHomeHref, createProjectHref, onCanvasUpdated }: Omit<Props, 'canvasId'> & { initialGraph: CanvasGraphResponse }) {
+function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, lightGraph = false, projectionEnabled = true, focusNodeId, onSelectCanvas, onCreateCanvas, onRenameCanvas, onDeleteCanvas, projectOptions, parentProjectId, parentProjectName, onSelectProject, canvasHomeHref, createProjectHref, batchWorkflowHref, onCanvasUpdated }: Omit<Props, 'canvasId'> & { initialGraph: CanvasGraphResponse }) {
   const { data: session } = useSession()
   const { resolved: resolvedTheme } = useNoriTheme()
   const themeColors = canvasThemeColors(resolvedTheme)
@@ -5389,7 +5390,7 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
         {productionSyncing ? <div className="nori-canvas-sync-lock" role="status" aria-live="polite"><span><i />正在同步项目内容，请稍候…</span></div> : null}
         {autosave.offlineRecoveryState === 'loading' ? <div className="nori-canvas-sync-lock" role="status" aria-live="polite"><span><i />正在检查本地未同步版本…</span></div> : null}
 
-        <CanvasChrome projectId={projectId} projectName={projectName} canvases={canvases} activeCanvas={activeCanvasWithCount} saveState={autosave.saveState} canUndo={canUndo} canRedo={canRedo} onSelectCanvas={onSelectCanvas} onCreateCanvas={onCreateCanvas} onRenameCanvas={onRenameCanvas} onDeleteCanvas={onDeleteCanvas} projectOptions={projectOptions} storyNavigation={storyNavigation} parentProjectId={parentProjectId} parentProjectName={parentProjectName} onSelectProject={onSelectProject} canvasHomeHref={canvasHomeHref} createProjectHref={createProjectHref} onUndo={undo} onRedo={redo} onRetrySave={autosave.retry} onOpenRevisions={openRevisions} syncingProduction={productionSyncing} canSyncProduction={!readOnly} readOnly={readOnly} onOpenProjectAssets={handleOpenProjectAssets} onSyncProduction={handleSyncProduction} />
+        <CanvasChrome projectId={projectId} projectName={projectName} canvases={canvases} activeCanvas={activeCanvasWithCount} saveState={autosave.saveState} canUndo={canUndo} canRedo={canRedo} onSelectCanvas={onSelectCanvas} onCreateCanvas={onCreateCanvas} onRenameCanvas={onRenameCanvas} onDeleteCanvas={onDeleteCanvas} projectOptions={projectOptions} storyNavigation={storyNavigation} parentProjectId={parentProjectId} parentProjectName={parentProjectName} onSelectProject={onSelectProject} canvasHomeHref={canvasHomeHref} createProjectHref={createProjectHref} batchWorkflowHref={batchWorkflowHref} onUndo={undo} onRedo={redo} onRetrySave={autosave.retry} onOpenRevisions={openRevisions} syncingProduction={productionSyncing} canSyncProduction={!readOnly} readOnly={readOnly} onOpenProjectAssets={handleOpenProjectAssets} onSyncProduction={handleSyncProduction} />
 
         <CanvasToolRail editable={!readOnly} addOpen={addOpen} assetsOpen={assetsOpen} onToggleAdd={handleToggleAdd} onToggleAssets={handleToggleAssets} onOpenLibrary={handleOpenLibrary} onUpload={handleToolbarUpload} />
         {!readOnly && addOpen ? <CanvasAddPanel storyItems={mode === 'story' && storyCanvas ? STORY_ADD_NODE_ITEMS : undefined} interactionItems={mode === 'story' && storyCanvas ? STORY_INTERACTION_ADD_ITEMS : undefined} onAddNode={(type, interaction) => { const position = pendingInsertPositionRef.current || undefined; pendingInsertPositionRef.current = null; addNode(type, position, interaction) }} onUpload={() => { const position = pendingInsertPositionRef.current || undefined; pendingInsertPositionRef.current = null; openUploadPicker(position) }} /> : null}

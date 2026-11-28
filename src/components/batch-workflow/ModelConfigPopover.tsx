@@ -3,15 +3,18 @@
 import { useEffect, useMemo, useState, type RefObject } from 'react'
 import { AppIcon } from '@/components/ui/icons'
 import { ViewportPopover } from '@/components/ui/viewport-popover'
-import type {
-  ImageQualityLevel,
-  VideoAspectRatio,
-  VideoInputMode,
-  WorkflowModelConfig,
+import {
+  VIDEO_UNDERSTANDING_MODEL_OPTIONS,
+  normalizeVideoUnderstandingModel,
+  type ImageQualityLevel,
+  type VideoAspectRatio,
+  type VideoInputMode,
+  type VideoUnderstandingModelId,
+  type WorkflowModelConfig,
 } from '@/lib/batch-workflow/types'
 import { normalizeVideoDraftForModel } from './model-config-normalize'
 
-export type ModelSlotKind = 'text' | 'image' | 'video'
+export type ModelSlotKind = 'video_understanding' | 'text' | 'image' | 'video'
 
 export interface GenerationConfigCapabilityOptions {
   resolution?: ReadonlyArray<string | number | boolean>
@@ -71,7 +74,12 @@ export interface ModelConfigPopoverProps {
   onApply: (patch: Partial<WorkflowModelConfig>) => Promise<void> | void
 }
 
-const SLOT_TITLES: Record<ModelSlotKind, { title: string; icon: 'brain' | 'image' | 'video'; sub: string }> = {
+const SLOT_TITLES: Record<ModelSlotKind, { title: string; icon: 'film' | 'brain' | 'image' | 'video'; sub: string }> = {
+  video_understanding: {
+    title: '视频理解模型',
+    icon: 'film',
+    sub: '驱动 S1 参考视频拆解与原剧本提取',
+  },
   text: {
     title: '文本推理模型',
     icon: 'brain',
@@ -254,11 +262,13 @@ export function ModelConfigPopover({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
-  const selectedModelKey = kind === 'text'
-    ? draft.textModelKey
-    : kind === 'image'
-      ? draft.imageModelKey
-      : draft.videoModelKey
+  const selectedModelKey = kind === 'video_understanding'
+    ? draft.videoUnderstandingModel
+    : kind === 'text'
+      ? draft.textModelKey
+      : kind === 'image'
+        ? draft.imageModelKey
+        : draft.videoModelKey
 
   const selectedModel = useMemo(
     () => models.find((m) => m.modelKey === selectedModelKey) || null,
@@ -337,6 +347,12 @@ export function ModelConfigPopover({
     const meta = getOptionMeta(option)
     if (!meta.available) return
     setDraft((prev) => {
+      if (kind === 'video_understanding') {
+        return {
+          ...prev,
+          videoUnderstandingModel: normalizeVideoUnderstandingModel(option.modelKey, prev.videoUnderstandingModel),
+        }
+      }
       if (kind === 'text') {
         return { ...prev, textModelKey: option.modelKey }
       }
@@ -375,7 +391,11 @@ export function ModelConfigPopover({
 
   const handleApply = async () => {
     if (saving || submitting) return
-    const patch: Partial<WorkflowModelConfig> = kind === 'text'
+    const patch: Partial<WorkflowModelConfig> = kind === 'video_understanding'
+      ? {
+          videoUnderstandingModel: normalizeVideoUnderstandingModel(draft.videoUnderstandingModel),
+        }
+      : kind === 'text'
       ? {
           textModelKey: draft.textModelKey,
           textCreativity: draft.textCreativity,
@@ -489,6 +509,11 @@ export function ModelConfigPopover({
                       <span className="wf-badge is-warning">波动</span>
                     ) : null}
                   </div>
+                  {option.description ? (
+                    <div className="wf-popover-item-desc" style={{ fontSize: 11, marginTop: 2 }}>
+                      {option.description}
+                    </div>
+                  ) : null}
                   {meta.runtimeModelKey ? (
                     <div className="wf-popover-item-desc wf-mono" style={{ fontSize: 10.5 }}>
                       {meta.runtimeModelKey}
@@ -510,6 +535,25 @@ export function ModelConfigPopover({
       </div>
 
       {/* Bottom Capability Pills */}
+      {kind === 'video_understanding' ? (() => {
+        const activeMeta = VIDEO_UNDERSTANDING_MODEL_OPTIONS.find(
+          (item) => item.id === draft.videoUnderstandingModel,
+        ) || VIDEO_UNDERSTANDING_MODEL_OPTIONS[0]
+        return (
+          <div className="wf-cap-section">
+            <div className="wf-dock-section-title">
+              <span>当前解析通道</span>
+              <span className="wf-badge is-accent">{activeMeta.providerLabel}</span>
+            </div>
+            <div className="wf-field-hint">
+              {draft.videoUnderstandingModel === 'gemini-3.8-flash'
+                ? '使用 Gemini 原生视听理解方式，自动轻量压缩后直传解析（适合常规短视频，同步理解画面与声音）。'
+                : '使用现有火山方舟 Files API 抽帧视频理解方式，支持最长及最高 512MB 大原片解析。'}
+            </div>
+          </div>
+        )
+      })() : null}
+
       {kind === 'text' ? (
         <div className="wf-cap-section">
           <div className="wf-dock-section-title">

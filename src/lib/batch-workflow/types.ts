@@ -101,7 +101,7 @@ export const WORKFLOW_STAGE_META: Record<WorkflowStage, WorkflowStageMeta> = {
     code: 'S1',
     label: '剧本解析',
     shortLabel: 'S1 解析',
-    description: '调用火山方舟多模态理解拆解参考视频（或直接粘贴已有剧本跳过视频解析），沉淀结构化原剧本与节奏钩子',
+    description: '支持选择 Gemini 3.8 Flash 或 豆包 Seed 2.1 Pro 多模态理解拆解参考视频（或直接粘贴已有剧本跳过视频解析），沉淀结构化原剧本与节奏钩子',
     accentToken: '--fos-hue-project',
     defaultGateMode: 'manual_review',
   },
@@ -154,8 +154,43 @@ export const BATCH_STAGE_META = WORKFLOW_STAGE_META
 export type VideoAspectRatio = '9:16' | '16:9' | '3:4' | '4:3' | '1:1' | '21:9' | 'adaptive'
 export type VideoInputMode = 'text' | 'image' | 'firstlastframe'
 export type ImageQualityLevel = 'low' | 'medium' | 'high'
+export type VideoUnderstandingModelId = 'gemini-3.8-flash' | 'doubao-seed-2-1-pro'
+
+export const VIDEO_UNDERSTANDING_MODEL_VALUES: readonly VideoUnderstandingModelId[] = [
+  'gemini-3.8-flash',
+  'doubao-seed-2-1-pro',
+]
+
+export interface VideoUnderstandingModelOption {
+  id: VideoUnderstandingModelId
+  label: string
+  shortLabel: string
+  providerLabel: string
+  runtimeModelKey: string
+  description: string
+}
+
+export const VIDEO_UNDERSTANDING_MODEL_OPTIONS: readonly VideoUnderstandingModelOption[] = [
+  {
+    id: 'gemini-3.8-flash',
+    label: 'Gemini 3.8 Flash',
+    shortLabel: 'Gemini 3.8 Flash',
+    providerLabel: 'OpenLux · 原生视听理解',
+    runtimeModelKey: 'openlux::gemini-3.8-flash',
+    description: 'Google 原生音视频理解，同步识别画面动作、人声对白与音效，响应更快',
+  },
+  {
+    id: 'doubao-seed-2-1-pro',
+    label: '豆包 Seed 2.1 Pro',
+    shortLabel: '豆包 Seed 2.1 Pro',
+    providerLabel: '火山方舟 · 视频理解',
+    runtimeModelKey: 'ark::doubao-seed-2-1-pro-260628',
+    description: '火山方舟 Files API 抽帧视频理解，支持超长及大体积原片（最高 512MB）',
+  },
+]
 
 export interface WorkflowModelConfig {
+  videoUnderstandingModel: VideoUnderstandingModelId
   textModelKey: string
   imageModelKey: string
   videoModelKey: string
@@ -170,6 +205,7 @@ export interface WorkflowModelConfig {
 }
 
 export const DEFAULT_WORKFLOW_MODEL_CONFIG: WorkflowModelConfig = {
+  videoUnderstandingModel: 'doubao-seed-2-1-pro',
   textModelKey: 'nori::nori-gpt',
   imageModelKey: 'nori::nori-image',
   videoModelKey: 'nori::norivideo2.5',
@@ -184,6 +220,7 @@ export const DEFAULT_WORKFLOW_MODEL_CONFIG: WorkflowModelConfig = {
 }
 
 export interface ScriptAnalysisStageParams {
+  videoUnderstandingModel?: VideoUnderstandingModelId
   samplingPreset?: 'standard' | 'detailed' | 'fast'
   detectSceneCuts?: boolean
   customInstruction?: string
@@ -1006,6 +1043,38 @@ export function normalizeVideoInputMode(value: unknown, fallback: VideoInputMode
   return fallback
 }
 
+export function normalizeVideoUnderstandingModel(
+  value: unknown,
+  fallback: VideoUnderstandingModelId = DEFAULT_WORKFLOW_MODEL_CONFIG.videoUnderstandingModel,
+): VideoUnderstandingModelId {
+  const raw = cleanStr(value).toLowerCase()
+  if (!raw) return fallback
+  if (
+    raw === 'gemini-3.8-flash'
+    || raw === 'openlux::gemini-3.8-flash'
+    || raw === 'gemini'
+    || raw.includes('gemini')
+  ) {
+    return 'gemini-3.8-flash'
+  }
+  if (
+    raw === 'doubao-seed-2-1-pro'
+    || raw === 'doubao-seed-2-1-pro-260628'
+    || raw === 'ark::doubao-seed-2-1-pro-260628'
+    || raw === 'doubao'
+    || raw === 'ark'
+    || raw.includes('doubao')
+  ) {
+    return 'doubao-seed-2-1-pro'
+  }
+  return fallback
+}
+
+export function resolveVideoUnderstandingModelLabel(value: unknown): string {
+  const id = normalizeVideoUnderstandingModel(value)
+  return VIDEO_UNDERSTANDING_MODEL_OPTIONS.find((item) => item.id === id)?.label || '豆包 Seed 2.1 Pro'
+}
+
 export function normalizeWorkflowModelConfig(
   raw?: Partial<WorkflowModelConfig> | Record<string, unknown> | null,
   fallback: WorkflowModelConfig = DEFAULT_WORKFLOW_MODEL_CONFIG,
@@ -1020,6 +1089,10 @@ export function normalizeWorkflowModelConfig(
       : fallback.imageQuality
 
   return {
+    videoUnderstandingModel: normalizeVideoUnderstandingModel(
+      obj.videoUnderstandingModel,
+      fallback.videoUnderstandingModel,
+    ),
     textModelKey: cleanStr(obj.textModelKey) || fallback.textModelKey,
     imageModelKey: cleanStr(obj.imageModelKey) || fallback.imageModelKey,
     videoModelKey: cleanStr(obj.videoModelKey) || fallback.videoModelKey,

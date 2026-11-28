@@ -12,6 +12,7 @@ import type {
   ScriptRewriteStageParams,
 } from '@/lib/batch-workflow/types'
 import { alignSceneToBeat, diffS2Scenes, trySave } from './_helpers'
+import { useStuckToolbar } from './useStuckToolbar'
 
 export interface Stage2ScriptRewriteViewProps {
   item: BatchItemDTO
@@ -120,6 +121,8 @@ export const Stage2ScriptRewriteView = memo(function Stage2ScriptRewriteView({
   const [refCollapsed, setRefCollapsed] = useState(false)
   const [showDiff, setShowDiff] = useState(true)
   const [arcExpanded, setArcExpanded] = useState(false)
+  const [regenOpen, setRegenOpen] = useState(false)
+  const [toolbarRef, toolbarStuck] = useStuckToolbar()
 
   const dirtyRef = useRef(dirty)
   dirtyRef.current = dirty
@@ -357,106 +360,168 @@ export const Stage2ScriptRewriteView = memo(function Stage2ScriptRewriteView({
 
   return (
     <div className="flex flex-col gap-3.5" data-stage="script_rewrite">
-      {/* Compact Stage 2 Params Bar */}
-      <div className="wf-stage-params-bar">
-        <div className="flex flex-wrap items-center gap-3 flex-1 min-w-0">
-          <div className="wf-param-group">
-            <span className="wf-param-label">改写力度</span>
-            <div className="wf-param-pills">
-              {REWRITE_INTENSITIES.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  className={`wf-param-pill${intensity === opt.value ? ' is-active' : ''}`}
-                  onClick={() => setIntensity(opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+      {draft ? (
+        <div ref={toolbarRef} className={`wf-stage-toolbar${toolbarStuck ? ' is-stuck' : ''}`}>
+          <div className="wf-stage-toolbar-info">
+            <span className="wf-stage-toolbar-title">洗稿剧本</span>
+            <span className="wf-stage-toolbar-meta wf-num">
+              {draft.scenes.length} 场 · 预估 {stats.durationSec}s · {stats.charCount} 字
+            </span>
+            {(() => {
+              const d = diffS2Scenes(draft.scenes, originalArtifact?.beats || [])
+              return (
+                <>
+                  {d.unaligned > 0 ? <span className="wf-badge is-warning" title="缺少或无法匹配 sourceBeatId">未对齐 {d.unaligned}</span> : null}
+                  {d.added > 0 ? <span className="wf-badge is-info">新增 {d.added}</span> : null}
+                  {d.removed > 0 ? <span className="wf-badge is-muted">原拍未使用 {d.removed}</span> : null}
+                </>
+              )
+            })()}
+            {dirty && !isTrialView ? <span className="wf-badge is-warning">有未保存修改</span> : null}
           </div>
-
-          <div className="wf-param-group">
-            <span className="wf-param-label">目标时长</span>
-            <div className="wf-param-pills">
-              {TARGET_DURATIONS.map((opt) => (
-                <button
-                  key={String(opt.value ?? 'follow')}
-                  type="button"
-                  className={`wf-param-pill${targetDurationSec === opt.value ? ' is-active' : ''}`}
-                  onClick={() => setTargetDurationSec(opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="wf-param-group">
-            <span className="wf-param-label">口吻</span>
-            <select
-              className="wf-select wf-select-sm"
-              style={{ width: 126 }}
-              aria-label="洗稿口吻"
-              value={tone}
-              onChange={(e) => setTone(e.target.value)}
+          <div className="wf-stage-toolbar-actions">
+            <button
+              type="button"
+              className={`wf-btn wf-btn-ghost wf-btn-sm${regenOpen ? ' is-pressed' : ''}`}
+              aria-expanded={regenOpen}
+              onClick={() => setRegenOpen((v) => !v)}
             >
-              {TONE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>{opt.label}</option>
-              ))}
-            </select>
+              {running ? <span className="wf-spinner" /> : <AppIcon name="refresh" className="h-3.5 w-3.5" />}
+              <span>{running ? `洗稿中 ${elapsedSeconds}s` : '重新洗稿'}</span>
+              <AppIcon name={regenOpen ? 'chevronUp' : 'chevronDown'} className="h-3 w-3 opacity-70" />
+            </button>
+            {!isTrialView ? (
+              <>
+                <span className="wf-toolbar-sep" aria-hidden="true" />
+                <button
+                  type="button"
+                  className="wf-btn wf-btn-sm"
+                  disabled={saving || running || !dirty}
+                  onClick={() => void handleSave()}
+                >
+                  {saving ? <span className="wf-spinner" /> : <AppIcon name="check" className="h-3.5 w-3.5" />}
+                  <span>保存修改</span>
+                </button>
+                <button
+                  type="button"
+                  className="wf-btn wf-btn-primary wf-btn-sm"
+                  disabled={saving || running}
+                  onClick={() => void handleApprove()}
+                >
+                  <span>确认并进入资产出图</span>
+                  <span className="wf-mono text-[10px] opacity-80">⌘↵</span>
+                </button>
+              </>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {!draft || regenOpen ? (
+        <div className="wf-stage-params-bar">
+          <div className="wf-params-row">
+            <div className="wf-param-group">
+              <span className="wf-param-label">改写力度</span>
+              <div className="wf-param-pills">
+                {REWRITE_INTENSITIES.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    className={`wf-param-pill${intensity === opt.value ? ' is-active' : ''}`}
+                    onClick={() => setIntensity(opt.value)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="wf-param-group">
+              <span className="wf-param-label">目标时长</span>
+              <div className="wf-param-pills">
+                {TARGET_DURATIONS.map((opt) => (
+                  <button
+                    key={String(opt.value ?? 'follow')}
+                    type="button"
+                    className={`wf-param-pill${targetDurationSec === opt.value ? ' is-active' : ''}`}
+                    onClick={() => setTargetDurationSec(opt.value)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="wf-param-group">
+              <span className="wf-param-label">口吻</span>
+              <select
+                className="wf-select wf-select-sm"
+                style={{ width: 126 }}
+                aria-label="洗稿口吻"
+                value={tone}
+                onChange={(e) => setTone(e.target.value)}
+              >
+                {TONE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            </div>
           </div>
 
-          <div className="flex-1 min-w-[180px]">
+          <div className="wf-params-command">
             <input
               className="wf-input wf-input-sm"
+              aria-label="补充指令"
               value={customInstruction}
               placeholder="一句补充指令（如：把冲突提到前 2 秒、结尾加悬念）…"
               onChange={(e) => setCustomInstruction(e.target.value)}
             />
+            {draft ? (
+              <button
+                type="button"
+                className="wf-btn wf-btn-stage wf-btn-sm shrink-0"
+                disabled={running || !originalArtifact}
+                onClick={() => void handleRerunRequest()}
+              >
+                {running ? <span className="wf-spinner" /> : <AppIcon name="refresh" className="h-3.5 w-3.5" />}
+                <span>{running ? `洗稿改写中…${elapsedSeconds > 0 ? ` ${elapsedSeconds}s` : ''}` : '按此设置重新洗稿'}</span>
+              </button>
+            ) : null}
+          </div>
+
+          <div className="wf-steer-row">
+            <div className="wf-steer-chips">
+              <span className="wf-param-label wf-steer-label">快捷微调</span>
+              <div className="wf-steer-chip-list">
+                {STEER_CHIPS.map((chip) => {
+                  const active = customInstruction.includes(chip)
+                  return (
+                    <button
+                      key={chip}
+                      type="button"
+                      aria-pressed={active}
+                      className={`wf-steer-chip${active ? ' is-active' : ''}`}
+                      onClick={() => toggleSteerChip(chip)}
+                    >
+                      {active ? <AppIcon name="check" className="h-3 w-3" /> : <AppIcon name="plus" className="h-3 w-3" />}
+                      <span>{chip}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+            {canManageSkills && onSeedSkillFeedback && customInstruction.trim() ? (
+              <button
+                type="button"
+                className="wf-btn wf-btn-ghost wf-btn-xs shrink-0"
+                onClick={() => onSeedSkillFeedback(customInstruction.trim())}
+              >
+                <AppIcon name="sparklesAlt" className="h-3.5 w-3.5" />沉淀为 Skill 调优意见
+              </button>
+            ) : null}
           </div>
         </div>
-
-        <button
-          type="button"
-          className="wf-btn wf-btn-stage wf-btn-sm shrink-0"
-          disabled={running || !originalArtifact}
-          onClick={() => void handleRerunRequest()}
-        >
-          {running ? <span className="wf-spinner" /> : <AppIcon name="sparkles" className="h-3.5 w-3.5" />}
-          <span>{running ? `洗稿改写中…${elapsedSeconds > 0 ? ` ${elapsedSeconds}s` : ''}` : draft ? '重新洗稿' : '运行洗稿'}</span>
-        </button>
-      </div>
-
-      {/* Quick-Steer Chips */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="wf-steer-chips">
-          <span className="wf-param-label">快捷导演微调</span>
-          {STEER_CHIPS.map((chip) => {
-            const active = customInstruction.includes(chip)
-            return (
-              <button
-                key={chip}
-                type="button"
-                className={`wf-steer-chip${active ? ' is-active' : ''}`}
-                onClick={() => toggleSteerChip(chip)}
-              >
-                {active ? <AppIcon name="check" className="h-3 w-3" /> : <AppIcon name="plus" className="h-3 w-3" />}
-                <span>{chip}</span>
-              </button>
-            )
-          })}
-        </div>
-        {canManageSkills && onSeedSkillFeedback && customInstruction.trim() ? (
-          <button
-            type="button"
-            className="wf-btn wf-btn-ghost wf-btn-xs shrink-0"
-            onClick={() => onSeedSkillFeedback(customInstruction.trim())}
-          >
-            <AppIcon name="sparklesAlt" className="h-3.5 w-3.5" />沉淀为 Skill 调优意见
-          </button>
-        ) : null}
-      </div>
+      ) : null}
 
       {stageState.error ? (
         <div className="wf-stale-banner">
@@ -526,65 +591,6 @@ export const Stage2ScriptRewriteView = memo(function Stage2ScriptRewriteView({
         </div>
       ) : (
         <>
-          {/* Dual-Pane Action Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                className="wf-btn wf-btn-subtle wf-btn-xs"
-                onClick={() => setRefCollapsed((v) => !v)}
-              >
-                <AppIcon name={refCollapsed ? 'eye' : 'eyeOff'} className="h-3.5 w-3.5" />
-                <span>{refCollapsed ? '展开原剧本对照' : '收起原剧本对照'}</span>
-              </button>
-              <button
-                type="button"
-                className={`wf-btn wf-btn-xs${showDiff ? ' wf-btn-stage' : ' wf-btn-subtle'}`}
-                onClick={() => setShowDiff((v) => !v)}
-              >
-                <AppIcon name="sparkles" className="h-3.5 w-3.5" />
-                <span>{showDiff ? '改写差异高亮：开' : '改写差异高亮：关'}</span>
-              </button>
-              <span className="wf-badge wf-num">
-                {draft.scenes.length} 场 · 预估 {stats.durationSec}s · {stats.charCount} 字
-              </span>
-              {(() => {
-                const d = diffS2Scenes(draft.scenes, originalArtifact?.beats || [])
-                return (
-                  <>
-                    {d.unaligned > 0 ? <span className="wf-badge is-warning" title="缺少或无法匹配 sourceBeatId">未对齐 {d.unaligned}</span> : null}
-                    {d.added > 0 ? <span className="wf-badge is-info">新增 {d.added}</span> : null}
-                    {d.removed > 0 ? <span className="wf-badge is-muted">原拍未使用 {d.removed}</span> : null}
-                  </>
-                )
-              })()}
-              {dirty && !isTrialView ? <span className="wf-badge is-warning">有未保存修改</span> : null}
-            </div>
-
-            {!isTrialView ? (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  className="wf-btn wf-btn-sm"
-                  disabled={saving || running || !dirty}
-                  onClick={() => void handleSave()}
-                >
-                  {saving ? <span className="wf-spinner" /> : <AppIcon name="check" className="h-3.5 w-3.5" />}
-                  <span>保存修改</span>
-                </button>
-                <button
-                  type="button"
-                  className="wf-btn wf-btn-primary wf-btn-sm"
-                  disabled={saving || running}
-                  onClick={() => void handleApprove()}
-                >
-                  <span>确认并进入解析资产</span>
-                  <span className="wf-mono text-[10px] opacity-80">⌘↵</span>
-                </button>
-              </div>
-            ) : null}
-          </div>
-
           {/* Aligned Dual-Pane Split */}
           <div className={`wf-s2-split${refCollapsed ? ' is-ref-collapsed' : ''}`}>
             {/* Left Reference: Original Script */}
@@ -593,11 +599,22 @@ export const Stage2ScriptRewriteView = memo(function Stage2ScriptRewriteView({
                 <div className="wf-s2-pane-head">
                   <div className="wf-s2-pane-title">
                     <AppIcon name="fileText" className="h-3.5 w-3.5" />
-                    <span>原剧本对照 · {originalArtifact?.title || 'S1 原剧本'}</span>
+                    <span className="truncate">原剧本{originalArtifact?.title ? ` · ${originalArtifact.title}` : ''}</span>
                   </div>
-                  <span className="wf-badge is-muted wf-num">
-                    {originalArtifact?.beats.length || 0} 拍 · {originalArtifact?.estimatedDurationSec || 0}s
-                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span className="wf-s2-pane-meta wf-num">
+                      {originalArtifact?.beats.length || 0} 拍 · {originalArtifact?.estimatedDurationSec || 0}s
+                    </span>
+                    <button
+                      type="button"
+                      className="wf-btn wf-btn-ghost wf-btn-icon wf-btn-xs"
+                      title="收起原剧本，专注编辑"
+                      aria-label="收起原剧本"
+                      onClick={() => setRefCollapsed(true)}
+                    >
+                      <AppIcon name="chevronLeft" className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
                 <div className="wf-s2-pane-body">
                   {originalArtifact?.hookAnalysis ? (
@@ -643,10 +660,32 @@ export const Stage2ScriptRewriteView = memo(function Stage2ScriptRewriteView({
             >
               <div className="wf-s2-pane-head">
                 <div className="wf-s2-pane-title">
-                  <AppIcon name="sparkles" className="h-3.5 w-3.5" />
-                  <span>{isTrialView ? '试跑洗稿产出（只读预览）' : '洗稿剧本（可逐场微调）'}</span>
+                  <AppIcon name="edit" className="h-3.5 w-3.5" />
+                  <span>{isTrialView ? '试跑产出（只读）' : '洗稿后 · 可直接修改'}</span>
+                  {draft.styleTag ? <span className="wf-badge">{draft.styleTag}</span> : null}
                 </div>
-                {draft.styleTag ? <span className="wf-badge is-stage">{draft.styleTag}</span> : null}
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    className={`wf-btn wf-btn-ghost wf-btn-xs${showDiff ? ' is-pressed' : ''}`}
+                    aria-pressed={showDiff}
+                    title="标出相对原剧本的改写之处"
+                    onClick={() => setShowDiff((v) => !v)}
+                  >
+                    <AppIcon name="sparkles" className="h-3 w-3" />
+                    <span>高亮改写</span>
+                  </button>
+                  {refCollapsed ? (
+                    <button
+                      type="button"
+                      className="wf-btn wf-btn-ghost wf-btn-xs"
+                      onClick={() => setRefCollapsed(false)}
+                    >
+                      <AppIcon name="fileText" className="h-3 w-3" />
+                      <span>对照原剧本</span>
+                    </button>
+                  ) : null}
+                </div>
               </div>
 
               <div className="wf-s2-pane-body">
@@ -686,7 +725,7 @@ export const Stage2ScriptRewriteView = memo(function Stage2ScriptRewriteView({
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       {draft.changeHighlights.map((hl, idx) => (
                         <span key={`${hl}-${idx}`} className="wf-s2-diff-chip is-changed">
-                          ✦ {hl}
+                          {hl}
                         </span>
                       ))}
                     </div>

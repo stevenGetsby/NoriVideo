@@ -29,6 +29,7 @@ import {
   normalizeDurationBounds,
   trySave,
 } from './_helpers'
+import { useStuckToolbar } from './useStuckToolbar'
 
 export interface StoryboardVideoCapabilities {
   supportsFirstLastFrame: boolean
@@ -149,6 +150,8 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
   const [dirty, setDirty] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [filmstripMode, setFilmstripMode] = useState(false)
+  const [regenOpen, setRegenOpen] = useState(false)
+  const [toolbarRef, toolbarStuck] = useStuckToolbar()
   const [selectedShotId, setSelectedShotId] = useState<string | null>(null)
   const [expandedAdvancedShotId, setExpandedAdvancedShotId] = useState<string | null>(null)
 
@@ -461,84 +464,153 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
 
   return (
     <div className="flex flex-col gap-3.5" data-stage="storyboard">
-      {/* Compact Stage 4 Params Bar */}
-      <div className="wf-stage-params-bar">
-        <div className="flex flex-wrap items-center gap-3 flex-1 min-w-0">
-          <div className="wf-param-group">
-            <span className="wf-param-label">目标镜头数</span>
-            <select
-              className="wf-select wf-select-sm"
-              style={{ width: 102 }}
-              aria-label="目标镜头数"
-              value={targetShotCount}
-              onChange={(e) => setTargetShotCount(Number(e.target.value) || 0)}
+      {draft ? (
+        <div ref={toolbarRef} className={`wf-stage-toolbar${toolbarStuck ? ' is-stuck' : ''}`}>
+          <div className="wf-stage-toolbar-info">
+            <span className="wf-stage-toolbar-title">分镜</span>
+            <span className="wf-stage-toolbar-meta wf-num">
+              {draft.shots.length} 镜 · 总计 {totalDurationSec}s · {draft.aspectRatio}
+              {stage3Assets.length > 0 ? ` · 可 @ 引用 ${stage3Assets.length} 项资产` : ''}
+            </span>
+            {dirty && !isTrialView ? <span className="wf-badge is-warning">有未保存修改</span> : null}
+          </div>
+          <div className="wf-stage-toolbar-actions">
+            <div className="wf-param-pills" role="group" aria-label="分镜视图">
+              <button
+                type="button"
+                aria-pressed={!filmstripMode}
+                className={`wf-param-pill${!filmstripMode ? ' is-active' : ''}`}
+                onClick={() => setFilmstripMode(false)}
+              >
+                列表
+              </button>
+              <button
+                type="button"
+                aria-pressed={filmstripMode}
+                className={`wf-param-pill${filmstripMode ? ' is-active' : ''}`}
+                onClick={() => setFilmstripMode(true)}
+              >
+                胶片墙
+              </button>
+            </div>
+            <button
+              type="button"
+              className={`wf-btn wf-btn-ghost wf-btn-sm${regenOpen ? ' is-pressed' : ''}`}
+              aria-expanded={regenOpen}
+              onClick={() => setRegenOpen((v) => !v)}
             >
-              {SHOT_COUNT_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>{opt.label}</option>
-              ))}
-            </select>
-          </div>
-
-          <div className="wf-param-group">
-            <span className="wf-param-label">单镜时长偏好</span>
-            <div className="wf-param-pills">
-              {allowedDurations.slice(0, 5).map((sec) => (
+              {running ? <span className="wf-spinner" /> : <AppIcon name="refresh" className="h-3.5 w-3.5" />}
+              <span>{running ? `生成中 ${elapsedSeconds}s` : '重新生成分镜'}</span>
+              <AppIcon name={regenOpen ? 'chevronUp' : 'chevronDown'} className="h-3 w-3 opacity-70" />
+            </button>
+            {!isTrialView ? (
+              <>
+                <span className="wf-toolbar-sep" aria-hidden="true" />
                 <button
-                  key={sec}
                   type="button"
-                  className={`wf-param-pill wf-num${maxShotDurationSec === sec ? ' is-active' : ''}`}
-                  onClick={() => setMaxShotDurationSec(sec)}
+                  className="wf-btn wf-btn-sm"
+                  disabled={saving || running || !dirty}
+                  onClick={() => void handleSave()}
                 >
-                  {sec}s
+                  {saving ? <span className="wf-spinner" /> : <AppIcon name="check" className="h-3.5 w-3.5" />}
+                  <span>保存修改</span>
                 </button>
-              ))}
-            </div>
+                <button
+                  type="button"
+                  className="wf-btn wf-btn-primary wf-btn-sm"
+                  disabled={saving || running}
+                  onClick={() => void handleApprove()}
+                >
+                  <span>确认并进入视频生成</span>
+                  <span className="wf-mono text-[10px] opacity-80">⌘↵</span>
+                </button>
+              </>
+            ) : null}
           </div>
+        </div>
+      ) : null}
 
-          <div className="wf-param-group">
-            <span className="wf-param-label">资产绑定模式</span>
-            <div className="wf-param-pills">
-              {INPUT_MODE_OPTIONS.map((opt) => {
-                const disabled = opt.value === 'firstlastframe' && !supportsFirstLastFrame
-                return (
+      {!draft || regenOpen ? (
+        <div className="wf-stage-params-bar">
+          <div className="wf-params-row">
+            <div className="wf-param-group">
+              <span className="wf-param-label">目标镜头数</span>
+              <select
+                className="wf-select wf-select-sm"
+                style={{ width: 102 }}
+                aria-label="目标镜头数"
+                value={targetShotCount}
+                onChange={(e) => setTargetShotCount(Number(e.target.value) || 0)}
+              >
+                {SHOT_COUNT_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="wf-param-group">
+              <span className="wf-param-label">单镜时长偏好</span>
+              <div className="wf-param-pills">
+                {allowedDurations.slice(0, 5).map((sec) => (
                   <button
-                    key={opt.value}
+                    key={sec}
                     type="button"
-                    disabled={disabled}
-                    title={disabled ? '当前所选视频模型不支持首尾帧模式，请切换支持首尾帧的模型' : opt.hint}
-                    className={`wf-param-pill${modelConfig.videoInputMode === opt.value ? ' is-active' : ''}`}
-                    style={disabled ? { opacity: 0.42, cursor: 'not-allowed' } : undefined}
-                    onClick={() => {
-                      if (!disabled) void onUpdateModelConfig({ videoInputMode: opt.value })
-                    }}
+                    className={`wf-param-pill wf-num${maxShotDurationSec === sec ? ' is-active' : ''}`}
+                    onClick={() => setMaxShotDurationSec(sec)}
                   >
-                    {opt.label}
+                    {sec}s
                   </button>
-                )
-              })}
+                ))}
+              </div>
+            </div>
+
+            <div className="wf-param-group">
+              <span className="wf-param-label">资产绑定模式</span>
+              <div className="wf-param-pills">
+                {INPUT_MODE_OPTIONS.map((opt) => {
+                  const disabled = opt.value === 'firstlastframe' && !supportsFirstLastFrame
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      disabled={disabled}
+                      title={disabled ? '当前所选视频模型不支持首尾帧模式，请切换支持首尾帧的模型' : opt.hint}
+                      className={`wf-param-pill${modelConfig.videoInputMode === opt.value ? ' is-active' : ''}`}
+                      style={disabled ? { opacity: 0.42, cursor: 'not-allowed' } : undefined}
+                      onClick={() => {
+                        if (!disabled) void onUpdateModelConfig({ videoInputMode: opt.value })
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           </div>
 
-          <div className="flex-1 min-w-[160px]">
+          <div className="wf-params-command">
             <input
               className="wf-input wf-input-sm"
+              aria-label="补充分镜要求"
               value={customInstruction}
               placeholder="补充运镜或分镜要求（如：前两镜快切特写）…"
               onChange={(e) => setCustomInstruction(e.target.value)}
             />
+            {draft ? (
+              <button
+                type="button"
+                className="wf-btn wf-btn-stage wf-btn-sm shrink-0"
+                disabled={running || !hasUpstreamScript}
+                onClick={() => void handleRerunRequest()}
+              >
+                {running ? <span className="wf-spinner" /> : <AppIcon name="refresh" className="h-3.5 w-3.5" />}
+                <span>{running ? `生成分镜提示词中…${elapsedSeconds > 0 ? ` ${elapsedSeconds}s` : ''}` : '按此设置重新生成'}</span>
+              </button>
+            ) : null}
           </div>
         </div>
-
-        <button
-          type="button"
-          className="wf-btn wf-btn-stage wf-btn-sm shrink-0"
-          disabled={running || !hasUpstreamScript}
-          onClick={() => void handleRerunRequest()}
-        >
-          {running ? <span className="wf-spinner" /> : <AppIcon name="sparkles" className="h-3.5 w-3.5" />}
-          <span>{running ? `生成分镜提示词中…${elapsedSeconds > 0 ? ` ${elapsedSeconds}s` : ''}` : draft ? '重新生成分镜' : '生成分镜提示词'}</span>
-        </button>
-      </div>
+      ) : null}
 
       {stageState.error ? (
         <div className="wf-stale-banner">
@@ -644,67 +716,12 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
                     className="wf-btn wf-btn-warning wf-btn-xs"
                     onClick={onJumpToAssets}
                   >
-                    <AppIcon name="sparkles" className="h-3 w-3" />返回第 3 步一键出图
+                    <AppIcon name="image" className="h-3 w-3" />去第 3 步补图
                   </button>
                 </div>
               ) : null}
             </div>
           ) : null}
-
-          {/* Storyboard Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="wf-param-pills">
-                <button
-                  type="button"
-                  className={`wf-param-pill${!filmstripMode ? ' is-active' : ''}`}
-                  onClick={() => setFilmstripMode(false)}
-                >
-                  列表精编
-                </button>
-                <button
-                  type="button"
-                  className={`wf-param-pill${filmstripMode ? ' is-active' : ''}`}
-                  onClick={() => setFilmstripMode(true)}
-                >
-                  胶片墙
-                </button>
-              </div>
-              <span className="wf-badge is-stage wf-num">
-                {draft.shots.length} 镜 · 总计 {totalDurationSec}s · {draft.aspectRatio}
-              </span>
-              <span className="wf-badge is-muted">
-                可 @引用第 3 步资产：{stage3Assets.length} 项
-              </span>
-              {dirty && !isTrialView ? <span className="wf-badge is-warning">有未保存修改</span> : null}
-            </div>
-
-            {!isTrialView ? (
-              <div className="flex items-center gap-2">
-                <button type="button" className="wf-btn wf-btn-subtle wf-btn-sm" onClick={addShot}>
-                  <AppIcon name="plus" className="h-3.5 w-3.5" />新增镜头
-                </button>
-                <button
-                  type="button"
-                  className="wf-btn wf-btn-sm"
-                  disabled={saving || running || !dirty}
-                  onClick={() => void handleSave()}
-                >
-                  {saving ? <span className="wf-spinner" /> : <AppIcon name="check" className="h-3.5 w-3.5" />}
-                  <span>保存修改</span>
-                </button>
-                <button
-                  type="button"
-                  className="wf-btn wf-btn-primary wf-btn-sm"
-                  disabled={saving || running}
-                  onClick={() => void handleApprove()}
-                >
-                  <span>进入批量生视频</span>
-                  <span className="wf-mono text-[10px] opacity-80">⌘↵</span>
-                </button>
-              </div>
-            ) : null}
-          </div>
 
           {/* Storyboard Cards */}
           <div className={`wf-shot-list${filmstripMode ? ' is-filmstrip' : ''}`}>
@@ -978,6 +995,11 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
               )
             })}
           </div>
+          {!isTrialView ? (
+            <button type="button" className="wf-add-row" onClick={addShot}>
+              <AppIcon name="plus" className="h-3.5 w-3.5" />新增镜头
+            </button>
+          ) : null}
         </>
       )}
     </div>

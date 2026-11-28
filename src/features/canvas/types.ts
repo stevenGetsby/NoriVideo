@@ -11,6 +11,7 @@ export type CanvasProjectOption = {
   workId?: string | null
   workName?: string | null
   coverImageUrl?: string | null
+  creationMode?: 'workflow' | 'canvas' | 'batch_workflow'
 }
 
 export type CanvasWorkOption = {

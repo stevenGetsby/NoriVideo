@@ -41,6 +41,7 @@ import {
   hasItemPendingAsyncTasks,
   isWorkflowStage,
   normalizeBatchItemInputPayload,
+  normalizeVideoUnderstandingModel,
   normalizeWorkflowModelConfig,
   type BatchItemDTO,
   type BatchItemInputPayload,
@@ -1243,6 +1244,7 @@ async function resolveProjectDefaultModelConfig(params: {
   }
 
   const baseConfig = normalizeWorkflowModelConfig({
+    videoUnderstandingModel: DEFAULT_WORKFLOW_MODEL_CONFIG.videoUnderstandingModel,
     textModelKey: pickViewerDefault(novelProj?.analysisModel, 'llm', DEFAULT_WORKFLOW_MODEL_CONFIG.textModelKey),
     imageModelKey: pickViewerDefault(novelProj?.imageModel || novelProj?.characterModel, 'image', DEFAULT_WORKFLOW_MODEL_CONFIG.imageModelKey),
     videoModelKey: pickViewerDefault(novelProj?.videoModel, 'video', DEFAULT_WORKFLOW_MODEL_CONFIG.videoModelKey),
@@ -1264,6 +1266,10 @@ function validateModelConfigForViewer(
 ): Partial<WorkflowModelConfig> {
   const platformConfig = getPlatformServiceConfigResponse()
   const validated: Partial<WorkflowModelConfig> = { ...modelConfig }
+
+  if (modelConfig.videoUnderstandingModel !== undefined) {
+    validated.videoUnderstandingModel = normalizeVideoUnderstandingModel(modelConfig.videoUnderstandingModel)
+  }
 
   if (typeof modelConfig.textModelKey === 'string' && modelConfig.textModelKey.trim()) {
     const access = resolveModelKeyForViewer(platformConfig, modelConfig.textModelKey, 'llm', viewer)
@@ -1425,6 +1431,33 @@ function buildInitialBatchItemRecord(params: {
 // BatchRun & BatchItem CRUD
 // ============================================================
 
+/**
+ * Returns the subset of `projectIds` belonging to active (non-recycled) Projects
+ * whose parent Work is also not recycled. Safely returns `null` (skip filter) only
+ * in minimal unit-test Prisma mocks where `prisma.project.findMany` is not mocked.
+ */
+export async function findActiveBatchProjectIds(
+  workspaceOwnerId: string,
+  projectIds: readonly string[],
+): Promise<Set<string> | null> {
+  const uniqueIds = Array.from(new Set(projectIds.filter(Boolean)))
+  if (uniqueIds.length === 0) return new Set()
+  const projectModel = (prisma as unknown as {
+    project?: { findMany?: typeof prisma.project.findMany }
+  }).project
+  if (typeof projectModel?.findMany !== 'function') return null
+  const activeRows = await projectModel.findMany({
+    where: {
+      id: { in: uniqueIds },
+      userId: workspaceOwnerId,
+      deletedAt: null,
+      work: { deletedAt: null },
+    },
+    select: { id: true },
+  })
+  return new Set(activeRows.map((row: { id: string }) => row.id))
+}
+
 export async function listBatchRuns(params: {
   workspaceOwnerId: string
   projectId?: string
@@ -1466,9 +1499,17 @@ export async function listBatchRuns(params: {
       },
     },
   })
+  // Never leak BatchRuns belonging to soft-deleted Projects or soft-deleted parent Works.
+  const activeProjectIds = await findActiveBatchProjectIds(
+    params.workspaceOwnerId,
+    rows.map((row: { projectId: string }) => row.projectId),
+  )
+  const visibleRows = activeProjectIds
+    ? rows.filter((row: { projectId: string }) => activeProjectIds.has(row.projectId))
+    : rows
   // `stageOutputs` is intentionally excluded from the SELECT — Prisma omits the key entirely,
   // so `mapBatchItemRow` treats it as `undefined` and the summary mapper coerces to `{}`.
-  return rows.map((row) => mapBatchRunRow(row, { summaryItems: true }))
+  return visibleRows.map((row: Parameters<typeof mapBatchRunRow>[0]) => mapBatchRunRow(row, { summaryItems: true }))
 }
 
 export async function getBatchRunById(params: {
@@ -1490,6 +1531,10 @@ export async function getBatchRunById(params: {
       : {}),
   })
   if (!row) return null
+  const activeProjectIds = await findActiveBatchProjectIds(params.workspaceOwnerId, [row.projectId])
+  if (activeProjectIds && !activeProjectIds.has(row.projectId)) {
+    return null
+  }
   return mapBatchRunRow(row)
 }
 

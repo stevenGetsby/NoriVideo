@@ -12,7 +12,7 @@ import { useFosProject } from './useFosProject'
 import { apiFetch } from '@/lib/api-fetch'
 import dynamic from 'next/dynamic'
 import { workflowNavigationSurfaceKey } from '@/lib/frameos/navigation-surface-key'
-import { projectHref } from '@/lib/projects/navigation'
+import { projectBatchWorkflowHref, projectHref } from '@/lib/projects/navigation'
 
 const loadingView = () => <div className="fos-loading">正在加载工作台…</div>
 const FosWorkbenchOverview = dynamic(() => import('./views/FosWorkbenchOverview').then((module) => module.FosWorkbenchOverview), { loading: loadingView })
@@ -116,6 +116,9 @@ export function FosWorkflowClient({ projectId, view, focus, initialEpisodeId, in
   const parentProjectHref = data.parentProjectId ? projectHref(data.parentProjectId) : undefined
 
   if (view === 'canvas') {
+    const batchWorkflowHref = creationMode === 'batch_workflow'
+      ? projectBatchWorkflowHref(projectId)
+      : undefined
     return (
       <FosShell activeKey="canvas" canvasShell titlebarTitle={data.projectName} projectNavigation={projectNavigation}>
         <div key={navigationSurfaceKey} className="contents">{data.loading ? <div className="fos-loading">加载中…</div> : <CanvasWorkspace
@@ -126,6 +129,7 @@ export function FosWorkflowClient({ projectId, view, focus, initialEpisodeId, in
           parentProjectName={data.parentProjectName}
           initialCanvasId={focus && focus !== 'canvas' ? focus : undefined}
           initialNodeId={initialCanvasNodeId}
+          batchWorkflowHref={batchWorkflowHref}
         />}</div>
       </FosShell>
     )

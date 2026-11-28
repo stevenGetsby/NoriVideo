@@ -132,9 +132,14 @@ function formatOriginalScriptText(item: BatchItemDTO): string {
   if (!s1) {
     return item.inputPayload.pastedScript || `# ${item.title}\n（尚未完成 S1 剧本解析）`
   }
+  const videoSourceLabel = s1.sourceMode === 'pasted_script'
+    ? '粘贴导入剧本'
+    : (s1.arkModel || '').toLowerCase().includes('gemini')
+      ? 'Gemini 3.8 Flash 视频解析'
+      : '豆包 Seed 2.1 Pro 视频解析'
   const lines: string[] = [
     `# S1 原剧本解析 · ${s1.title}`,
-    `来源：${s1.sourceMode === 'pasted_script' ? '粘贴导入剧本' : '火山方舟视频解析'} | 预估时长：${s1.estimatedDurationSec}s`,
+    `来源：${videoSourceLabel} | 预估时长：${s1.estimatedDurationSec}s`,
   ]
   if (s1.summary) lines.push(`概要：${s1.summary}`)
   if (s1.hookAnalysis) lines.push(`前3秒与节奏钩子：${s1.hookAnalysis}`)

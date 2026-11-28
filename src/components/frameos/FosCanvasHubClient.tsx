@@ -8,11 +8,12 @@ import { AppIcon } from '@/components/ui/icons'
 import { WorkCover } from './works/WorkCover'
 import { CanvasWorkspace } from '@/features/canvas/CanvasWorkspace'
 import type { CanvasProjectOption, CanvasWorkOption } from '@/features/canvas/types'
-import { FosShell } from './FosShell'
+import { FosShell, type FosProjectNavigation } from './FosShell'
 import { fetchAllWorks } from './works/fetch-all-works'
 import { UNASSIGNED_WORK_ID } from './works/types'
 import { canvasNavigationSurfaceKey } from '@/lib/frameos/navigation-surface-key'
 import { createWorkInProjectHref } from '@/lib/projects/hierarchy'
+import { projectBatchWorkflowHref } from '@/lib/projects/navigation'
 
 const TEST_MODE = process.env.NEXT_PUBLIC_NORI_TEST_MODE === 'true'
 
@@ -221,6 +222,7 @@ export function FosCanvasHubClient({
             workId: work.id,
             workName: work.virtual ? '未归属项目' : work.name,
             coverImageUrl: project.coverImageUrl ?? null,
+            creationMode: project.creationMode,
           }]
         }))
         setWorks(nextWorks)
@@ -256,9 +258,25 @@ export function FosCanvasHubClient({
     ? createProjectHref(selectedProject.workId)
     : undefined
   const navigationSurfaceKey = canvasNavigationSurfaceKey(selectedProject?.id)
+  const selectedProjectBatchWorkflowHref = selectedProject?.creationMode === 'batch_workflow'
+    ? projectBatchWorkflowHref(selectedProject.id)
+    : undefined
+  const selectedProjectNavigation: FosProjectNavigation | undefined = selectedProject
+    ? {
+        projectId: selectedProject.id,
+        projectName: selectedProject.name,
+        activeItem: 'canvas',
+        ...(selectedProject.creationMode ? { creationMode: selectedProject.creationMode } : {}),
+      }
+    : undefined
 
   return (
-    <FosShell activeKey="canvas" canvasShell={Boolean(selectedProject)} titlebarTitle={selectedProject?.name}>
+    <FosShell
+      activeKey="canvas"
+      canvasShell={Boolean(selectedProject)}
+      titlebarTitle={selectedProject?.name}
+      projectNavigation={selectedProjectNavigation}
+    >
       <div key={navigationSurfaceKey} className="contents">
         {selectedProject ? (
           <CanvasWorkspace
@@ -273,6 +291,7 @@ export function FosCanvasHubClient({
             onSelectProject={selectProject}
             canvasHomeHref="/canvas"
             createProjectHref={selectedProjectCreateHref}
+            batchWorkflowHref={selectedProjectBatchWorkflowHref}
           />
         ) : (
           <CanvasProjectChooser

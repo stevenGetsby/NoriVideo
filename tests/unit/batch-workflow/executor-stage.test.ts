@@ -15,6 +15,7 @@ const serviceMock = vi.hoisted(() => ({ resolveWorkflowSkill: vi.fn() }))
 const llmMock = vi.hoisted(() => ({ runModelGatewayTextCompletion: vi.fn() }))
 const submitMock = vi.hoisted(() => ({ submitTask: vi.fn() }))
 const videoMock = vi.hoisted(() => ({ understandStorageVideoWithSkill: vi.fn() }))
+const geminiVideoMock = vi.hoisted(() => ({ understandStorageVideoWithGemini: vi.fn() }))
 
 vi.mock('@/lib/prisma', () => ({ prisma: prismaMock }))
 vi.mock('@/lib/batch-workflow/service', async (importOriginal) => {
@@ -24,6 +25,7 @@ vi.mock('@/lib/batch-workflow/service', async (importOriginal) => {
 vi.mock('@/lib/model-gateway/llm', () => llmMock)
 vi.mock('@/lib/task/submitter', () => submitMock)
 vi.mock('@/lib/volcengine/video-understanding', () => videoMock)
+vi.mock('@/lib/providers/openlux/video-understanding', () => geminiVideoMock)
 vi.mock('@/lib/platform-services/config', () => ({ getPlatformServiceConfigResponse: () => ({ models: [], defaults: {} }) }))
 vi.mock('@/lib/platform-services/model-selection', () => ({
   resolveModelKeyForViewer: (_c: unknown, key: string) => ({ allowed: true, modelKey: key, runtimeModelKey: key }),
@@ -246,6 +248,38 @@ describe('workflow QC correction and model failures', () => {
     expect(videoMock.understandStorageVideoWithSkill).toHaveBeenCalledTimes(2)
     expect(videoMock.understandStorageVideoWithSkill.mock.calls[1][0].userPrompt).toContain('requiredKeywords')
     expect(db.items[0].stageOutputs.script_analysis.qc.retryCount).toBe(1)
+  })
+
+  it('dispatches S1 video analysis to Gemini 3.8 Flash when videoUnderstandingModel is gemini-3.8-flash', async () => {
+    db.items = [itemRow(0, { executionKey: 'exec', currentStage: 'script_analysis', status: 'running', inputPayload: { sourceVideoStorageKey: 'video.mp4' }, stageStates: { script_analysis: { status: 'running', taskIds: ['task-1'], startedAt: new Date().toISOString() } } })]
+    db.tasks = [{ id: 'task-1', status: 'processing' }]
+    const buildGeminiRun = () => runRow({
+      templateSnapshot: {
+        ...runRow().templateSnapshot,
+        modelConfig: { videoUnderstandingModel: 'gemini-3.8-flash' },
+      },
+    })
+    prismaMock.batchRun.findFirst.mockImplementation(async () => buildGeminiRun())
+    prismaMock.batchRun.findUnique.mockImplementation(async () => buildGeminiRun())
+    serviceMock.resolveWorkflowSkill.mockResolvedValue(skill('script_analysis'))
+    geminiVideoMock.understandStorageVideoWithGemini.mockResolvedValueOnce({
+      fileId: '',
+      model: 'openlux::gemini-3.8-flash',
+      fps: 1.5,
+      durationSeconds: 18,
+      cutHints: [4.5],
+      text: '{"title":"Gemini解析","summary":"摘要","beats":[{"beatIndex":1,"sceneHeading":"场景1","visualAction":"动作","dialogue":"台词"}]}',
+      json: { title: 'Gemini解析', summary: '摘要', beats: [{ beatIndex: 1, sceneHeading: '场景1', visualAction: '动作', dialogue: '台词' }] },
+      usage: { inputTokens: 200, outputTokens: 80 },
+      incomplete: false,
+    })
+
+    const result = await runBatchItemStage({ workspaceOwnerId: 'ws-1', actorId: 'ws-1', batchRunId: 'run-1', itemId: 'item-0', stage: 'script_analysis', executionKey: 'exec', taskId: 'task-1' })
+    expect(result.outcome).toBe('waiting_review')
+    expect(geminiVideoMock.understandStorageVideoWithGemini).toHaveBeenCalledOnce()
+    expect(videoMock.understandStorageVideoWithSkill).not.toHaveBeenCalled()
+    expect(db.items[0].stageOutputs.script_analysis.arkModel).toBe('openlux::gemini-3.8-flash')
+    expect(db.items[0].stageStates.script_analysis.modelKey).toBe('openlux::gemini-3.8-flash')
   })
 
   it('fails without a provider fallback when the selected text model is unavailable', async () => {

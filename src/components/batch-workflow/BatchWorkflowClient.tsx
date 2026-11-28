@@ -2,8 +2,9 @@
 
 import './batch-workflow.css'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { useRouter } from '@/i18n/navigation'
-import { FosShell, type FosProjectNavigation } from '@/components/frameos/FosShell'
+import { Link, useRouter } from '@/i18n/navigation'
+import { FosShell, rememberProjectCreationMode, type FosProjectNavigation } from '@/components/frameos/FosShell'
+import { fetchAllWorks } from '@/components/frameos/works/fetch-all-works'
 import { ViewportDialogLayer } from '@/components/frameos/ViewportDialogLayer'
 import { ViewportPopover } from '@/components/ui/viewport-popover'
 import { AppIcon } from '@/components/ui/icons'
@@ -14,8 +15,11 @@ import { apiFetch } from '@/lib/api-fetch'
 import { readApiErrorMessage } from '@/lib/api/read-error-message'
 import { confirmAction } from '@/lib/ui/feedback'
 import { toCanvasDisplayImageUrl, toVideoPosterUrl } from '@/lib/media/image-url'
+import { notifyProjectChanged } from '@/lib/projects/change-client'
+import { projectBatchWorkflowHref, projectCanvasHref, projectLinkProps } from '@/lib/projects/navigation'
 import {
   DEFAULT_WORKFLOW_MODEL_CONFIG,
+  VIDEO_UNDERSTANDING_MODEL_OPTIONS,
   WORKFLOW_STAGES,
   WORKFLOW_STAGE_META,
   WORKFLOW_TRACK_LABELS,
@@ -23,6 +27,7 @@ import {
   hasBatchRunPendingAsyncTasks,
   hasItemPendingAsyncTasks,
   normalizeWorkflowModelConfig,
+  resolveVideoUnderstandingModelLabel,
   type AssetsArtifact,
   type BatchItemDTO,
   type BatchRunDTO,
@@ -35,7 +40,7 @@ import {
   type StageSkillDraftPatch,
   type StoryboardArtifact,
   type VideoGenArtifact,
-  type WorkflowAssetItem,
+  type VideoUnderstandingModelId,
   type WorkflowModelConfig,
   type WorkflowQcReport,
   type WorkflowSkillDTO,
@@ -49,7 +54,6 @@ import {
 } from './ModelConfigPopover'
 import { SkillRefinementDock } from './SkillRefinementDock'
 import { SkillLibraryModal } from './SkillLibraryModal'
-import { RecipeSummaryPopover } from './RecipeSummaryPopover'
 import {
   describeWorkflowApiError,
   buildQcPanelViewModel,
@@ -114,6 +118,7 @@ interface RawGenerationModel {
 }
 
 interface GenerationConfigState {
+  videoUnderstandingModels: GenerationConfigOption[]
   textModels: GenerationConfigOption[]
   imageModels: GenerationConfigOption[]
   videoModels: GenerationConfigOption[]
@@ -121,6 +126,16 @@ interface GenerationConfigState {
   rawTextModels: RawGenerationModel[]
   rawImageModels: RawGenerationModel[]
 }
+
+const FALLBACK_VIDEO_UNDERSTANDING_OPTIONS: GenerationConfigOption[] = VIDEO_UNDERSTANDING_MODEL_OPTIONS.map((opt) => ({
+  modelKey: opt.id,
+  name: opt.label,
+  label: opt.label,
+  description: opt.description,
+  available: true,
+  configured: true,
+  runtimeModelKey: opt.runtimeModelKey,
+}))
 
 interface ToastMessage {
   id: string
@@ -138,9 +153,18 @@ interface TrialState {
   draftPatch: StageSkillDraftPatch
 }
 
+interface WorkOption {
+  id: string
+  name: string
+  canCreateProjects: boolean
+}
+
 interface ProjectOption {
   id: string
   name: string
+  workId?: string | null
+  workName?: string | null
+  creationMode?: string
 }
 
 function mapRawToOption(raw: RawGenerationModel): GenerationConfigOption {
@@ -341,39 +365,6 @@ function findAutoContinueItemId(
   return fallback?.id || null
 }
 
-function getUngeneratedReferencedAssets(
-  item: BatchItemDTO,
-  targetShotIds?: string[],
-): WorkflowAssetItem[] {
-  const s3Assets = item.stageOutputs.asset_extraction?.items || []
-  if (s3Assets.length === 0) return []
-  const s3ById = new Map(s3Assets.map((a) => [a.id, a]))
-  const sbShots = item.stageOutputs.storyboard?.shots || []
-  const s5Shots = item.stageOutputs.video_gen?.shots || []
-  const filterSet = targetShotIds && targetShotIds.length > 0 ? new Set(targetShotIds) : null
-  const missing: WorkflowAssetItem[] = []
-  const seen = new Set<string>()
-  const collectIds = (ids?: string[]) => {
-    for (const id of ids || []) {
-      if (seen.has(id)) continue
-      const asset = s3ById.get(id)
-      if (asset && !((asset.status === 'ready' || asset.status === 'reused') && Boolean(asset.materialId))) {
-        seen.add(id)
-        missing.push(asset)
-      }
-    }
-  }
-  for (const sh of sbShots) {
-    if (filterSet && !filterSet.has(sh.shotId)) continue
-    collectIds(sh.referencedAssetIds)
-  }
-  for (const sh of s5Shots) {
-    if (filterSet && !filterSet.has(sh.shotId)) continue
-    collectIds(sh.referencedAssetIds)
-  }
-  return missing
-}
-
 let elapsedValue = 0
 let elapsedTimer: ReturnType<typeof setInterval> | null = null
 const elapsedListeners = new Set<() => void>()
@@ -420,6 +411,12 @@ export function BatchWorkflowClient({
   const router = useRouter()
 
   const [projectName, setProjectName] = useState('')
+  const [parentWorkId, setParentWorkId] = useState<string | null>(null)
+  const [parentWorkName, setParentWorkName] = useState('')
+  const [canDeleteProject, setCanDeleteProject] = useState(false)
+  const [projectLoadError, setProjectLoadError] = useState<string | null>(null)
+  const [deletingProject, setDeletingProject] = useState(false)
+  const [renamingProject, setRenamingProject] = useState(false)
   const [skills, setSkills] = useState<WorkflowSkillDTO[]>([])
   const [skillCacheById, setSkillCacheById] = useState<Record<string, WorkflowSkillDTO>>({})
   const [templates, setTemplates] = useState<WorkflowTemplateDTO[]>([])
@@ -430,6 +427,7 @@ export function BatchWorkflowClient({
   const [activeStage, setActiveStage] = useState<WorkflowStage>('script_analysis')
 
   const [genConfig, setGenConfig] = useState<GenerationConfigState>({
+    videoUnderstandingModels: FALLBACK_VIDEO_UNDERSTANDING_OPTIONS,
     textModels: [],
     imageModels: [],
     videoModels: [],
@@ -440,9 +438,8 @@ export function BatchWorkflowClient({
 
   // Popover & Modal anchors/toggles
   const runSwitcherRef = useRef<HTMLButtonElement>(null)
-  const textModelBtnRef = useRef<HTMLButtonElement>(null)
-  const imageModelBtnRef = useRef<HTMLButtonElement>(null)
-  const videoModelBtnRef = useRef<HTMLButtonElement>(null)
+  const workMenuRef = useRef<HTMLButtonElement>(null)
+  const modelMenuBtnRef = useRef<HTMLButtonElement>(null)
   const stageSkillAnchorRefs = useRef<Record<WorkflowStage, HTMLButtonElement | null>>({
     script_analysis: null,
     script_rewrite: null,
@@ -453,7 +450,9 @@ export function BatchWorkflowClient({
   const stageSkillPopoverAnchorRef = useRef<HTMLElement | null>(null)
 
   const [openRunSwitcher, setOpenRunSwitcher] = useState(false)
+  const [openWorkMenu, setOpenWorkMenu] = useState(false)
   const [openModelPopover, setOpenModelPopover] = useState<ModelSlotKind | null>(null)
+  const [openModelMenu, setOpenModelMenu] = useState(false)
   const [openStageSkillPopover, setOpenStageSkillPopover] = useState<WorkflowStage | null>(null)
   const [showCreateRunModal, setShowCreateRunModal] = useState(false)
   const [showAddItemModal, setShowAddItemModal] = useState(false)
@@ -483,13 +482,20 @@ export function BatchWorkflowClient({
   const [optimisticRunningSince, setOptimisticRunningSince] = useState<number | null>(null)
   const runningStage = runningStageKey !== null
 
-  // Create Run Modal State
+  // Create Run / Work Modal State
+  const [workOptions, setWorkOptions] = useState<WorkOption[]>([])
   const [projectOptions, setProjectOptions] = useState<ProjectOption[]>([])
+  const [createModalMode, setCreateModalMode] = useState<'new_work' | 'existing_project'>(projectId ? 'existing_project' : 'new_work')
+  const [newWorkParentId, setNewWorkParentId] = useState('')
   const [newRunProjectId, setNewRunProjectId] = useState(projectId || '')
   const [newRunTitle, setNewRunTitle] = useState('')
   const [newRunTemplateId, setNewRunTemplateId] = useState('')
   const [newRunMode, setNewRunMode] = useState<BatchRunMode>('gated')
+  const [newRunVideoUnderstandingModel, setNewRunVideoUnderstandingModel] = useState<VideoUnderstandingModelId>(
+    DEFAULT_WORKFLOW_MODEL_CONFIG.videoUnderstandingModel,
+  )
   const [newRunPastedScript, setNewRunPastedScript] = useState('')
+  const [createAdvancedOpen, setCreateAdvancedOpen] = useState(false)
   const [creatingRun, setCreatingRun] = useState(false)
 
   // Add Item Modal State
@@ -512,6 +518,8 @@ export function BatchWorkflowClient({
   const activeRevisionItemRef = useRef<BatchItemDTO | null>(null)
   const activeRunRef = useRef<BatchRunDTO | null>(activeRun)
   activeRunRef.current = activeRun
+  // Run being navigated to while activeRunRef is cleared; lets its detail response through.
+  const selectedRunIdRef = useRef<string | null>(null)
   const activeStageRef = useRef<WorkflowStage>(activeStage)
   activeStageRef.current = activeStage
   const mutationSeqRef = useRef(0)
@@ -572,7 +580,7 @@ export function BatchWorkflowClient({
     setRuns((prev) => prev.some((run) => run.id === updated.id)
       ? prev.map((run) => run.id === updated.id ? { ...run, ...updated } : run)
       : prev)
-    const currentRunId = activeRunRef.current?.id || null
+    const currentRunId = activeRunRef.current?.id || selectedRunIdRef.current
     if (!currentRunId || updated.id !== currentRunId) return false
     const dirtyItemId = options?.preserveDirtyDraft && activeStageDirtyRef.current
       ? activeItemIdRef.current
@@ -652,19 +660,40 @@ export function BatchWorkflowClient({
 
   const loadAll = useCallback(async () => {
     setLoadingInitial(true)
+    setProjectLoadError(null)
+    if (projectId) {
+      rememberProjectCreationMode(projectId, 'batch_workflow')
+    }
     try {
       const runsQuery = projectId ? `?projectId=${encodeURIComponent(projectId)}&limit=50` : '?limit=50'
       const genConfigQuery = projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''
 
-      const [skillsRes, templatesRes, runsRes, genConfigRes, projectRes] = await Promise.all([
+      const [skillsRes, templatesRes, runsRes, genConfigRes, projectRes, worksDirectory] = await Promise.all([
         apiFetch(`/api/batch-workflow/skills${canManageSkills ? '' : '?view=summary'}`, { cache: 'no-store' }),
         apiFetch('/api/batch-workflow/templates', { cache: 'no-store' }),
         apiFetch(`/api/batch-workflow/runs${runsQuery}`, { cache: 'no-store' }),
         apiFetch(`/api/frameos/generation-config${genConfigQuery}`, { cache: 'no-store' }).catch(() => null),
         projectId
           ? apiFetch(`/api/projects/${encodeURIComponent(projectId)}`, { cache: 'no-store' }).catch(() => null)
-          : apiFetch('/api/projects?pageSize=50', { cache: 'no-store' }).catch(() => null),
+          : Promise.resolve(null),
+        !projectId
+          ? fetchAllWorks({ pageSize: 50, fallbackErrorMessage: '加载项目目录失败' }).catch(() => null)
+          : Promise.resolve(null),
       ])
+
+      if (projectId && ((projectRes && (projectRes.status === 404 || projectRes.status === 403)) || runsRes.status === 404 || runsRes.status === 403)) {
+        const message = (projectRes && projectRes.status === 403) || runsRes.status === 403
+          ? '当前账号无权访问该视频工作流作品。'
+          : '该视频工作流作品不存在，或已被移入回收站。'
+        setProjectLoadError(message)
+        setRuns([])
+        selectedRunIdRef.current = null
+        activeRunRef.current = null
+        setSelectedRunId(null)
+        setActiveRun(null)
+        setSelectedItemId(null)
+        return
+      }
 
       if (!skillsRes.ok) throw new Error(await readApiErrorMessage(skillsRes, '加载 Skill 列表失败'))
       if (!templatesRes.ok) throw new Error(await readApiErrorMessage(templatesRes, '加载赛道模板失败'))
@@ -688,14 +717,19 @@ export function BatchWorkflowClient({
 
       if (genConfigRes && genConfigRes.ok) {
         const gp = await genConfigRes.json() as {
+          videoUnderstandingModels?: RawGenerationModel[]
           textModels?: RawGenerationModel[]
           imageModels?: RawGenerationModel[]
           videoModels?: RawGenerationModel[]
         }
+        const rawVu = Array.isArray(gp.videoUnderstandingModels) && gp.videoUnderstandingModels.length > 0
+          ? gp.videoUnderstandingModels.map(mapRawToOption)
+          : FALLBACK_VIDEO_UNDERSTANDING_OPTIONS
         const rawText = Array.isArray(gp.textModels) ? gp.textModels : []
         const rawImg = Array.isArray(gp.imageModels) ? gp.imageModels : []
         const rawVid = Array.isArray(gp.videoModels) ? gp.videoModels : []
         setGenConfig({
+          videoUnderstandingModels: rawVu,
           textModels: rawText.map(mapRawToOption),
           imageModels: rawImg.map(mapRawToOption),
           videoModels: rawVid.map(mapRawToOption),
@@ -705,22 +739,78 @@ export function BatchWorkflowClient({
         })
       }
 
-      if (projectRes && projectRes.ok) {
+      if (projectId && projectRes && projectRes.ok) {
         const projPayload = await projectRes.json() as {
           name?: string
-          project?: { name?: string }
-          work?: { name?: string }
-          projects?: Array<{ id?: string; name?: string }>
-          works?: Array<{ id?: string; name?: string }>
+          project?: {
+            name?: string
+            workId?: string | null
+            canDelete?: boolean
+            work?: { id?: string; name?: string } | null
+          }
+          work?: {
+            name?: string
+            workId?: string | null
+            projectId?: string | null
+            workName?: string | null
+            canDelete?: boolean
+          }
         }
-        if (projectId) {
-          setProjectName(projPayload.work?.name || projPayload.project?.name || projPayload.name || '')
-          setNewRunProjectId(projectId)
-        } else {
-          const list = (projPayload.projects || projPayload.works || [])
-            .filter((p): p is { id: string; name: string } => Boolean(p?.id && p?.name))
-          setProjectOptions(list)
-          if (list.length > 0 && !newRunProjectId) setNewRunProjectId(list[0].id)
+        const resolvedName = projPayload.work?.name || projPayload.project?.name || projPayload.name || ''
+        const resolvedParentId = projPayload.work?.workId
+          || projPayload.work?.projectId
+          || projPayload.project?.workId
+          || projPayload.project?.work?.id
+          || null
+        const resolvedParentName = projPayload.work?.workName || projPayload.project?.work?.name || ''
+        const resolvedCanDelete = projPayload.project?.canDelete === true || projPayload.work?.canDelete === true
+        setProjectName(resolvedName)
+        setParentWorkId(resolvedParentId)
+        setParentWorkName(resolvedParentName)
+        setCanDeleteProject(resolvedCanDelete)
+        setNewRunProjectId(projectId)
+      } else if (!projectId && worksDirectory) {
+        const nextWorks: WorkOption[] = worksDirectory.works
+          .filter((work) => !work.virtual)
+          .map((work) => ({
+            id: work.id,
+            name: work.name,
+            canCreateProjects: Boolean(work.canCreateProjects),
+          }))
+        const seenProjectIds = new Set<string>()
+        const nextProjects: ProjectOption[] = []
+        for (const work of worksDirectory.works) {
+          for (const proj of work.projects) {
+            if (seenProjectIds.has(proj.id)) continue
+            seenProjectIds.add(proj.id)
+            nextProjects.push({
+              id: proj.id,
+              name: proj.name,
+              workId: work.virtual ? null : work.id,
+              workName: work.virtual ? '未归属项目' : work.name,
+              creationMode: proj.creationMode,
+            })
+          }
+        }
+        // Sort batch_workflow works first so standalone creation & switcher feel natural
+        nextProjects.sort((a, b) => {
+          const aBatch = a.creationMode === 'batch_workflow' ? 0 : 1
+          const bBatch = b.creationMode === 'batch_workflow' ? 0 : 1
+          return aBatch - bBatch
+        })
+        setWorkOptions(nextWorks)
+        setProjectOptions(nextProjects)
+        const creatableWork = nextWorks.find((w) => w.canCreateProjects) || nextWorks[0]
+        if (creatableWork && !newWorkParentId) {
+          setNewWorkParentId(creatableWork.id)
+        }
+        if (nextWorks.some((w) => w.canCreateProjects)) {
+          setCreateModalMode('new_work')
+        } else if (nextProjects.length > 0) {
+          setCreateModalMode('existing_project')
+        }
+        if (nextProjects.length > 0 && !newRunProjectId) {
+          setNewRunProjectId(nextProjects[0].id)
         }
       }
 
@@ -736,6 +826,7 @@ export function BatchWorkflowClient({
         activeStageDirtyRef.current = false
         setActiveRun(null)
         setSelectedItemId(null)
+        selectedRunIdRef.current = targetId
         setSelectedRunId(targetId)
         const detailed = await loadRunDetail(targetId)
         const firstItem = detailed?.items?.[0]
@@ -744,6 +835,7 @@ export function BatchWorkflowClient({
           setActiveStage(firstItem.currentStage || 'script_analysis')
         }
       } else {
+        selectedRunIdRef.current = null
         setSelectedRunId(null)
         setActiveRun(null)
         setSelectedItemId(null)
@@ -1361,16 +1453,7 @@ export function BatchWorkflowClient({
           setTrialViewMode('original')
           setActiveStage(nextStage)
           if (!silent) {
-            const approvedItem = payload.run?.items?.find((item) => item.id === requestItemId)
-            const canContinue = approvedItem
-              ? !getStageRunBlockReason(approvedItem, nextStage)
-              : false
-            notify(
-              canContinue
-                ? `已确认「${WORKFLOW_STAGE_META[stage].label}」，点击「确认并继续生成」运行「${WORKFLOW_STAGE_META[nextStage].label}」。`
-                : `已确认「${WORKFLOW_STAGE_META[stage].label}」，进入「${WORKFLOW_STAGE_META[nextStage].label}」。`,
-              'success',
-            )
+            notify(`已确认「${WORKFLOW_STAGE_META[stage].label}」，进入「${WORKFLOW_STAGE_META[nextStage].label}」。`, 'success')
           }
         } else if (!silent) {
           notify('已确认当前环节', 'success')
@@ -1771,6 +1854,7 @@ export function BatchWorkflowClient({
         activeRevisionItemRef.current = null
         activeStageDirtyRef.current = false
         setOpenRunSwitcher(false)
+        selectedRunIdRef.current = nextId
         setSelectedRunId(nextId)
         setActiveRun(null)
         setSelectedItemId(null)
@@ -1784,40 +1868,100 @@ export function BatchWorkflowClient({
   }, [flushDirtyDraftBeforeSwitch, loadRunDetail, notify])
 
   const handleDeleteRun = useCallback(async (run: BatchRunDTO) => {
+    const isLastRunInProject = Boolean(projectId && runs.length <= 1)
     const ok = await confirmAction({
       title: `删除工作流批次「${run.title}」？`,
-      message: '将移除此批次下的全部中间产出记录（已同步到资产库和画布的素材不受影响）。',
+      message: isLastRunInProject
+        ? '将移除此批次下的全部中间产出记录（作品本身仍保留在项目中；已同步到资产库和画布的素材不受影响）。'
+        : '将移除此批次下的全部中间产出记录（已同步到资产库和画布的素材不受影响）。',
       confirmLabel: '确认删除',
       danger: true,
     })
     if (!ok) return
     try {
-      await performWithDraftFlush(flushDirtyDraftBeforeSwitch, async () => {
-        const response = await apiFetch(`/api/batch-workflow/runs/${encodeURIComponent(run.id)}`, {
-          method: 'DELETE',
-        })
-        if (!response.ok) throw await readWorkflowMutationError(response, '删除工作流批次失败')
-        setOpenRunSwitcher(false)
-        const remaining = runs.filter((r) => r.id !== run.id)
-        setRuns(remaining)
-        if (selectedRunId === run.id) {
-          const nextId = remaining[0]?.id || null
-          activeRunRef.current = null
-          activeRevisionItemRef.current = null
-          activeStageDirtyRef.current = false
-          setSelectedRunId(nextId)
-          if (nextId) await loadRunDetail(nextId)
-          else {
-            setActiveRun(null)
-            setSelectedItemId(null)
-          }
-        }
-        notify(`已删除批次「${run.title}」`, 'info')
+      const deletingActiveRun = run.id === activeRunRef.current?.id || run.id === selectedRunId
+      // Do NOT flush dirty draft into the run being deleted (could fail on revision conflict and block deletion).
+      if (deletingActiveRun) {
+        activeStageDirtyRef.current = false
+      }
+      const response = await apiFetch(`/api/batch-workflow/runs/${encodeURIComponent(run.id)}`, {
+        method: 'DELETE',
       })
+      if (!response.ok) throw await readWorkflowMutationError(response, '删除工作流批次失败')
+      setOpenRunSwitcher(false)
+      const remaining = runs.filter((r) => r.id !== run.id)
+      setRuns(remaining)
+      if (deletingActiveRun) {
+        const nextId = remaining[0]?.id || null
+        activeRunRef.current = null
+        activeRevisionItemRef.current = null
+        activeStageDirtyRef.current = false
+        selectedRunIdRef.current = nextId
+        setSelectedRunId(nextId)
+        setTrialState(null)
+        setTrialViewMode('original')
+        if (nextId) await loadRunDetail(nextId)
+        else {
+          setActiveRun(null)
+          setSelectedItemId(null)
+        }
+      }
+      notify(`已删除批次「${run.title}」`, 'info')
     } catch (err) {
       notify(err instanceof Error ? err.message : '删除批次失败', 'error')
     }
-  }, [flushDirtyDraftBeforeSwitch, loadRunDetail, notify, runs, selectedRunId])
+  }, [loadRunDetail, notify, projectId, runs, selectedRunId])
+
+  const handleRenameProject = useCallback(async () => {
+    if (!projectId || renamingProject) return
+    setOpenWorkMenu(false)
+    const nextName = window.prompt('请输入新的作品名称', projectName || activeRun?.title || '')?.trim()
+    if (!nextName || nextName === projectName) return
+    setRenamingProject(true)
+    try {
+      const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: nextName }),
+      })
+      if (!response.ok) throw new Error(await readApiErrorMessage(response, '重命名作品失败'))
+      setProjectName(nextName)
+      notifyProjectChanged(projectId)
+      notify(`作品已重命名为「${nextName}」`, 'success')
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '重命名作品失败', 'error')
+    } finally {
+      setRenamingProject(false)
+    }
+  }, [activeRun?.title, notify, projectId, projectName, renamingProject])
+
+  const handleDeleteProject = useCallback(async () => {
+    if (!projectId || !canDeleteProject || deletingProject) return
+    setOpenWorkMenu(false)
+    const displayName = projectName || activeRun?.title || '此视频工作流作品'
+    const ok = await confirmAction({
+      title: `删除作品「${displayName}」？`,
+      message: '作品将移入回收站，15 天内可在「我的项目 → 回收站」中恢复。',
+      confirmLabel: '确认删除',
+      danger: true,
+    })
+    if (!ok) return
+    setDeletingProject(true)
+    try {
+      activeStageDirtyRef.current = false
+      const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}`, {
+        method: 'DELETE',
+      })
+      if (!response.ok) throw new Error(await readApiErrorMessage(response, '删除作品失败'))
+      notifyProjectChanged(projectId)
+      notify(`已将作品「${displayName}」移入回收站`, 'info')
+      router.push(parentWorkId ? projectLinkProps(parentWorkId) : { pathname: '/projects' })
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '删除作品失败', 'error')
+    } finally {
+      setDeletingProject(false)
+    }
+  }, [activeRun?.title, canDeleteProject, deletingProject, notify, parentWorkId, projectId, projectName, router])
 
   const handleDeleteItem = useCallback(async (item: BatchItemDTO) => {
     if (!activeRun) return
@@ -1845,9 +1989,80 @@ export function BatchWorkflowClient({
   }, [activeRun, notify, syncRunState])
 
   const handleCreateRun = async () => {
+    const creatingNewWork = !projectId && createModalMode === 'new_work'
+    if (creatingNewWork) {
+      if (!newWorkParentId) {
+        notify('请先选择一个所属项目。', 'error')
+        return
+      }
+      const trimmedName = newRunTitle.trim()
+      if (!trimmedName) {
+        notify('请输入新工作流作品名称。', 'error')
+        return
+      }
+      setCreatingRun(true)
+      try {
+        await flushDirtyDraftBeforeSwitch()
+        const tpl = templates.find((t) => t.id === newRunTemplateId) || templates[0]
+        const form = new FormData()
+        form.set('name', trimmedName.slice(0, 40))
+        form.set('creationMode', 'batch_workflow')
+        form.set('parentProjectId', newWorkParentId)
+        form.set('workId', newWorkParentId)
+        form.set('collaborationMode', 'solo')
+        form.set('projectLevel', 'Nori1.0')
+        form.set('contentType', 'story')
+        form.set('projectStyle', 'live-action')
+        form.set('materialType', 'script')
+        form.set('targetEpisodeCount', '0')
+        form.set('targetAudience', 'zh-platform')
+        form.set('videoRatio', '9:16')
+        form.set('videoResolution', '720p')
+        form.set('episodeDurationMode', 'per-episode')
+        form.set('episodeDurationValue', '120')
+        form.set('targetEpisodeDurationSeconds', '120')
+        form.set('batchWorkflow', JSON.stringify({
+          templateId: tpl?.id || undefined,
+          track: tpl?.track || undefined,
+          runMode: newRunMode,
+          modelConfig: {
+            videoUnderstandingModel: newRunVideoUnderstandingModel,
+          },
+          ...(newRunPastedScript.trim()
+            ? {
+                items: [{
+                  title: trimmedName,
+                  input: {
+                    sourceType: 'pasted_script' as const,
+                    skipVideoAnalysis: true,
+                    pastedScript: newRunPastedScript.trim(),
+                  },
+                }],
+              }
+            : {}),
+        }))
+        const response = await apiFetch('/api/projects', { method: 'POST', body: form })
+        if (!response.ok) throw new Error(await readApiErrorMessage(response, '创建视频工作流作品失败'))
+        const payload = await response.json() as { work?: { id?: string }; project?: { id?: string } }
+        const createdProjectId = payload.work?.id || payload.project?.id
+        if (!createdProjectId) throw new Error('创建成功但未返回作品 ID')
+        rememberProjectCreationMode(createdProjectId, 'batch_workflow')
+        setShowCreateRunModal(false)
+        setNewRunTitle('')
+        setNewRunPastedScript('')
+        notify(`已创建视频工作流作品「${trimmedName}」，正在进入…`, 'success')
+        router.push({ pathname: projectBatchWorkflowHref(createdProjectId) })
+      } catch (err) {
+        notify(err instanceof Error ? err.message : '创建视频工作流作品失败', 'error')
+      } finally {
+        setCreatingRun(false)
+      }
+      return
+    }
+
     const targetProjectId = projectId || newRunProjectId
     if (!targetProjectId) {
-      notify('请先选择一个所属作品项目。', 'error')
+      notify('请先选择一个所属作品。', 'error')
       return
     }
     setCreatingRun(true)
@@ -1878,6 +2093,9 @@ export function BatchWorkflowClient({
           track: tpl?.track || undefined,
           title: newRunTitle.trim() || `${tpl?.name || '视频工作流'} · ${new Date().toLocaleDateString('zh-CN')}`,
           runMode: newRunMode,
+          modelConfig: {
+            videoUnderstandingModel: newRunVideoUnderstandingModel,
+          },
           items: initialItems,
         }),
       })
@@ -1894,6 +2112,7 @@ export function BatchWorkflowClient({
         setShowCreateRunModal(false)
         setNewRunTitle('')
         setNewRunPastedScript('')
+        selectedRunIdRef.current = payload.run.id
         setSelectedRunId(payload.run.id)
         syncRunState(payload.run, payload.run.items?.[0]?.id)
         setActiveStage(payload.run.items?.[0]?.currentStage || 'script_analysis')
@@ -2038,8 +2257,10 @@ export function BatchWorkflowClient({
         if (modalNodes.length > ownModalOpenCount) return
 
         if (openModelPopover) setOpenModelPopover(null)
+        else if (openModelMenu) setOpenModelMenu(false)
         else if (openStageSkillPopover) setOpenStageSkillPopover(null)
         else if (openRunSwitcher) setOpenRunSwitcher(false)
+        else if (openWorkMenu) setOpenWorkMenu(false)
         else if (skillLibraryOpen) setSkillLibraryOpen(false)
         else if (showAddItemModal && !addingItem && !addItemUploading) setShowAddItemModal(false)
         else if (showCreateRunModal && !creatingRun) setShowCreateRunModal(false)
@@ -2048,8 +2269,10 @@ export function BatchWorkflowClient({
 
       const hasOpenOverlay = Boolean(
         openModelPopover
+        || openModelMenu
         || openStageSkillPopover
         || openRunSwitcher
+        || openWorkMenu
         || showCreateRunModal
         || showAddItemModal
         || showAddItemVideoPicker
@@ -2062,7 +2285,7 @@ export function BatchWorkflowClient({
         if (!activeRun || !activeItem || runningStage || savingDraft || isViewingTrial) return
         if (activeStage === 'video_gen') {
           event.preventDefault()
-          notify('视频生成请使用「批量生成视频」，⌘Enter 仅用于确认中间环节草稿。', 'info')
+          notify('生成视频请点击审片室右上角的「生成」按钮，⌘Enter 仅用于确认前 4 步。', 'info')
           return
         }
         const latestDraft = activeDraftGetterRef.current?.()
@@ -2106,9 +2329,11 @@ export function BatchWorkflowClient({
     creatingRun,
     handleReviewStage,
     isViewingTrial,
+    openModelMenu,
     openModelPopover,
     openRunSwitcher,
     openStageSkillPopover,
+    openWorkMenu,
     runningStage,
     savingDraft,
     showAddItemModal,
@@ -2260,190 +2485,43 @@ export function BatchWorkflowClient({
     }
   }, [activeStageSkill, activeTrialForStage, adoptingTrial, handleSkillSavedFromDock, notify])
 
-  const handleTopbarGenerateVideos = useCallback(async (shotIds?: string[]) => {
-    if (!activeItem) return
-    const missingAssets = getUngeneratedReferencedAssets(activeItem, shotIds)
-    if (missingAssets.length > 0) {
-      const namesPreview = missingAssets.slice(0, 4).map((a) => `@${a.name}`).join('、')
-      const suffix = missingAssets.length > 4 ? ` 等 ${missingAssets.length} 项` : ''
-      const ok = await confirmAction({
-        title: '被引用资产尚未出图，仍要提交生视频？',
-        message: `有 ${missingAssets.length} 项被引用资产（${namesPreview}${suffix}）尚未出图，生视频将无法保持角色/场景一致且会消耗视频生成额度。建议先返回第 3 步一键出图。`,
-        confirmLabel: '仍要生视频',
-        cancelLabel: '去第 3 步出图',
-      })
-      if (!ok) {
-        void switchActiveStage('asset_extraction').catch(() => {})
-        return
-      }
-    }
-    await handleGenerateVideos({
-      ...(shotIds && shotIds.length > 0 ? { shotIds } : {}),
-      forceRerun: false,
-    })
-  }, [activeItem, handleGenerateVideos, switchActiveStage])
-
-  // Context-aware topbar Primary CTA (non-destructive in gated mode; step-loop in auto mode)
+  // Only rendered in auto mode; in gated mode every step view owns its single primary action.
   const topbarPrimaryCta = useMemo<{
     label: string
-    icon: 'play' | 'monitor' | 'sparkles' | 'check' | 'arrowRight'
+    icon: 'play' | 'check'
     disabled: boolean
     busy: boolean
     onClick: () => void
   }>(() => {
     if (!activeRun || !activeItem) {
       return {
-        label: '运行当前环节',
+        label: '一键全流程运行',
         icon: 'play',
         disabled: true,
         busy: false,
         onClick: () => {},
       }
     }
-    if (activeRun.runMode === 'auto') {
-      const waitingMessage = getAutoWaitingReviewMessage(activeRun, activeItem)
-      return {
-        label: waitingMessage ? '待确认后继续' : advancingRun ? '全流程运行中…' : '一键全流程运行',
-        icon: waitingMessage ? 'check' : 'play',
-        disabled: runningStage || advancingRun,
-        busy: runningStage || advancingRun,
-        onClick: () => {
-          if (autoLoopRunningRef.current) return
-          void (async () => {
-            await flushDirtyDraftBeforeSwitch()
-            const waitingMessage = getAutoWaitingReviewMessage(activeRun, activeItem)
-            if (waitingMessage) {
-              notify(waitingMessage, 'info')
-              return
-            }
-            await runAutoPipelineLoop(activeRun.id, activeItem.id, activeRunRef.current || activeRun)
-          })()
-        },
-      }
-    }
-
-    if (activeStage === 'video_gen') {
-      const s5 = activeItem.stageOutputs.video_gen
-      const s5Shots = Array.isArray(s5?.shots) ? s5.shots : []
-      const pendingOrFailed = s5Shots.filter((sh) => {
-        const takes = Array.isArray(sh.takes) ? sh.takes : []
-        const sel = sh.selectedTakeIndex >= 0 && sh.selectedTakeIndex < takes.length
-          ? takes[sh.selectedTakeIndex]
-          : takes[takes.length - 1]
-        return !sel || sel.status === 'pending' || sel.status === 'failed'
-      })
-      const rendering = s5Shots.filter((sh) => {
-        const takes = Array.isArray(sh.takes) ? sh.takes : []
-        const sel = sh.selectedTakeIndex >= 0 && sh.selectedTakeIndex < takes.length
-          ? takes[sh.selectedTakeIndex]
-          : takes[takes.length - 1]
-        return sel?.status === 'queued' || sel?.status === 'processing'
-      })
-      if (s5Shots.length > 0 && pendingOrFailed.length === 0 && rendering.length > 0) {
-        return {
-          label: `云端渲染中 (${s5?.readyCount || 0}/${s5Shots.length})…`,
-          icon: 'play',
-          disabled: true,
-          busy: true,
-          onClick: () => {},
-        }
-      }
-      if (s5Shots.length > 0 && pendingOrFailed.length === 0) {
-        return {
-          label: '展开到无限画布',
-          icon: 'monitor',
-          disabled: materializingCanvas,
-          busy: materializingCanvas,
-          onClick: () => {
-            void handleMaterializeCanvas(false)
-          },
-        }
-      }
-      return {
-        label: runningStage ? '提交视频中…' : '批量生成视频',
-        icon: 'sparkles',
-        disabled: runningStage || advancingRun,
-        busy: runningStage,
-        onClick: () => {
-          const targetShotIds = s5Shots.length > 0 ? pendingOrFailed.map((sh) => sh.shotId) : undefined
-          void handleTopbarGenerateVideos(targetShotIds)
-        },
-      }
-    }
-
-    const stageOutput = activeItem.stageOutputs?.[activeStage]
-    const nextStage = getNextWorkflowStage(activeStage, activeRun.templateSnapshot?.stages)
-    if (!stageOutput || activeStageState.status === 'failed') {
-      return {
-        label: runningStage ? '运行中…' : '运行当前环节',
-        icon: 'play',
-        disabled: runningStage || advancingRun,
-        busy: runningStage,
-        onClick: () => {
-          const blockReason = getStageRunBlockReason(activeItem, activeStage)
-          if (blockReason) {
-            notify(blockReason, 'error')
-            return
-          }
-          void handleRunStage(activeStage, { forceRerun: true }).catch(() => {})
-        },
-      }
-    }
-    if (activeStageState.status === 'waiting_review' || activeStageState.status === 'pending') {
-      return {
-        label: savingDraft ? '保存确认中…' : '确认并继续生成',
-        icon: 'check',
-        disabled: runningStage || advancingRun || savingDraft || isViewingTrial,
-        busy: savingDraft,
-        onClick: () => {
-          const latestDraft = activeDraftGetterRef.current?.() ?? stageOutput
-          const blockReason = getApprovalBlockReason(activeItem, activeStage, latestDraft)
-          if (blockReason) {
-            notify(blockReason, 'error')
-            return
-          }
-          void handleReviewStage(activeStage, 'approve', latestDraft).catch(() => {})
-        },
-      }
-    }
-    if (nextStage) {
-      return {
-        label: '进入下一环节',
-        icon: 'arrowRight',
-        disabled: runningStage || advancingRun || savingDraft,
-        busy: false,
-        onClick: () => {
-          void switchActiveStage(nextStage).catch(() => {})
-        },
-      }
-    }
+    const waitingMessage = getAutoWaitingReviewMessage(activeRun, activeItem)
     return {
-      label: '运行当前环节',
-      icon: 'play',
+      label: waitingMessage ? '待确认后继续' : advancingRun ? '全流程运行中…' : '一键全流程运行',
+      icon: waitingMessage ? 'check' : 'play',
       disabled: runningStage || advancingRun,
-      busy: runningStage,
+      busy: runningStage || advancingRun,
       onClick: () => {
-        void handleRunStage(activeStage, { forceRerun: true })
+        if (autoLoopRunningRef.current) return
+        void (async () => {
+          await flushDirtyDraftBeforeSwitch()
+          const waitingMessage = getAutoWaitingReviewMessage(activeRun, activeItem)
+          if (waitingMessage) {
+            notify(waitingMessage, 'info')
+            return
+          }
+          await runAutoPipelineLoop(activeRun.id, activeItem.id, activeRunRef.current || activeRun)
+        })()
       },
     }
-  }, [
-    activeItem,
-    activeRun,
-    activeStage,
-    activeStageState.status,
-    advancingRun,
-    flushDirtyDraftBeforeSwitch,
-    handleMaterializeCanvas,
-    handleReviewStage,
-    handleRunStage,
-    handleTopbarGenerateVideos,
-    isViewingTrial,
-    materializingCanvas,
-    runAutoPipelineLoop,
-    runningStage,
-    savingDraft,
-    switchActiveStage,
-  ])
+  }, [activeItem, activeRun, advancingRun, flushDirtyDraftBeforeSwitch, notify, runAutoPipelineLoop, runningStage])
 
   const projectNavigation: FosProjectNavigation | undefined = projectId
     ? {
@@ -2461,9 +2539,24 @@ export function BatchWorkflowClient({
     activeStageState.stale && currentStaleKey && !dismissedStaleKeys.has(currentStaleKey),
   )
 
+  const videoUnderstandingLabel = resolveVideoUnderstandingModelLabel(modelConfig.videoUnderstandingModel)
   const textModelLabel = resolveModelDisplayLabel(modelConfig.textModelKey, genConfig.rawTextModels)
   const imageModelLabel = resolveModelDisplayLabel(modelConfig.imageModelKey, genConfig.rawImageModels)
   const videoModelLabel = resolveModelDisplayLabel(modelConfig.videoModelKey, genConfig.rawVideoModels)
+
+  const projectOptionById = useMemo(
+    () => new Map(projectOptions.map((item) => [item.id, item])),
+    [projectOptions],
+  )
+  const activeRunProjectMeta = activeRun ? projectOptionById.get(activeRun.projectId) || null : null
+  const returnToProjectHref = parentWorkId ? projectLinkProps(parentWorkId) : { pathname: '/projects' as const }
+  const switcherDisplayLabel = projectId
+    ? (runs.length > 1 && activeRun?.title
+      ? `${projectName || '视频工作流'} · ${activeRun.title}`
+      : projectName || activeRun?.title || '视频工作流')
+    : (activeRun
+      ? (activeRunProjectMeta ? `${activeRunProjectMeta.name}` : activeRun.title)
+      : '视频工作流')
 
   const stageOutputForDock = activeItem?.stageOutputs?.[activeStage] ?? null
   const stageQcReport = ((stageOutputForDock as { qc?: WorkflowQcReport } | null)?.qc || null)
@@ -2482,19 +2575,21 @@ export function BatchWorkflowClient({
     [activeItem?.stageOutputs?.storyboard?.shots],
   )
 
-  const activeModelPopoverAnchorRef =
-    openModelPopover === 'text'
-      ? textModelBtnRef
-      : openModelPopover === 'image'
-        ? imageModelBtnRef
-        : videoModelBtnRef
+  const modelSlots: Array<{ kind: ModelSlotKind; label: string; value: string }> = [
+    { kind: 'video_understanding', label: '视频理解', value: videoUnderstandingLabel },
+    { kind: 'text', label: '文本', value: textModelLabel },
+    { kind: 'image', label: '生图', value: imageModelLabel },
+    { kind: 'video', label: '生视频', value: `${videoModelLabel} · ${modelConfig.videoAspectRatio} · ${modelConfig.videoResolution}` },
+  ]
 
   const activeModelPopoverList =
-    openModelPopover === 'text'
-      ? genConfig.textModels
-      : openModelPopover === 'image'
-        ? genConfig.imageModels
-        : genConfig.videoModels
+    openModelPopover === 'video_understanding'
+      ? genConfig.videoUnderstandingModels
+      : openModelPopover === 'text'
+        ? genConfig.textModels
+        : openModelPopover === 'image'
+          ? genConfig.imageModels
+          : genConfig.videoModels
 
   return (
     <FosShell
@@ -2506,36 +2601,92 @@ export function BatchWorkflowClient({
         {/* Adaptive Command Header */}
         <header className="wf-topbar">
           <div className="wf-topbar-left">
-            <span className="wf-brand-icon">
-              <AppIcon name="clapperboard" className="h-4 w-4" />
-            </span>
-
-            <button
-              ref={runSwitcherRef}
-              type="button"
-              className="wf-run-switcher"
-              aria-haspopup="menu"
-              aria-expanded={openRunSwitcher}
-              onClick={() => setOpenRunSwitcher((v) => !v)}
-            >
-              <span>{activeRun?.title || (projectName ? `${projectName} · 工作流` : '新建视频工作流')}</span>
-              <AppIcon name="chevronDown" className="h-3.5 w-3.5 shrink-0 opacity-70" />
-            </button>
-
-            {activeRun ? (
-              <span className="wf-badge is-accent">
-                {WORKFLOW_TRACK_LABELS[activeRun.track] || activeRun.track}
+            {projectId ? (
+              <>
+                <Link
+                  href={returnToProjectHref}
+                  className="wf-back-link"
+                  title={parentWorkName ? `返回项目：${parentWorkName}` : '返回我的项目'}
+                  aria-label={parentWorkName ? `返回项目：${parentWorkName}` : '返回我的项目'}
+                  data-testid="wf-back-to-project"
+                >
+                  <AppIcon name="chevronLeft" className="h-4 w-4" />
+                </Link>
+                {parentWorkName ? (
+                  <>
+                    <Link
+                      href={returnToProjectHref}
+                      className="wf-parent-crumb"
+                      title={`返回项目：${parentWorkName}`}
+                      data-testid="wf-parent-project-link"
+                    >
+                      {parentWorkName}
+                    </Link>
+                    <span className="wf-crumb-sep" aria-hidden="true">/</span>
+                  </>
+                ) : null}
+              </>
+            ) : (
+              <span className="wf-brand-icon">
+                <AppIcon name="clapperboard" className="h-4 w-4" />
               </span>
+            )}
+
+            {!projectLoadError && !activeRun && runs.length === 0 ? (
+              <span className="wf-topbar-title">{switcherDisplayLabel}</span>
+            ) : !projectLoadError ? (
+              <button
+                ref={runSwitcherRef}
+                type="button"
+                className="wf-run-switcher"
+                aria-haspopup="menu"
+                aria-expanded={openRunSwitcher}
+                title={switcherDisplayLabel}
+                onClick={() => setOpenRunSwitcher((v) => !v)}
+              >
+                <span>{switcherDisplayLabel}</span>
+                <AppIcon name="chevronDown" className="h-3.5 w-3.5 shrink-0 opacity-70" />
+              </button>
+            ) : null}
+
+            {projectId && !projectLoadError ? (
+              <button
+                ref={workMenuRef}
+                type="button"
+                className="wf-btn wf-btn-ghost wf-btn-icon"
+                aria-haspopup="menu"
+                aria-expanded={openWorkMenu}
+                aria-label="作品操作"
+                title="重命名、进入画布或删除此作品"
+                data-testid="wf-work-actions-trigger"
+                onClick={() => setOpenWorkMenu((v) => !v)}
+              >
+                <AppIcon name="settingsHex" className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+
+            {!projectId && activeRun?.projectId ? (
+              <Link
+                href={{ pathname: projectBatchWorkflowHref(activeRun.projectId) }}
+                className="wf-btn wf-btn-ghost"
+                title="进入该作品的专属工作流视图"
+                aria-label="进入作品页"
+                onClick={() => rememberProjectCreationMode(activeRun.projectId, 'batch_workflow')}
+              >
+                <AppIcon name="arrowRight" className="h-3 w-3" />
+                <span>进入作品页</span>
+              </Link>
             ) : null}
 
             {activeRun && !showVideoRail ? (
               <button
                 type="button"
-                className="wf-btn wf-btn-subtle wf-btn-xs"
+                className="wf-btn wf-btn-ghost"
                 title="向当前批次追加参考视频或剧本"
+                aria-label="追加视频"
                 onClick={() => setShowAddItemModal(true)}
               >
-                <AppIcon name="plus" className="h-3 w-3" />
+                <AppIcon name="plus" className="h-3.5 w-3.5" />
                 <span>追加视频</span>
               </button>
             ) : null}
@@ -2543,7 +2694,7 @@ export function BatchWorkflowClient({
             {activeRun ? (
               <button
                 type="button"
-                className="wf-btn wf-btn-ghost wf-btn-icon wf-btn-sm"
+                className="wf-btn wf-btn-ghost wf-btn-icon"
                 disabled={loadingRun}
                 title="刷新当前批次状态"
                 aria-label="刷新当前批次状态"
@@ -2554,99 +2705,80 @@ export function BatchWorkflowClient({
             ) : null}
 
             {hasPendingAsync ? (
-              <span className="wf-badge is-info">
+              <span className="wf-topbar-status" role="status">
                 <span className="wf-spinner" style={{ width: 10, height: 10 }} />
                 <span>云端生成中</span>
               </span>
             ) : null}
           </div>
 
-          {/* Center Interactive Model Pill Bar */}
-          {activeRun ? (
-            <div className="wf-model-bar" role="group" aria-label="工作流模型配置">
-              <button
-                ref={textModelBtnRef}
-                type="button"
-                className={`wf-model-pill${openModelPopover === 'text' ? ' is-open' : ''}`}
-                aria-expanded={openModelPopover === 'text'}
-                data-stage="script_rewrite"
-                onClick={() => setOpenModelPopover((cur) => (cur === 'text' ? null : 'text'))}
-              >
-                <span className="wf-model-pill-dot" />
-                <span className="wf-model-pill-label">文本</span>
-                <span className="wf-model-pill-val" title={textModelLabel}>{textModelLabel}</span>
-              </button>
-
-              <button
-                ref={imageModelBtnRef}
-                type="button"
-                className={`wf-model-pill${openModelPopover === 'image' ? ' is-open' : ''}`}
-                aria-expanded={openModelPopover === 'image'}
-                data-stage="asset_extraction"
-                onClick={() => setOpenModelPopover((cur) => (cur === 'image' ? null : 'image'))}
-              >
-                <span className="wf-model-pill-dot" />
-                <span className="wf-model-pill-label">生图</span>
-                <span className="wf-model-pill-val" title={imageModelLabel}>{imageModelLabel}</span>
-              </button>
-
-              <button
-                ref={videoModelBtnRef}
-                type="button"
-                className={`wf-model-pill is-video${openModelPopover === 'video' ? ' is-open' : ''}`}
-                aria-expanded={openModelPopover === 'video'}
-                data-stage="video_gen"
-                onClick={() => setOpenModelPopover((cur) => (cur === 'video' ? null : 'video'))}
-              >
-                <span className="wf-model-pill-dot" />
-                <span className="wf-model-pill-label">生视频</span>
-                <span className="wf-model-pill-val" title={`${videoModelLabel} · ${modelConfig.videoAspectRatio} · ${modelConfig.videoResolution}`}>
-                  {videoModelLabel} · {modelConfig.videoAspectRatio} · {modelConfig.videoResolution}
-                </span>
-              </button>
-            </div>
-          ) : null}
-
-          {/* Right Actions: Mode Toggle + Primary Run + Canvas + ADMIN-ONLY Skill Controls */}
           <div className="wf-topbar-actions">
             {activeRun ? (
               <>
+                <button
+                  ref={modelMenuBtnRef}
+                  type="button"
+                  className="wf-model-trigger"
+                  aria-haspopup="menu"
+                  aria-expanded={openModelMenu || Boolean(openModelPopover)}
+                  title={modelSlots.map((slot) => `${slot.label}：${slot.value}`).join('\n')}
+                  onClick={() => {
+                    if (openModelPopover) {
+                      setOpenModelPopover(null)
+                      return
+                    }
+                    setOpenModelMenu((v) => !v)
+                  }}
+                >
+                  <AppIcon name="cpu" className="h-3.5 w-3.5 shrink-0" />
+                  <span className="wf-model-trigger-label">模型</span>
+                  <span className="wf-model-trigger-val">{videoModelLabel} · {modelConfig.videoAspectRatio}</span>
+                  <AppIcon name="chevronDown" className="h-3 w-3 shrink-0 opacity-60" />
+                </button>
+
                 <div className="wf-mode-pill" role="group" aria-label="执行模式">
                   <button
                     type="button"
-                    className={`wf-mode-pill-btn is-gated${activeRun.runMode === 'gated' ? ' is-active' : ''}`}
+                    className={`wf-mode-pill-btn${activeRun.runMode === 'gated' ? ' is-active' : ''}`}
+                    aria-pressed={activeRun.runMode === 'gated'}
+                    title="每一步生成后先由你确认，再进入下一步"
                     onClick={() => void handleToggleRunMode('gated')}
                   >
                     分阶段审阅
                   </button>
                   <button
                     type="button"
-                    className={`wf-mode-pill-btn is-auto${activeRun.runMode === 'auto' ? ' is-active' : ''}`}
+                    className={`wf-mode-pill-btn${activeRun.runMode === 'auto' ? ' is-active' : ''}`}
+                    aria-pressed={activeRun.runMode === 'auto'}
+                    title="从当前步骤自动连续跑完剩余步骤"
                     onClick={() => void handleToggleRunMode('auto')}
                   >
                     一键全流程
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  className="wf-btn wf-btn-primary wf-btn-sm"
-                  disabled={topbarPrimaryCta.disabled}
-                  onClick={topbarPrimaryCta.onClick}
-                >
-                  {topbarPrimaryCta.busy ? (
-                    <span className="wf-spinner" />
-                  ) : (
-                    <AppIcon name={topbarPrimaryCta.icon} className="h-3.5 w-3.5" />
-                  )}
-                  <span>{topbarPrimaryCta.label}</span>
-                </button>
-
-                {canMaterializeCanvas ? (
+                {activeRun.runMode === 'auto' ? (
                   <button
                     type="button"
-                    className="wf-btn wf-btn-sm"
+                    className="wf-btn wf-btn-primary"
+                    disabled={topbarPrimaryCta.disabled}
+                    onClick={topbarPrimaryCta.onClick}
+                  >
+                    {topbarPrimaryCta.busy ? (
+                      <span className="wf-spinner" />
+                    ) : (
+                      <AppIcon name={topbarPrimaryCta.icon} className="h-3.5 w-3.5" />
+                    )}
+                    <span>{topbarPrimaryCta.label}</span>
+                  </button>
+                ) : null}
+
+                {canMaterializeCanvas && activeStage !== 'video_gen' ? (
+                  <button
+                    type="button"
+                    className="wf-btn"
                     disabled={materializingCanvas}
+                    title="把当前已生成的资产、分镜与视频展开到无限画布继续精修"
                     onClick={() => void handleMaterializeCanvas(false)}
                   >
                     {materializingCanvas ? (
@@ -2654,43 +2786,38 @@ export function BatchWorkflowClient({
                     ) : (
                       <AppIcon name="monitor" className="h-3.5 w-3.5" />
                     )}
-                    <span>展开到无限画布</span>
+                    <span>展开到画布</span>
                   </button>
                 ) : null}
                 {activeItem && canvasStaleByItemId[activeItem.id] ? (
-                  <span className="wf-badge is-danger" title="当前采用版与画布内容不一致">
-                    画布已过期
+                  <span className="wf-badge is-warning" title="当前采用版与画布内容不一致，可重新展开同步">
+                    画布待同步
                   </span>
                 ) : null}
               </>
-            ) : (
-              <button
-                type="button"
-                className="wf-btn wf-btn-primary wf-btn-sm"
-                onClick={() => setShowCreateRunModal(true)}
-              >
-                <AppIcon name="plus" className="h-3.5 w-3.5" />新建工作流批次
-              </button>
-            )}
+            ) : null}
 
-            {/* STRICT ADMIN-ONLY Skill Controls (Completely hidden when !canManageSkills) */}
             {canManageSkills ? (
               <>
+                {activeRun ? <span className="wf-topbar-divider" aria-hidden="true" /> : null}
                 {activeRun && activeItem ? (
                   <button
                     type="button"
-                    className={`wf-btn wf-btn-sm${skillDockOpen ? ' wf-btn-stage' : ''}`}
-                    data-stage={activeStage}
+                    className={`wf-btn wf-btn-ghost${skillDockOpen ? ' is-pressed' : ''}`}
                     aria-pressed={skillDockOpen}
+                    aria-label="调优 Skill"
+                    title="打开本环节的 Skill 调优面板（仅管理员可见）"
                     onClick={() => setSkillDockOpen((v) => !v)}
                   >
                     <AppIcon name="sparkles" className="h-3.5 w-3.5" />
-                    <span>✦ 调优 Skill</span>
+                    <span>调优 Skill</span>
                   </button>
                 ) : null}
                 <button
                   type="button"
-                  className="wf-btn wf-btn-subtle wf-btn-sm"
+                  className="wf-btn wf-btn-ghost"
+                  title="Skill 配方库"
+                  aria-label="Skill 配方库"
                   onClick={() => setSkillLibraryOpen(true)}
                 >
                   <AppIcon name="bookOpen" className="h-3.5 w-3.5" />
@@ -2701,43 +2828,33 @@ export function BatchWorkflowClient({
           </div>
         </header>
 
-        {/* Compact Persistent 5-Stage Interactive Pipeline Ribbon */}
         {activeRun ? (
-          <nav className="wf-ribbon" aria-label="视频工作流管线">
+          <nav className={`wf-ribbon${canManageSkills ? ' has-skills' : ''}`} aria-label="视频工作流步骤">
             <div className="wf-ribbon-track">
               {WORKFLOW_STAGES.map((stage, idx) => {
                 const meta = WORKFLOW_STAGE_META[stage]
                 const st = activeItem?.stageStates?.[stage]
                 const isActive = activeStage === stage
                 const isOptimisticRunning = runningStageKey === stage
+                const isRunningNow = isOptimisticRunning || st?.status === 'running'
                 const stClass = stageStatusClass(st, isOptimisticRunning)
                 const skillForStage = resolveStageSkill(stage)
+                const skillLabel = skillForStage?.name || st?.skillName || '默认 Skill'
                 const hasTrialForStage = Boolean(
                   trialState && activeItem && trialState.stage === stage && trialState.itemId === activeItem.id,
                 )
-                const nextStage = WORKFLOW_STAGES[idx + 1]
-                const nextSt = nextStage ? activeItem?.stageStates?.[nextStage] : null
-                const isNextOptimisticRunning = Boolean(nextStage && runningStageKey === nextStage)
-                const connectorClass = nextStage
-                  ? nextSt?.stale
-                    ? 'is-stale'
-                    : isOptimisticRunning || isNextOptimisticRunning || st?.status === 'running' || nextSt?.status === 'running'
-                      ? 'is-running'
-                      : st?.status === 'failed' || st?.qcStatus === 'failed'
-                        ? 'is-failed'
-                        : st?.status === 'completed' || st?.status === 'approved'
-                          ? 'is-done'
-                          : ''
-                  : ''
+                const isLast = idx === WORKFLOW_STAGES.length - 1
+                const connectorDone = st?.status === 'completed' || st?.status === 'approved'
 
                 return (
-                  <div key={stage} className="contents">
+                  <div key={stage} className={`wf-stage-step${isLast ? ' is-last' : ''}`}>
                     <div
                       role="button"
                       tabIndex={0}
                       data-stage={stage}
+                      aria-current={isActive ? 'step' : undefined}
                       className={`wf-stage-node${isActive ? ' is-active' : ''}${stClass ? ` ${stClass}` : ''}`}
-                      title={`${meta.code} ${stageStatusTooltip(stage, st)} · ${meta.description}`}
+                      title={`${stageStatusTooltip(stage, st)} · ${meta.description}${canManageSkills ? '' : `\n配方：${skillLabel}`}`}
                       onClick={() => { void switchActiveStage(stage).catch(() => {}) }}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
@@ -2746,44 +2863,46 @@ export function BatchWorkflowClient({
                         }
                       }}
                     >
-                      <div className="wf-stage-node-head">
-                        <div className="wf-stage-node-left">
-                          <span className="wf-stage-index">{idx + 1}</span>
-                          <span className="wf-stage-title">{meta.label}</span>
-                        </div>
-                        <span className="wf-stage-status-dot" />
-                      </div>
-
-                      <div className="wf-stage-node-foot">
-                        <button
-                          ref={(el) => { stageSkillAnchorRefs.current[stage] = el }}
-                          type="button"
-                          className={`wf-stage-skill-pill${openStageSkillPopover === stage ? ' is-open' : ''}${hasTrialForStage ? ' is-trial' : ''}`}
-                          aria-haspopup={canManageSkills ? 'menu' : 'dialog'}
-                          aria-expanded={openStageSkillPopover === stage}
-                          title={`当前使用配方：${skillForStage?.name || st?.skillName || '默认'}${skillForStage ? ` v${skillForStage.version}` : ''}（点击查看${canManageSkills ? '切换' : '摘要'}）`}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            stageSkillPopoverAnchorRef.current = e.currentTarget
-                            setOpenStageSkillPopover((cur) => (cur === stage ? null : stage))
-                          }}
-                        >
-                          <AppIcon name="sparkles" className="h-2.5 w-2.5 shrink-0" />
-                          <span>{skillForStage?.name || st?.skillName || '默认 Skill'}</span>
-                          <AppIcon name={canManageSkills ? 'chevronDown' : 'bookOpen'} className="h-2.5 w-2.5 shrink-0 opacity-70" />
-                        </button>
-
+                      <span className="wf-stage-index wf-num" aria-hidden="true">
+                        {isRunningNow ? (
+                          <span className="wf-spinner" />
+                        ) : stClass === 'is-done' ? (
+                          <AppIcon name="check" className="h-3 w-3" />
+                        ) : stClass === 'is-failed' ? (
+                          '!'
+                        ) : (
+                          idx + 1
+                        )}
+                      </span>
+                      <span className="wf-stage-text">
+                        <span className="wf-stage-title">{meta.label}</span>
                         <span className="wf-stage-status-tag wf-num">
                           {stageOutputBadge(stage, activeItem, st, isOptimisticRunning)}
-                          {(isOptimisticRunning || st?.status === 'running') ? <ElapsedSeconds /> : null}
+                          {isRunningNow ? <ElapsedSeconds /> : null}
                         </span>
-                      </div>
+                        {canManageSkills ? (
+                          <button
+                            ref={(el) => { stageSkillAnchorRefs.current[stage] = el }}
+                            type="button"
+                            className={`wf-stage-skill-pill${openStageSkillPopover === stage ? ' is-open' : ''}${hasTrialForStage ? ' is-trial' : ''}`}
+                            aria-haspopup="menu"
+                            aria-expanded={openStageSkillPopover === stage}
+                            title={`当前配方：${skillLabel}${skillForStage ? ` v${skillForStage.version}` : ''}（点击切换）`}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              stageSkillPopoverAnchorRef.current = e.currentTarget
+                              setOpenStageSkillPopover((cur) => (cur === stage ? null : stage))
+                            }}
+                          >
+                            <span>{skillLabel}</span>
+                            <AppIcon name="chevronDown" className="h-2.5 w-2.5 shrink-0 opacity-60" />
+                          </button>
+                        ) : null}
+                      </span>
                     </div>
-
-                    {idx < WORKFLOW_STAGES.length - 1 ? (
-                      <div
-                        className={`wf-stage-connector${connectorClass ? ` ${connectorClass}` : ''}`}
-                        data-stage={nextStage}
+                    {!isLast ? (
+                      <span
+                        className={`wf-stage-connector${connectorDone ? ' is-done' : ''}`}
                         aria-hidden="true"
                       />
                     ) : null}
@@ -2803,31 +2922,89 @@ export function BatchWorkflowClient({
                 <div className="wf-empty-title">正在初始化 5 步视频工作流工作台…</div>
               </div>
             </div>
+          ) : projectLoadError ? (
+            <div className="wf-workbench">
+              <div className="wf-empty" style={{ flex: 1 }} role="alert" data-testid="wf-project-unavailable">
+                <span className="wf-empty-icon">
+                  <AppIcon name="alert" className="h-6 w-6" />
+                </span>
+                <div className="wf-empty-title">无法打开此视频工作流作品</div>
+                <div className="wf-empty-desc">{projectLoadError}</div>
+                <div className="wf-empty-actions">
+                  <Link href={{ pathname: '/projects' }} className="wf-btn wf-btn-primary">
+                    <AppIcon name="chevronLeft" className="h-4 w-4" />返回我的项目
+                  </Link>
+                  <button
+                    type="button"
+                    className="wf-btn"
+                    onClick={() => void loadAll()}
+                  >
+                    <AppIcon name="refresh" className="h-4 w-4" />重新加载
+                  </button>
+                </div>
+              </div>
+            </div>
           ) : !activeRun ? (
             <div className="wf-workbench">
-              <div className="wf-empty" style={{ flex: 1 }}>
-                <span className="wf-empty-icon">
-                  <AppIcon name="clapperboard" className="h-6 w-6" />
-                </span>
-                <div className="wf-empty-title">开启你的第一条 5 步 Skill 视频工作流</div>
-                <div className="wf-empty-desc">
-                  从参考视频或文字剧本出发，依次完成剧本解析 → 风格洗稿 → 角色/场景/道具一致性出图 → @资产分镜 → 批量生视频，并一键展开到无限画布精修。
+              <div className="wf-empty wf-empty-hero" style={{ flex: 1 }}>
+                <div className="wf-empty-title">
+                  {projectId
+                    ? `「${projectName || '视频工作流'}」还没有工作流批次`
+                    : '上传一条参考视频，5 步做出同款新片'}
                 </div>
+                <div className="wf-empty-desc">
+                  {projectId
+                    ? `新建一个批次就能继续制作，作品本身仍保留在「${parentWorkName || '我的项目'}」中。`
+                    : '也可以直接粘贴文字剧本。每一步都会先给你看结果，确认后再继续。'}
+                </div>
+                <ol className="wf-empty-steps" aria-label="5 个步骤">
+                  {WORKFLOW_STAGES.map((stage, idx) => (
+                    <li key={stage} className="wf-empty-step">
+                      <span className="wf-empty-step-index wf-num">{idx + 1}</span>
+                      <span>{WORKFLOW_STAGE_META[stage].label}</span>
+                    </li>
+                  ))}
+                </ol>
                 <div className="wf-empty-actions">
                   <button
                     type="button"
-                    className="wf-btn wf-btn-primary"
+                    className="wf-btn wf-btn-primary wf-btn-lg"
                     onClick={() => setShowCreateRunModal(true)}
                   >
-                    <AppIcon name="plus" className="h-4 w-4" />新建工作流批次
+                    <AppIcon name="plus" className="h-4 w-4" />
+                    {projectId ? '新建工作流批次' : workOptions.some((w) => w.canCreateProjects) ? '新建视频工作流' : '新建工作流批次'}
                   </button>
+                </div>
+                <div className="wf-empty-links">
+                  {projectId ? (
+                    <>
+                      <Link href={returnToProjectHref} className="wf-btn wf-btn-ghost wf-btn-sm">
+                        <AppIcon name="chevronLeft" className="h-3.5 w-3.5" />
+                        {parentWorkName ? `返回「${parentWorkName}」` : '返回我的项目'}
+                      </Link>
+                      {canDeleteProject ? (
+                        <button
+                          type="button"
+                          className="wf-btn wf-btn-ghost wf-btn-sm is-danger"
+                          disabled={deletingProject}
+                          onClick={() => void handleDeleteProject()}
+                        >
+                          <AppIcon name="trash" className="h-3.5 w-3.5" />删除此作品
+                        </button>
+                      ) : null}
+                    </>
+                  ) : (
+                    <Link href={{ pathname: '/projects' }} className="wf-btn wf-btn-ghost wf-btn-sm">
+                      <AppIcon name="folder" className="h-3.5 w-3.5" />前往我的项目
+                    </Link>
+                  )}
                   {canManageSkills ? (
                     <button
                       type="button"
-                      className="wf-btn"
+                      className="wf-btn wf-btn-ghost wf-btn-sm"
                       onClick={() => setSkillLibraryOpen(true)}
                     >
-                      <AppIcon name="bookOpen" className="h-4 w-4" />浏览 Skill 配方库
+                      <AppIcon name="bookOpen" className="h-3.5 w-3.5" />Skill 配方库
                     </button>
                   ) : null}
                 </div>
@@ -2982,7 +3159,7 @@ export function BatchWorkflowClient({
                                 className={`wf-ab-seg-btn${trialViewMode === 'trial' ? ' is-active' : ''}`}
                                 onClick={() => setTrialViewMode('trial')}
                               >
-                                ✦ 试跑产出
+                                试跑产出
                               </button>
                             </div>
                           ) : null}
@@ -3103,6 +3280,9 @@ export function BatchWorkflowClient({
                             isTrialView={isViewingTrial}
                             stageState={activeItem.stageStates.script_analysis}
                             stageParams={activeRun.templateSnapshot?.stageParams?.script_analysis}
+                            videoUnderstandingModel={modelConfig.videoUnderstandingModel}
+                            videoUnderstandingModels={genConfig.videoUnderstandingModels}
+                            onChangeVideoUnderstandingModel={(next) => handleApplyModelConfig({ videoUnderstandingModel: next })}
                             runMode={activeRun.runMode}
                             running={runningStageKey === 'script_analysis'}
                             elapsedSeconds={elapsed}
@@ -3362,6 +3542,7 @@ export function BatchWorkflowClient({
             ) : (
               runs.map((run) => {
                 const isCurrent = run.id === activeRun?.id
+                const meta = !projectId ? projectOptionById.get(run.projectId) : null
                 return (
                   <div
                     key={run.id}
@@ -3379,15 +3560,34 @@ export function BatchWorkflowClient({
                     }}
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="wf-popover-item-title truncate">{run.title}</div>
-                      <div className="wf-popover-item-desc wf-num">
+                      <div className="wf-popover-item-title truncate">
+                        {meta ? meta.name : run.title}
+                      </div>
+                      <div className="wf-popover-item-desc wf-num truncate">
+                        {meta?.workName ? `${meta.workName} · ` : ''}
                         {WORKFLOW_TRACK_LABELS[run.track] || run.track} · {run.totalItems} 条任务 · {run.runMode === 'auto' ? '全流程' : '分阶段'}
                       </div>
                     </div>
+                    {!projectId && run.projectId ? (
+                      <Link
+                        href={{ pathname: projectBatchWorkflowHref(run.projectId) }}
+                        className="wf-btn wf-btn-ghost wf-btn-icon wf-btn-sm shrink-0"
+                        title="在独立作品页打开"
+                        aria-label={`进入作品 ${meta?.name || run.title}`}
+                        onClick={(e: { stopPropagation: () => void }) => {
+                          e.stopPropagation()
+                          setOpenRunSwitcher(false)
+                          rememberProjectCreationMode(run.projectId, 'batch_workflow')
+                        }}
+                      >
+                        <AppIcon name="arrowRight" className="h-3.5 w-3.5" />
+                      </Link>
+                    ) : null}
                     <button
                       type="button"
                       className="wf-btn wf-btn-ghost wf-btn-icon wf-btn-sm shrink-0"
                       aria-label={`删除批次 ${run.title}`}
+                      title="删除此批次"
                       onClick={(e) => {
                         e.stopPropagation()
                         void handleDeleteRun(run)
@@ -3403,11 +3603,115 @@ export function BatchWorkflowClient({
         </ViewportPopover>
       ) : null}
 
+      {/* Work-Level Actions Popover (Rename / Canvas / New Batch / Delete Work) */}
+      {openWorkMenu && projectId ? (
+        <ViewportPopover
+          anchorRef={workMenuRef}
+          onClose={() => setOpenWorkMenu(false)}
+          width={216}
+          maxHeight={320}
+          className="wf-popover"
+          lockAnchorWhileOpen
+        >
+          <div className="wf-popover-head">
+            <span className="truncate">{projectName || '当前作品'}</span>
+          </div>
+          <div className="wf-popover-body">
+            <button
+              type="button"
+              className="wf-popover-item"
+              disabled={renamingProject}
+              onClick={() => void handleRenameProject()}
+            >
+              <AppIcon name="edit" className="h-3.5 w-3.5 shrink-0" />
+              <span className="wf-popover-item-title">重命名作品</span>
+            </button>
+            <Link
+              href={{ pathname: projectCanvasHref(projectId) }}
+              className="wf-popover-item"
+              onClick={() => {
+                setOpenWorkMenu(false)
+                rememberProjectCreationMode(projectId, 'batch_workflow')
+              }}
+            >
+              <AppIcon name="monitor" className="h-3.5 w-3.5 shrink-0" />
+              <span className="wf-popover-item-title">进入无限画布</span>
+            </Link>
+            <button
+              type="button"
+              className="wf-popover-item"
+              onClick={() => {
+                setOpenWorkMenu(false)
+                setShowCreateRunModal(true)
+              }}
+            >
+              <AppIcon name="plus" className="h-3.5 w-3.5 shrink-0" />
+              <span className="wf-popover-item-title">新建工作流批次</span>
+            </button>
+            <Link
+              href={returnToProjectHref}
+              className="wf-popover-item"
+              onClick={() => setOpenWorkMenu(false)}
+            >
+              <AppIcon name="chevronLeft" className="h-3.5 w-3.5 shrink-0" />
+              <span className="wf-popover-item-title">
+                {parentWorkName ? `返回「${parentWorkName}」` : '返回我的项目'}
+              </span>
+            </Link>
+            {canDeleteProject ? (
+              <button
+                type="button"
+                className="wf-popover-item"
+                style={{ color: 'var(--fos-danger-text)' }}
+                disabled={deletingProject}
+                onClick={() => void handleDeleteProject()}
+              >
+                <AppIcon name="trash" className="h-3.5 w-3.5 shrink-0" />
+                <span className="wf-popover-item-title" style={{ color: 'inherit' }}>删除作品（移入回收站）</span>
+              </button>
+            ) : null}
+          </div>
+        </ViewportPopover>
+      ) : null}
+
+      {openModelMenu && activeRun ? (
+        <ViewportPopover
+          anchorRef={modelMenuBtnRef}
+          onClose={() => setOpenModelMenu(false)}
+          width={320}
+          maxHeight={320}
+          className="wf-popover"
+          lockAnchorWhileOpen
+        >
+          <div className="wf-popover-head">
+            <span>本批次使用的模型</span>
+          </div>
+          <div className="wf-popover-body" role="menu" aria-label="选择要调整的模型">
+            {modelSlots.map((slot) => (
+              <button
+                key={slot.kind}
+                type="button"
+                role="menuitem"
+                className="wf-popover-item wf-model-menu-row"
+                onClick={() => {
+                  setOpenModelMenu(false)
+                  setOpenModelPopover(slot.kind)
+                }}
+              >
+                <span className="wf-model-menu-slot">{slot.label}</span>
+                <span className="wf-model-menu-val" title={slot.value}>{slot.value}</span>
+                <AppIcon name="chevronRight" className="h-3.5 w-3.5 shrink-0 opacity-50" />
+              </button>
+            ))}
+          </div>
+        </ViewportPopover>
+      ) : null}
+
       {/* Zoom-Safe Model Config Popover */}
       {openModelPopover && activeRun ? (
         <ModelConfigPopover
           kind={openModelPopover}
-          anchorRef={activeModelPopoverAnchorRef}
+          anchorRef={modelMenuBtnRef}
           open={Boolean(openModelPopover)}
           onClose={() => setOpenModelPopover(null)}
           modelConfig={modelConfig}
@@ -3418,13 +3722,6 @@ export function BatchWorkflowClient({
       ) : null}
 
       {/* Zoom-Safe Per-Stage Inline Skill Switcher Popover */}
-      {openStageSkillPopover && activeRun && !canManageSkills ? (
-        <RecipeSummaryPopover
-          skill={resolveStageSkill(openStageSkillPopover)}
-          anchorRef={stageSkillPopoverAnchorRef}
-          onClose={() => setOpenStageSkillPopover(null)}
-        />
-      ) : null}
       {openStageSkillPopover && activeRun && canManageSkills ? (
         <ViewportPopover
           anchorRef={stageSkillPopoverAnchorRef}
@@ -3495,7 +3792,7 @@ export function BatchWorkflowClient({
                   setSkillDockOpen(true)
                 }}
               >
-                <AppIcon name="sparkles" className="h-3 w-3" />✦ 调优此 Skill
+                <AppIcon name="sparkles" className="h-3 w-3" />调优此 Skill
               </button>
             </div>
           ) : null}
@@ -3531,7 +3828,7 @@ export function BatchWorkflowClient({
               <div className="wf-modal-head">
                 <div className="wf-modal-title">
                   <AppIcon name="clapperboard" className="h-4 w-4" />
-                  <span>新建 5 步视频工作流批次</span>
+                  <span>{!projectId && createModalMode === 'new_work' ? '新建视频工作流作品' : '新建 5 步视频工作流批次'}</span>
                 </div>
                 <button
                   type="button"
@@ -3545,76 +3842,188 @@ export function BatchWorkflowClient({
               </div>
               <div className="wf-modal-body">
                 {!projectId ? (
-                  <div className="wf-field">
-                    <label className="wf-label">所属作品项目</label>
-                    <select
-                      className="wf-select"
-                      value={newRunProjectId}
-                      onChange={(e) => setNewRunProjectId(e.target.value)}
-                    >
-                      <option value="">请选择作品项目…</option>
-                      {projectOptions.map((p) => (
-                        <option key={p.id} value={p.id}>{p.name}</option>
-                      ))}
-                    </select>
-                  </div>
+                  <>
+                    {workOptions.some((w) => w.canCreateProjects) && projectOptions.length > 0 ? (
+                      <div className="wf-field">
+                        <label className="wf-label">创建方式</label>
+                        <div className="wf-mode-pill w-full justify-center" style={{ height: 34 }}>
+                          <button
+                            type="button"
+                            className={`wf-mode-pill-btn is-gated flex-1 justify-center${createModalMode === 'new_work' ? ' is-active' : ''}`}
+                            onClick={() => setCreateModalMode('new_work')}
+                          >
+                            新建工作流作品（推荐）
+                          </button>
+                          <button
+                            type="button"
+                            className={`wf-mode-pill-btn is-auto flex-1 justify-center${createModalMode === 'existing_project' ? ' is-active' : ''}`}
+                            onClick={() => setCreateModalMode('existing_project')}
+                          >
+                            在已有作品下追加批次
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {createModalMode === 'new_work' ? (
+                      <div className="wf-field">
+                        <label className="wf-label">所属项目</label>
+                        {workOptions.filter((w) => w.canCreateProjects).length > 0 ? (
+                          <select
+                            className="wf-select"
+                            value={newWorkParentId}
+                            onChange={(e) => setNewWorkParentId(e.target.value)}
+                          >
+                            <option value="">请选择所属项目…</option>
+                            {workOptions.filter((w) => w.canCreateProjects).map((w) => (
+                              <option key={w.id} value={w.id}>{w.name}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          <div className="wf-dock-readonly flex items-center justify-between gap-2">
+                            <span>暂无可创建作品的项目，请先在「我的项目」新建项目。</span>
+                            <Link href={{ pathname: '/projects' }} className="wf-btn wf-btn-primary wf-btn-xs shrink-0" onClick={() => setShowCreateRunModal(false)}>
+                              前往创建
+                            </Link>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="wf-field">
+                        <label className="wf-label">所属作品</label>
+                        <select
+                          className="wf-select"
+                          value={newRunProjectId}
+                          onChange={(e) => setNewRunProjectId(e.target.value)}
+                        >
+                          <option value="">请选择所属作品…</option>
+                          {projectOptions.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.workName ? `${p.workName} / ${p.name}` : p.name}
+                              {p.creationMode === 'batch_workflow' ? '（视频工作流）' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </>
                 ) : null}
 
                 <div className="wf-field">
-                  <label className="wf-label">批次名称</label>
+                  <label className="wf-label">
+                    {!projectId && createModalMode === 'new_work' ? '作品名称' : '批次名称'}
+                  </label>
                   <input
                     className="wf-input"
                     value={newRunTitle}
-                    placeholder="例：短剧二创第 1 批"
+                    maxLength={!projectId && createModalMode === 'new_work' ? 40 : 120}
+                    placeholder={!projectId && createModalMode === 'new_work' ? '例：春季爆款短剧翻拍' : '例：短剧二创第 1 批'}
                     onChange={(e) => setNewRunTitle(e.target.value)}
                   />
                 </div>
 
-                <div className="wf-field-row">
-                  <div className="wf-field">
-                    <label className="wf-label">赛道组合模板</label>
-                    <select
-                      className="wf-select"
-                      value={newRunTemplateId}
-                      onChange={(e) => setNewRunTemplateId(e.target.value)}
-                    >
-                      {templates.map((tpl) => (
-                        <option key={tpl.id} value={tpl.id}>
-                          {tpl.name}（{WORKFLOW_TRACK_LABELS[tpl.track] || tpl.track}）
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="wf-field">
-                    <label className="wf-label">默认执行模式</label>
-                    <div className="wf-mode-pill w-full justify-center" style={{ height: 34 }}>
-                      <button
-                        type="button"
-                        className={`wf-mode-pill-btn is-gated flex-1 justify-center${newRunMode === 'gated' ? ' is-active' : ''}`}
-                        onClick={() => setNewRunMode('gated')}
-                      >
-                        分阶段审阅
-                      </button>
-                      <button
-                        type="button"
-                        className={`wf-mode-pill-btn is-auto flex-1 justify-center${newRunMode === 'auto' ? ' is-active' : ''}`}
-                        onClick={() => setNewRunMode('auto')}
-                      >
-                        一键全流程
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
                 <div className="wf-field">
-                  <label className="wf-label">可选：直接粘贴首条剧本（留空则进入工作台后上传或选择参考视频）</label>
+                  <label className="wf-label" htmlFor="wf-new-run-script">
+                    首条剧本<span className="wf-label-optional">可选</span>
+                  </label>
                   <textarea
+                    id="wf-new-run-script"
                     className="wf-textarea"
-                    rows={4}
+                    rows={3}
                     value={newRunPastedScript}
-                    placeholder="留空即可先建空工作流，稍后在 S1 拖入参考视频或粘贴剧本…"
+                    placeholder="粘贴文字剧本可直接开始；留空则进入工作台后再上传参考视频…"
                     onChange={(e) => setNewRunPastedScript(e.target.value)}
                   />
+                </div>
+
+                <div className="wf-disclosure-group">
+                  <button
+                    type="button"
+                    className="wf-disclosure"
+                    aria-expanded={createAdvancedOpen}
+                    onClick={() => setCreateAdvancedOpen((v) => !v)}
+                  >
+                    <span className="wf-disclosure-label">更多设置</span>
+                    <span className="wf-disclosure-summary">
+                      {createAdvancedOpen
+                        ? '赛道模板、视频理解模型与执行模式'
+                        : [
+                            (templates.find((tpl) => tpl.id === newRunTemplateId) || templates[0])?.name,
+                            VIDEO_UNDERSTANDING_MODEL_OPTIONS.find((opt) => opt.id === newRunVideoUnderstandingModel)?.label,
+                            newRunMode === 'auto' ? '一键全流程' : '分阶段审阅',
+                          ].filter(Boolean).join(' · ')}
+                    </span>
+                    <AppIcon name={createAdvancedOpen ? 'chevronUp' : 'chevronDown'} className="h-3.5 w-3.5 shrink-0" />
+                  </button>
+
+                  {createAdvancedOpen ? (
+                    <div className="wf-disclosure-panel">
+                      <div className="wf-field">
+                        <label className="wf-label" htmlFor="wf-new-run-template">赛道组合模板</label>
+                        <select
+                          id="wf-new-run-template"
+                          className="wf-select"
+                          value={newRunTemplateId}
+                          onChange={(e) => setNewRunTemplateId(e.target.value)}
+                        >
+                          {templates.map((tpl) => {
+                            const trackLabel = WORKFLOW_TRACK_LABELS[tpl.track] || tpl.track
+                            return (
+                              <option key={tpl.id} value={tpl.id}>
+                                {tpl.name.includes(trackLabel) ? tpl.name : `${tpl.name}（${trackLabel}）`}
+                              </option>
+                            )
+                          })}
+                        </select>
+                      </div>
+
+                      <div className="wf-field-row">
+                        <div className="wf-field">
+                          <label className="wf-label">视频理解模型</label>
+                          <div className="wf-mode-pill w-full" style={{ height: 34 }} role="group" aria-label="视频理解模型">
+                            {VIDEO_UNDERSTANDING_MODEL_OPTIONS.map((opt) => {
+                              const live = genConfig.videoUnderstandingModels.find((m) => m.modelKey === opt.id)
+                              const unavailable = Boolean(live && live.available === false)
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  disabled={unavailable}
+                                  aria-pressed={newRunVideoUnderstandingModel === opt.id}
+                                  className={`wf-mode-pill-btn flex-1 justify-center${newRunVideoUnderstandingModel === opt.id ? ' is-active' : ''}`}
+                                  title={unavailable ? (live?.unavailableReason || '当前模型未配置') : `${opt.providerLabel} · ${opt.description}`}
+                                  onClick={() => setNewRunVideoUnderstandingModel(opt.id)}
+                                >
+                                  {opt.label}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        </div>
+                        <div className="wf-field">
+                          <label className="wf-label">默认执行模式</label>
+                          <div className="wf-mode-pill w-full justify-center" style={{ height: 34 }} role="group" aria-label="默认执行模式">
+                            <button
+                              type="button"
+                              aria-pressed={newRunMode === 'gated'}
+                              className={`wf-mode-pill-btn is-gated flex-1 justify-center${newRunMode === 'gated' ? ' is-active' : ''}`}
+                              onClick={() => setNewRunMode('gated')}
+                            >
+                              分阶段审阅
+                            </button>
+                            <button
+                              type="button"
+                              aria-pressed={newRunMode === 'auto'}
+                              className={`wf-mode-pill-btn is-auto flex-1 justify-center${newRunMode === 'auto' ? ' is-active' : ''}`}
+                              onClick={() => setNewRunMode('auto')}
+                            >
+                              一键全流程
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               </div>
               <div className="wf-modal-foot">
@@ -3629,7 +4038,7 @@ export function BatchWorkflowClient({
                 <button
                   type="button"
                   className="wf-btn wf-btn-primary"
-                  disabled={creatingRun}
+                  disabled={creatingRun || (!projectId && createModalMode === 'new_work' && !workOptions.some((w) => w.canCreateProjects))}
                   onClick={() => void handleCreateRun()}
                 >
                   {creatingRun ? <span className="wf-spinner" /> : <AppIcon name="check" className="h-3.5 w-3.5" />}

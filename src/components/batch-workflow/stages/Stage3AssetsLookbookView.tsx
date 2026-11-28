@@ -20,6 +20,7 @@ import {
   type WorkflowAssetKind,
 } from '@/lib/batch-workflow/types'
 import { aspectRatioClassFromValue, isVersionSelectable, trySave } from './_helpers'
+import { useStuckToolbar } from './useStuckToolbar'
 
 export interface Stage3AssetsLookbookViewProps {
   projectId?: string
@@ -147,6 +148,7 @@ export const Stage3AssetsLookbookView = memo(function Stage3AssetsLookbookView({
 
   // Add manual asset modal
   const [showAddModal, setShowAddModal] = useState(false)
+  const [toolbarRef, toolbarStuck] = useStuckToolbar()
   const [newAssetKind, setNewAssetKind] = useState<WorkflowAssetKind>('character')
   const [newAssetName, setNewAssetName] = useState('')
   const [newAssetRole, setNewAssetRole] = useState('')
@@ -264,6 +266,8 @@ export const Stage3AssetsLookbookView = memo(function Stage3AssetsLookbookView({
       location: items.filter((a) => a.kind === 'location').length,
       prop: items.filter((a) => a.kind === 'prop').length,
       missing: items.filter((a) => a.status === 'pending' || a.status === 'failed').length,
+      ready: items.filter((a) => a.status === 'ready' || a.status === 'reused').length,
+      inFlight: items.filter((a) => a.status === 'queued' || a.status === 'processing').length,
     }
   }, [draft])
 
@@ -594,9 +598,101 @@ export const Stage3AssetsLookbookView = memo(function Stage3AssetsLookbookView({
     )
   }
 
+  const imagesFirst = counts.missing > 0 || generatingAssets
+  const openAddModal = () => {
+    if (activeTab !== 'all') setNewAssetKind(activeTab)
+    setShowAddModal(true)
+  }
+  const addLabel = `新增${activeTab === 'all' ? '资产' : KIND_LABELS[activeTab]}`
+
   return (
     <div className="flex flex-col gap-3.5" data-stage="asset_extraction">
-      {/* Editable Style Bible Strip */}
+      <div ref={toolbarRef} className={`wf-stage-toolbar${toolbarStuck ? ' is-stuck' : ''}`}>
+        <div className="wf-stage-toolbar-info">
+          <span className="wf-stage-toolbar-title">资产与出图</span>
+          <span className="wf-stage-toolbar-meta wf-num">
+            {[`${counts.all} 项资产`, `已出图 ${counts.ready}/${counts.all}`, counts.inFlight > 0 ? `${counts.inFlight} 张生成中` : ''].filter(Boolean).join(' · ')}
+          </span>
+          {dirty && !isTrialView ? <span className="wf-badge is-warning">有未保存修改</span> : null}
+        </div>
+        {!isTrialView ? (
+          <div className="wf-stage-toolbar-actions">
+            <button
+              type="button"
+              className="wf-btn wf-btn-ghost wf-btn-sm"
+              disabled={running || generatingAssets}
+              title="按当前剧本重新识别角色、场景与物品"
+              onClick={() => void handleRerunExtract()}
+            >
+              {running ? <span className="wf-spinner" /> : <AppIcon name="refresh" className="h-3.5 w-3.5" />}
+              <span>{running ? `解析中 ${elapsedSeconds}s` : '重新抽取'}</span>
+            </button>
+            <span className="wf-toolbar-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className="wf-btn wf-btn-sm"
+              disabled={saving || running || !dirty}
+              onClick={() => void handleSave()}
+            >
+              {saving ? <span className="wf-spinner" /> : <AppIcon name="check" className="h-3.5 w-3.5" />}
+              <span>保存修改</span>
+            </button>
+            {imagesFirst ? (
+              <button
+                type="button"
+                className="wf-btn wf-btn-primary wf-btn-sm"
+                disabled={running || generatingAssets}
+                onClick={() => void handleBatchGenerateMissing()}
+              >
+                {generatingAssets ? <span className="wf-spinner" /> : <AppIcon name="image" className="h-3.5 w-3.5" />}
+                <span>{generatingAssets ? '出图中…' : `生成缺失资产图 · ${counts.missing}`}</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className={`wf-btn wf-btn-sm${imagesFirst ? '' : ' wf-btn-primary'}`}
+              disabled={saving || running}
+              title={imagesFirst ? '也可以先进入分镜，出图在后台继续' : undefined}
+              onClick={() => void handleApprove()}
+            >
+              <span>确认并进入分镜</span>
+              <span className="wf-mono text-[10px] opacity-80">⌘↵</span>
+            </button>
+          </div>
+        ) : null}
+      </div>
+
+      {stageState.error ? (
+        <div className="wf-stale-banner">
+          <div className="wf-stale-banner-main">
+            <AppIcon name="alert" className="wf-stale-banner-icon h-4 w-4" />
+            <span>{stageState.error}</span>
+          </div>
+        </div>
+      ) : null}
+
+      {saveError ? (
+        <div className="wf-stale-banner wf-save-error" role="alert">
+          <div className="wf-stale-banner-main">
+            <AppIcon name="alert" className="wf-stale-banner-icon h-4 w-4" />
+            <span>保存失败：{saveError}（修改仍在本地，可重试）</span>
+          </div>
+          <div className="wf-stale-banner-actions">
+            <button
+              type="button"
+              className="wf-btn wf-btn-warning wf-btn-xs"
+              disabled={saving || running}
+              onClick={() => void handleSave()}
+            >
+              <AppIcon name="refresh" className="h-3 w-3" />重试保存
+            </button>
+            <button type="button" className="wf-btn wf-btn-ghost wf-btn-xs" onClick={() => setSaveError(null)}>
+              关闭
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       <div className="wf-style-bible-strip">
         <div className="wf-style-bible-main">
           <span className="wf-badge is-stage">画风圣经</span>
@@ -656,136 +752,55 @@ export const Stage3AssetsLookbookView = memo(function Stage3AssetsLookbookView({
         ) : null}
       </div>
 
-      {/* Asset Toolbar: Category Tabs + Reuse Switch + Batch CTAs */}
       <div className="wf-asset-toolbar">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="wf-asset-tabs" role="tablist" aria-label="资产分类">
-            {([
-              { id: 'all' as const, label: '全部', count: counts.all },
-              { id: 'character' as const, label: '角色', count: counts.character },
-              { id: 'location' as const, label: '场景', count: counts.location },
-              { id: 'prop' as const, label: '物品', count: counts.prop },
-            ]).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={activeTab === tab.id}
-                className={`wf-asset-tab${activeTab === tab.id ? ' is-active' : ''}`}
-                onClick={() => setActiveTab(tab.id)}
-              >
-                <span>{tab.label}</span>
-                <span className="wf-asset-tab-count">{tab.count}</span>
-              </button>
-            ))}
-          </div>
-
-          <label className="inline-flex items-center gap-2 text-[11.5px] text-[var(--fos-text-2)] cursor-pointer">
-            <input
-              type="checkbox"
-              role="switch"
-              className="wf-switch"
-              checked={preferWorkspaceReuse}
-              onChange={(e) => setPreferWorkspaceReuse(e.target.checked)}
-            />
-            <span>工作区资产库优先复用</span>
-          </label>
+        <div className="wf-asset-tabs" role="tablist" aria-label="资产分类">
+          {([
+            { id: 'all' as const, label: '全部', count: counts.all },
+            { id: 'character' as const, label: '角色', count: counts.character },
+            { id: 'location' as const, label: '场景', count: counts.location },
+            { id: 'prop' as const, label: '物品', count: counts.prop },
+          ]).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              className={`wf-asset-tab${activeTab === tab.id ? ' is-active' : ''}`}
+              onClick={() => setActiveTab(tab.id)}
+            >
+              <span>{tab.label}</span>
+              <span className="wf-asset-tab-count">{tab.count}</span>
+            </button>
+          ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {!isTrialView ? (
-            <>
-              <button
-                type="button"
-                className="wf-btn wf-btn-subtle wf-btn-sm"
-                disabled={running || generatingAssets}
-                onClick={() => setShowAddModal(true)}
-              >
-                <AppIcon name="plus" className="h-3.5 w-3.5" />手动新增资产
-              </button>
-              <button
-                type="button"
-                className="wf-btn wf-btn-sm"
-                disabled={running || generatingAssets}
-                onClick={() => void handleRerunExtract()}
-              >
-                {running ? <span className="wf-spinner" /> : <AppIcon name="refresh" className="h-3.5 w-3.5" />}
-                <span>{running ? `解析中 ${elapsedSeconds}s` : '重新抽取资产'}</span>
-              </button>
-              <button
-                type="button"
-                className="wf-btn wf-btn-stage wf-btn-sm"
-                disabled={running || generatingAssets || counts.missing === 0}
-                onClick={() => void handleBatchGenerateMissing()}
-              >
-                {generatingAssets ? <span className="wf-spinner" /> : <AppIcon name="sparkles" className="h-3.5 w-3.5" />}
-                <span>
-                  {counts.missing > 0
-                    ? `一键生成全部缺失资产图 (${counts.missing})`
-                    : '全部资产图已就绪'}
-                </span>
-              </button>
-              {dirty ? (
-                <button
-                  type="button"
-                  className="wf-btn wf-btn-sm"
-                  disabled={saving}
-                  onClick={() => void handleSave()}
-                >
-                  <AppIcon name="check" className="h-3.5 w-3.5" />保存修改
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className="wf-btn wf-btn-primary wf-btn-sm"
-                disabled={saving || running}
-                onClick={() => void handleApprove()}
-              >
-                <span>进入处理分镜</span>
-                <span className="wf-mono text-[10px] opacity-80">⌘↵</span>
-              </button>
-            </>
-          ) : null}
-        </div>
+        <label
+          className="inline-flex items-center gap-2 text-[11.5px] text-[var(--fos-text-2)] cursor-pointer"
+          title="出图前先在工作区资产库里找同名资产，命中就直接复用"
+        >
+          <input
+            type="checkbox"
+            role="switch"
+            className="wf-switch"
+            checked={preferWorkspaceReuse}
+            onChange={(e) => setPreferWorkspaceReuse(e.target.checked)}
+          />
+          <span>优先复用资产库</span>
+        </label>
       </div>
 
-      {stageState.error ? (
-        <div className="wf-stale-banner">
-          <div className="wf-stale-banner-main">
-            <AppIcon name="alert" className="wf-stale-banner-icon h-4 w-4" />
-            <span>{stageState.error}</span>
-          </div>
-        </div>
-      ) : null}
-
-      {saveError ? (
-        <div className="wf-stale-banner wf-save-error" role="alert">
-          <div className="wf-stale-banner-main">
-            <AppIcon name="alert" className="wf-stale-banner-icon h-4 w-4" />
-            <span>保存失败：{saveError}（修改仍在本地，可重试）</span>
-          </div>
-          <div className="wf-stale-banner-actions">
-            <button
-              type="button"
-              className="wf-btn wf-btn-warning wf-btn-xs"
-              disabled={saving || running}
-              onClick={() => void handleSave()}
-            >
-              <AppIcon name="refresh" className="h-3 w-3" />重试保存
-            </button>
-            <button type="button" className="wf-btn wf-btn-ghost wf-btn-xs" onClick={() => setSaveError(null)}>
-              关闭
-            </button>
-          </div>
-        </div>
-      ) : null}
-
-      {/* Responsive Lookbook Art-Card Grid */}
       {visibleItems.length === 0 ? (
         <div className="wf-card">
           <div className="wf-empty" style={{ padding: '32px 20px' }}>
-            <div className="wf-empty-title">当前分类暂无资产</div>
-            <div className="wf-empty-desc">可以切换其他分类，或点击「手动新增资产」补充角色/场景/道具。</div>
+            <div className="wf-empty-title">这一类还没有资产</div>
+            <div className="wf-empty-desc">剧本里没识别到{activeTab === 'all' ? '角色、场景或物品' : KIND_LABELS[activeTab]}，可以手动补一个。</div>
+            {!isTrialView ? (
+              <div className="wf-empty-actions">
+                <button type="button" className="wf-btn wf-btn-sm" disabled={running || generatingAssets} onClick={openAddModal}>
+                  <AppIcon name="plus" className="h-3.5 w-3.5" />{addLabel}
+                </button>
+              </div>
+            ) : null}
           </div>
         </div>
       ) : (
@@ -1080,6 +1095,17 @@ export const Stage3AssetsLookbookView = memo(function Stage3AssetsLookbookView({
               </article>
             )
           })}
+          {!isTrialView ? (
+            <button
+              type="button"
+              className="wf-asset-add-tile"
+              disabled={running || generatingAssets}
+              onClick={openAddModal}
+            >
+              <AppIcon name="plus" className="h-4 w-4" />
+              <span>{addLabel}</span>
+            </button>
+          ) : null}
         </div>
       )}
 

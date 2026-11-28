@@ -51,6 +51,7 @@ import {
 import { characterVoiceMaterialId } from '@/lib/frameos/character-voice-reference'
 import { ensureFrameosReferenceMediaDurations } from '@/lib/frameos/reference-media-duration'
 import { understandStorageVideoWithSkill } from '@/lib/volcengine/video-understanding'
+import { understandStorageVideoWithGemini } from '@/lib/providers/openlux/video-understanding'
 import { submitTask } from '@/lib/task/submitter'
 import { TASK_STATUS, TASK_TYPE } from '@/lib/task/types'
 import { workspaceUserWhere } from '@/lib/collaboration/access'
@@ -87,6 +88,7 @@ import {
   normalizeBatchItemInputPayload,
   normalizeVideoAspectRatio,
   normalizeVideoInputMode,
+  normalizeVideoUnderstandingModel,
   reconcileShotAssetMentions,
   type AdvanceBatchRunResult,
   type AssetExtractionStageParams,
@@ -1399,12 +1401,14 @@ async function loadWorkspaceMaterials(workspaceOwnerId: string, types: Array<'im
 
 async function executeStage1ScriptAnalysisCore(params: {
   workspaceOwnerId: string
+  projectId: string
+  modelConfig: WorkflowModelConfig
   item: BatchItemDTO
   skill: WorkflowSkillDTO
   stageParams: ScriptAnalysisStageParams
   executionMeta?: WorkflowStageExecutionMeta
 }): Promise<OriginalScriptArtifact> {
-  // Option B: Pasted-script skip-in (ZERO Ark API call required!)
+  // Option B: Pasted-script skip-in (ZERO video understanding API call required!)
   if (params.item.inputPayload.skipVideoAnalysis || (
     params.item.inputPayload.pastedScript
     && !params.item.inputPayload.sourceVideoStorageKey
@@ -1431,7 +1435,7 @@ async function executeStage1ScriptAnalysisCore(params: {
     return { ...artifact, qc: report }
   }
 
-  // Option A: Video analysis via Volcengine Ark video understanding
+  // Option A: Video analysis via selected engine (Gemini 3.8 Flash vs Volcengine Ark Doubao Seed 2.1 Pro)
   let storageKey = cleanText(params.item.inputPayload.sourceVideoStorageKey)
   let fileName = cleanText(params.item.inputPayload.sourceVideoFileName)
 
@@ -1460,6 +1464,10 @@ async function executeStage1ScriptAnalysisCore(params: {
     })
   }
 
+  const videoEngine = normalizeVideoUnderstandingModel(
+    params.stageParams.videoUnderstandingModel || params.modelConfig.videoUnderstandingModel,
+  )
+
   const userPromptLines = [
     '请按照系统提示词要求完整拆解当前视频并输出严格 JSON。',
     params.stageParams.customInstruction ? `额外导演关注点：${params.stageParams.customInstruction}` : '',
@@ -1469,17 +1477,26 @@ async function executeStage1ScriptAnalysisCore(params: {
 
   try {
     for (let retryCount = 0; retryCount <= 1; retryCount += 1) {
-      const result = await understandStorageVideoWithSkill({
+      const promptText = retryCount === 0
+        ? userPromptLines.join('\n')
+        : `${userPromptLines.join('\n')}\n\n${buildQcCorrectionPrompt(params.executionMeta?.qcReport || { status: 'failed', violations: [], retryCount, checkedAt: new Date().toISOString() })}`
+      const sharedArgs = {
         storageKey,
         fileName: fileName || undefined,
         systemPrompt: buildSystemPromptWithExamples(params.skill),
-        userPrompt: retryCount === 0
-          ? userPromptLines.join('\n')
-          : `${userPromptLines.join('\n')}\n\n${buildQcCorrectionPrompt(params.executionMeta?.qcReport || { status: 'failed', violations: [], retryCount, checkedAt: new Date().toISOString() })}`,
+        userPrompt: promptText,
         samplingPreset: params.stageParams.samplingPreset || 'standard',
         detectSceneCuts: params.stageParams.detectSceneCuts !== false,
-      })
+      }
+      const result = videoEngine === 'gemini-3.8-flash'
+        ? await understandStorageVideoWithGemini({
+            ...sharedArgs,
+            userId: params.workspaceOwnerId,
+            projectId: params.projectId,
+          })
+        : await understandStorageVideoWithSkill(sharedArgs)
 
+      if (params.executionMeta) params.executionMeta.modelKey = result.model
       const artifact = normalizeStage1OriginalScript({
         raw: result.json,
         rawText: result.text,
@@ -3114,7 +3131,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
     let asyncPending = false
     let taskIds: string[] | undefined
     if (params.stage === 'script_analysis') {
-      stageOutput = await executeStage1ScriptAnalysisCore({ workspaceOwnerId: params.workspaceOwnerId, item, skill, stageParams: mergedStageParams as ScriptAnalysisStageParams, executionMeta })
+      stageOutput = await executeStage1ScriptAnalysisCore({ workspaceOwnerId: params.workspaceOwnerId, projectId: run.projectId, modelConfig: run.modelConfig, item, skill, stageParams: mergedStageParams as ScriptAnalysisStageParams, executionMeta })
     } else if (params.stage === 'script_rewrite') {
       stageOutput = await executeStage2ScriptRewriteCore({ workspaceOwnerId: params.workspaceOwnerId, actorId: params.actorId, projectId: run.projectId, modelConfig: run.modelConfig, item, skill, stageParams: mergedStageParams as ScriptRewriteStageParams, stageModelOverride: stageConfig.modelKey, executionMeta })
     } else if (params.stage === 'asset_extraction') {
@@ -3783,6 +3800,8 @@ export async function runStageSkillTrial(params: {
   if (params.stage === 'script_analysis') {
     trialOutput = await executeStage1ScriptAnalysisCore({
       workspaceOwnerId: params.workspaceOwnerId,
+      projectId: run.projectId,
+      modelConfig: run.modelConfig,
       item,
       skill: trialSkill,
       stageParams: mergedStageParams as ScriptAnalysisStageParams,

@@ -11,15 +11,18 @@ import type { ProjectStyleReferenceDraftFile } from '@/lib/projects/style-refere
 import type { ProjectStyleReferenceProgressUpdate } from '@/lib/projects/create-project-request'
 import {
   DEFAULT_WORKFLOW_MODEL_CONFIG,
+  VIDEO_UNDERSTANDING_MODEL_OPTIONS,
   WORKFLOW_STAGES,
   WORKFLOW_STAGE_META,
   WORKFLOW_TRACK_DRAMA_REMAKE,
   WORKFLOW_TRACK_FILM_STYLE_REMAKE,
   WORKFLOW_TRACK_LABELS,
   WORKFLOW_TRACK_SHORT_DRAMA_COMMERCE,
+  normalizeVideoUnderstandingModel,
   type BatchRunItemSeedInput,
   type BatchRunMode,
   type VideoAspectRatio,
+  type VideoUnderstandingModelId,
   type WorkflowModelConfig,
   type WorkflowSkillDTO,
   type WorkflowTemplateDTO,
@@ -64,6 +67,7 @@ interface WriterScript {
 }
 
 interface GenerationConfigResponse {
+  videoUnderstandingModels?: GenerationConfigOption[]
   textModels?: GenerationConfigOption[]
   imageModels?: GenerationConfigOption[]
   videoModels?: GenerationConfigOption[]
@@ -372,6 +376,7 @@ export function CreateProjectDialog({
   const [selectedTemplateId, setSelectedTemplateId] = useState('')
   const [s2SkillOverrideSlug, setS2SkillOverrideSlug] = useState('')
   const [batchRunMode, setBatchRunMode] = useState<BatchRunMode>('gated')
+  const [videoUnderstandingModels, setVideoUnderstandingModels] = useState<GenerationConfigOption[]>([])
   const [textModels, setTextModels] = useState<GenerationConfigOption[]>([])
   const [imageModels, setImageModels] = useState<GenerationConfigOption[]>([])
   const [videoModels, setVideoModels] = useState<GenerationConfigOption[]>([])
@@ -458,9 +463,13 @@ export function CreateProjectDialog({
             : nextTemplates.find((t) => t.isDefault)?.id || nextTemplates[0]?.id || ''
         ))
 
+        const nextVideoUnderstanding = Array.isArray(genConfig.videoUnderstandingModels)
+          ? genConfig.videoUnderstandingModels
+          : []
         const nextText = Array.isArray(genConfig.textModels) ? genConfig.textModels : []
         const nextImage = Array.isArray(genConfig.imageModels) ? genConfig.imageModels : []
         const nextVideo = Array.isArray(genConfig.videoModels) ? genConfig.videoModels : []
+        setVideoUnderstandingModels(nextVideoUnderstanding)
         setTextModels(nextText)
         setImageModels(nextImage)
         setVideoModels(nextVideo)
@@ -1182,7 +1191,29 @@ export function CreateProjectDialog({
                         作品默认模型与规格
                         <small>自动加载当前账号可用模型，进入工作流后可随时在顶栏调整</small>
                       </div>
-                      <div style={{ display: 'grid', gap: 10, gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+                      <div style={{ display: 'grid', gap: 10, gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+                        <label>
+                          <span className="bw-label">视频理解模型（S1）</span>
+                          <select
+                            className="bw-select"
+                            aria-label="默认视频理解模型"
+                            value={workflowModelConfig.videoUnderstandingModel}
+                            onChange={(event) => setWorkflowModelConfig((prev) => ({
+                              ...prev,
+                              videoUnderstandingModel: normalizeVideoUnderstandingModel(event.target.value, prev.videoUnderstandingModel),
+                            }))}
+                          >
+                            {VIDEO_UNDERSTANDING_MODEL_OPTIONS.map((opt) => {
+                              const live = videoUnderstandingModels.find((m) => m.modelKey === opt.id)
+                              const unavailable = Boolean(live && live.available === false)
+                              return (
+                                <option key={opt.id} value={opt.id} disabled={unavailable}>
+                                  {opt.label}（{opt.id === 'gemini-3.8-flash' ? 'Gemini 视听解析' : '豆包视频解析'}）{unavailable ? '（未配置）' : ''}
+                                </option>
+                              )
+                            })}
+                          </select>
+                        </label>
                         <label>
                           <span className="bw-label">文本模型</span>
                           <select

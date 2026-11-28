@@ -21,6 +21,8 @@ import { getPlatformServiceConfigResponse } from '@/lib/platform-services/config
 import { getLatestServiceHealth } from '@/lib/platform-services/health'
 import { resolveConfiguredModelAvailability } from '@/lib/platform-services/model-availability'
 import { sanitizePublicError } from '@/lib/errors/sanitize-public-error'
+import { getArkVideoUnderstandingConfig } from '@/lib/volcengine/video-understanding'
+import { VIDEO_UNDERSTANDING_MODEL_OPTIONS } from '@/lib/batch-workflow/types'
 
 export const GET = apiHandler(async (request: NextRequest) => {
   const projectId = request.nextUrl.searchParams.get('projectId')?.trim() || ''
@@ -117,8 +119,34 @@ export const GET = apiHandler(async (request: NextRequest) => {
 
   const model3dAvailability = getFrameos3DModelAvailability()
   const rawImageDefault = defaults.characterModel || defaults.locationModel || defaults.editModel || ''
+  const openLuxProvider = platformConfig.providers.find((provider) => provider.id === 'openlux')
+  const openLuxGeminiConfigured = Boolean(
+    openLuxProvider?.hasApiKey
+    || openLuxProvider?.groupApiKeyStatus?.['aistudio-gemini-3'],
+  )
+  const arkVideoConfig = getArkVideoUnderstandingConfig()
+  const videoUnderstandingModels = VIDEO_UNDERSTANDING_MODEL_OPTIONS.map((option) => {
+    const isGemini = option.id === 'gemini-3.8-flash'
+    const configured = isGemini ? openLuxGeminiConfigured : arkVideoConfig.configured
+    return {
+      modelKey: option.id,
+      name: option.label,
+      label: option.label,
+      description: option.description,
+      providerLabel: option.providerLabel,
+      configured,
+      available: configured,
+      unavailableReason: configured
+        ? null
+        : isGemini
+          ? '平台尚未配置 OpenLux API Key，暂不可用'
+          : '平台尚未配置火山方舟视频理解 API Key，暂不可用',
+      ...(internalViewer ? { runtimeModelKey: isGemini ? option.runtimeModelKey : `ark::${arkVideoConfig.model}` } : {}),
+    }
+  })
   return NextResponse.json({
     modelViewMode: internalViewer ? 'internal' : 'customer',
+    videoUnderstandingModels,
     textModels: mapModels('llm', textModels),
     imageModels: mapModels('image', imageModels),
     videoModels: mapModels('video', videoModels),

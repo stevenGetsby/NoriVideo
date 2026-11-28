@@ -5,7 +5,7 @@ import { Link } from '@/i18n/navigation'
 import { AppIcon, type AppIconName } from '@/components/ui/icons'
 import { useFosCanvasShell } from '@/components/frameos/FosCanvasShellContext'
 import type { Canvas, CanvasProjectOption, CanvasStoryNavigation } from '../types'
-import { projectHref, projectLinkProps } from '@/lib/projects/navigation'
+import { projectHref, projectLinkProps, toNavigationLinkHref } from '@/lib/projects/navigation'
 import { chapterHref } from '@/lib/interactive/routes'
 import { ViewportPopover } from '@/components/ui/viewport-popover'
 import { useNoriTheme } from '@/lib/theme/useNoriTheme'
@@ -51,6 +51,7 @@ export const CanvasChrome = React.memo(function CanvasChrome({
   onSelectProject,
   canvasHomeHref,
   createProjectHref,
+  batchWorkflowHref,
   onUndo,
   onRedo,
   onRetrySave,
@@ -81,6 +82,7 @@ export const CanvasChrome = React.memo(function CanvasChrome({
   onSelectProject?: (projectId: string) => void
   canvasHomeHref?: string
   createProjectHref?: string
+  batchWorkflowHref?: string
   onUndo: () => void
   onRedo: () => void
   onRetrySave: () => void
@@ -103,7 +105,7 @@ export const CanvasChrome = React.memo(function CanvasChrome({
   const activeWorkId = parentProjectId || activeProject?.workId || null
   const activeWorkName = parentProjectName || activeProject?.workName || (activeWorkId ? '未命名项目' : '未归属项目')
   const parentLink = parentProjectHref
-    ? { pathname: parentProjectHref }
+    ? toNavigationLinkHref(parentProjectHref)
     : activeWorkId
       ? projectLinkProps(activeWorkId)
       : { pathname: '/projects' }
@@ -174,10 +176,10 @@ export const CanvasChrome = React.memo(function CanvasChrome({
       ) : null}
       <div data-canvas-menu-open={menu === "project" || menu === "work" ? "true" : undefined} className={`nori-canvas-breadcrumbs${hasGlobalHierarchy ? ' is-global-hierarchy' : ''}`}>
         <Link
-          href={story ? storyWorkHref! : { pathname: '/projects' }}
+          href={story ? storyWorkHref! : parentLink}
           className="nori-canvas-parent-back"
           aria-label={story ? '返回影游总览' : '返回我的项目'}
-          title={story ? '返回影游总览' : '返回我的项目'}
+          title={story ? '返回影游总览' : activeWorkId ? `返回项目：${activeWorkName}` : '返回我的项目'}
           data-testid="canvas-parent-back"
         ><AppIcon name="chevronLeft" /></Link>
         {canvasShell.enabled && !canvasShell.sidebarCollapsed ? (
@@ -231,6 +233,30 @@ export const CanvasChrome = React.memo(function CanvasChrome({
               <button type="button" className="nori-canvas-work-switch" aria-label="切换项目" title="切换项目" ref={workPickerRef} data-testid="global-canvas-active-work-picker" onClick={() => toggleMenu('work')}><AppIcon name="chevronDown" /></button>
             ) : null}
             <button ref={projectPickerRef} type="button" className="nori-canvas-project-picker" onClick={() => toggleMenu('project')}><span>{projectName}</span><AppIcon name="chevronDown" /></button>
+            {batchWorkflowHref ? (
+              <Link
+                href={toNavigationLinkHref(batchWorkflowHref)}
+                className="nori-canvas-work-link"
+                title="返回视频工作流"
+                data-testid="canvas-return-batch-workflow"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  marginLeft: 6,
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  border: '1px solid rgba(167, 139, 250, 0.4)',
+                  background: 'rgba(108, 92, 255, 0.16)',
+                  color: 'var(--fos-primary-text)',
+                }}
+              >
+                <AppIcon name="sparkles" className="h-3 w-3" />
+                <span>返回工作流</span>
+              </Link>
+            ) : null}
             {menu === 'work' && hasGlobalHierarchy ? (
               <ViewportPopover anchorRef={workPickerRef} onClose={() => setMenu(null)} width={360} maxHeight={480} className="nori-canvas-dropdown nori-canvas-project-dropdown nori-canvas-work-dropdown" data-canvas-navigation-menu>
                 <div className="nori-canvas-dropdown-title">选择项目</div>

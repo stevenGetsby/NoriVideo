@@ -4,7 +4,7 @@ import { isErrorResponse, requireProjectAuthLight, requireUserAuth } from '@/lib
 import { setAccountActorContext } from '@/lib/account/request-context'
 import { findHiddenProjectIds, getWorkspaceActor, projectReadWhere } from '@/lib/collaboration/access'
 import { prisma } from '@/lib/prisma'
-import { createBatchRun, listBatchRuns, mapBatchRunRow } from '@/lib/batch-workflow/service'
+import { createBatchRun, findActiveBatchProjectIds, listBatchRuns, mapBatchRunRow } from '@/lib/batch-workflow/service'
 import {
   BATCH_RUN_MODE_VALUES,
   BATCH_RUN_STATUS_VALUES,
@@ -146,6 +146,16 @@ export const GET = apiHandler(async (request: NextRequest) => {
 
   if (projectId && workId) {
     runs = runs.filter((run) => run.workId === workId)
+  }
+
+  if (workId && !projectId && runs.length > 0) {
+    const activeProjectIds = await findActiveBatchProjectIds(
+      actor.workspaceOwnerId,
+      runs.map((run) => run.projectId),
+    )
+    if (activeProjectIds) {
+      runs = runs.filter((run) => activeProjectIds.has(run.projectId))
+    }
   }
 
   if (!projectId && runs.length > 0) {

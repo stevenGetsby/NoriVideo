@@ -8,15 +8,21 @@ import { apiFetch } from '@/lib/api-fetch'
 import { readApiErrorMessage } from '@/lib/api/read-error-message'
 import { confirmAction } from '@/lib/ui/feedback'
 import { toPlayableVideoUrl } from '@/lib/media/image-url'
-import type {
-  BatchItemDTO,
-  BatchRunMode,
-  BatchStageState,
-  OriginalScriptArtifact,
-  OriginalScriptBeat,
-  ScriptAnalysisStageParams,
+import {
+  VIDEO_UNDERSTANDING_MODEL_OPTIONS,
+  normalizeVideoUnderstandingModel,
+  resolveVideoUnderstandingModelLabel,
+  type BatchItemDTO,
+  type BatchRunMode,
+  type BatchStageState,
+  type OriginalScriptArtifact,
+  type OriginalScriptBeat,
+  type ScriptAnalysisStageParams,
+  type VideoUnderstandingModelId,
 } from '@/lib/batch-workflow/types'
+import type { GenerationConfigOption } from '../ModelConfigPopover'
 import { buildStage1Payload, trySave } from './_helpers'
+import { useStuckToolbar } from './useStuckToolbar'
 
 export interface Stage1ScriptAnalysisViewProps {
   projectId?: string
@@ -25,6 +31,9 @@ export interface Stage1ScriptAnalysisViewProps {
   isTrialView: boolean
   stageState: BatchStageState
   stageParams?: ScriptAnalysisStageParams
+  videoUnderstandingModel?: VideoUnderstandingModelId
+  videoUnderstandingModels?: readonly GenerationConfigOption[]
+  onChangeVideoUnderstandingModel?: (next: VideoUnderstandingModelId) => Promise<void> | void
   runMode?: BatchRunMode
   running: boolean
   elapsedSeconds?: number
@@ -75,6 +84,9 @@ export const Stage1ScriptAnalysisView = memo(function Stage1ScriptAnalysisView({
   isTrialView,
   stageState,
   stageParams,
+  videoUnderstandingModel,
+  videoUnderstandingModels,
+  onChangeVideoUnderstandingModel,
   runMode = 'gated',
   running,
   elapsedSeconds = 0,
@@ -106,9 +118,21 @@ export const Stage1ScriptAnalysisView = memo(function Stage1ScriptAnalysisView({
   const [detectSceneCuts, setDetectSceneCuts] = useState<boolean>(
     stageParams?.detectSceneCuts ?? true,
   )
+  const [selectedVideoModel, setSelectedVideoModel] = useState<VideoUnderstandingModelId>(() =>
+    normalizeVideoUnderstandingModel(videoUnderstandingModel || stageParams?.videoUnderstandingModel),
+  )
   const [currentTime, setCurrentTime] = useState(0)
   const [isPortraitVideo, setIsPortraitVideo] = useState(item.inputPayload.aspectRatio === '9:16')
   const [showRepasteBox, setShowRepasteBox] = useState(false)
+  const [openBeatExtras, setOpenBeatExtras] = useState<ReadonlySet<string>>(() => new Set())
+  const [toolbarRef, toolbarStuck] = useStuckToolbar()
+  const toggleBeatExtras = useCallback((key: string) => {
+    setOpenBeatExtras((prev) => {
+      const next = new Set(prev)
+      if (!next.delete(key)) next.add(key)
+      return next
+    })
+  }, [])
 
   const dirtyRef = useRef(dirty)
   dirtyRef.current = dirty
@@ -155,6 +179,54 @@ export const Stage1ScriptAnalysisView = memo(function Stage1ScriptAnalysisView({
     if (stageParams?.samplingPreset) setSamplingPreset(stageParams.samplingPreset)
     if (typeof stageParams?.detectSceneCuts === 'boolean') setDetectSceneCuts(stageParams.detectSceneCuts)
   }, [stageParams?.samplingPreset, stageParams?.detectSceneCuts])
+
+  useEffect(() => {
+    if (videoUnderstandingModel) {
+      setSelectedVideoModel(normalizeVideoUnderstandingModel(videoUnderstandingModel))
+    } else if (stageParams?.videoUnderstandingModel) {
+      setSelectedVideoModel(normalizeVideoUnderstandingModel(stageParams.videoUnderstandingModel))
+    }
+  }, [stageParams?.videoUnderstandingModel, videoUnderstandingModel])
+
+  const handlePickVideoModel = useCallback((next: VideoUnderstandingModelId) => {
+    setSelectedVideoModel(next)
+    if (onChangeVideoUnderstandingModel && next !== videoUnderstandingModel) {
+      void Promise.resolve(onChangeVideoUnderstandingModel(next)).catch(() => {})
+    }
+  }, [onChangeVideoUnderstandingModel, videoUnderstandingModel])
+
+  const videoModelAvailabilityById = useMemo(() => {
+    const map = new Map<string, GenerationConfigOption>()
+    for (const opt of videoUnderstandingModels || []) {
+      map.set(opt.modelKey, opt)
+    }
+    return map
+  }, [videoUnderstandingModels])
+
+  const renderVideoModelPills = (label = '视频理解模型') => (
+    <div className="wf-param-group" role="group" aria-label={label}>
+      <span className="wf-param-label">{label}</span>
+      <div className="wf-param-pills">
+        {VIDEO_UNDERSTANDING_MODEL_OPTIONS.map((opt) => {
+          const live = videoModelAvailabilityById.get(opt.id)
+          const disabled = Boolean(live && live.available === false)
+          const active = selectedVideoModel === opt.id
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              disabled={disabled || running}
+              className={`wf-param-pill${active ? ' is-active' : ''}`}
+              title={disabled ? (live?.unavailableReason || '当前模型未配置') : `${opt.providerLabel} · ${opt.description}`}
+              onClick={() => handlePickVideoModel(opt.id)}
+            >
+              {opt.shortLabel}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
 
   const draftRef = useRef<OriginalScriptArtifact | null>(draft)
   draftRef.current = draft
@@ -224,13 +296,17 @@ export const Stage1ScriptAnalysisView = memo(function Stage1ScriptAnalysisView({
       const payload = await response.json() as { material?: FrameosMaterialItem }
       const mat = payload.material
       if (!mat) throw new Error('上传成功但未返回视频素材信息。')
-      onNotify(`视频「${mat.title || file.name}」已上传，正在调用视频理解解析剧本…`, 'info')
+      onNotify(`视频「${mat.title || file.name}」已上传，正在调用 ${resolveVideoUnderstandingModelLabel(selectedVideoModel)} 解析剧本…`, 'info')
       await onRunStage({
         sourceVideoMaterialId: mat.id,
         sourceVideoStorageKey: mat.storageKey || null,
         sourceVideoUrl: mat.url || mat.resultUrl || null,
         sourceVideoFileName: mat.title || file.name,
-        stageParamsOverride: { samplingPreset, detectSceneCuts },
+        stageParamsOverride: {
+          videoUnderstandingModel: selectedVideoModel,
+          samplingPreset,
+          detectSceneCuts,
+        },
         forceRerun: true,
       })
     } catch (err) {
@@ -238,18 +314,22 @@ export const Stage1ScriptAnalysisView = memo(function Stage1ScriptAnalysisView({
     } finally {
       setUploading(false)
     }
-  }, [detectSceneCuts, onNotify, onRunStage, projectId, samplingPreset])
+  }, [detectSceneCuts, onNotify, onRunStage, projectId, samplingPreset, selectedVideoModel])
 
   const handleSelectLibraryVideo = useCallback(async (material: FrameosMaterialItem) => {
     setShowVideoPicker(false)
-    onNotify(`已选用视频「${material.title || '未命名视频'}」，开始剧本解析…`, 'info')
+    onNotify(`已选用视频「${material.title || '未命名视频'}」，开始使用 ${resolveVideoUnderstandingModelLabel(selectedVideoModel)} 解析剧本…`, 'info')
     try {
       await onRunStage({
         sourceVideoMaterialId: material.id,
         sourceVideoStorageKey: material.storageKey || null,
         sourceVideoUrl: material.url || material.resultUrl || null,
         sourceVideoFileName: material.title || '资产库视频',
-        stageParamsOverride: { samplingPreset, detectSceneCuts },
+        stageParamsOverride: {
+          videoUnderstandingModel: selectedVideoModel,
+          samplingPreset,
+          detectSceneCuts,
+        },
         forceRerun: true,
       })
     } catch (err) {
@@ -257,7 +337,7 @@ export const Stage1ScriptAnalysisView = memo(function Stage1ScriptAnalysisView({
       setSaveError(msg)
       onNotify(msg, 'error')
     }
-  }, [detectSceneCuts, onNotify, onRunStage, samplingPreset])
+  }, [detectSceneCuts, onNotify, onRunStage, samplingPreset, selectedVideoModel])
 
   const handleImportPastedScript = useCallback(async (target: 'script_rewrite' | 'asset_extraction') => {
     const trimmed = pastedScript.trim()
@@ -507,42 +587,52 @@ export const Stage1ScriptAnalysisView = memo(function Stage1ScriptAnalysisView({
                 }}
               />
             </div>
-            <div className="wf-card-foot">
-              <div className="wf-param-group">
-                <span className="wf-param-label">采样粒度</span>
-                <div className="wf-param-pills">
-                  {([
-                    { value: 'fast', label: '快速' },
-                    { value: 'standard', label: '标准' },
-                    { value: 'detailed', label: '精细切镜' },
-                  ] as const).map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      className={`wf-param-pill${samplingPreset === opt.value ? ' is-active' : ''}`}
-                      onClick={() => setSamplingPreset(opt.value)}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+            <div className="wf-card-foot flex-wrap gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                {renderVideoModelPills('视频理解模型')}
+                <div className="wf-param-group">
+                  <span className="wf-param-label">采样粒度</span>
+                  <div className="wf-param-pills">
+                    {([
+                      { value: 'fast', label: '快速' },
+                      { value: 'standard', label: '标准' },
+                      { value: 'detailed', label: '精细切镜' },
+                    ] as const).map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={`wf-param-pill${samplingPreset === opt.value ? ' is-active' : ''}`}
+                        onClick={() => setSamplingPreset(opt.value)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 text-[11.5px] text-[var(--fos-text-2)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      className="wf-switch"
+                      checked={detectSceneCuts}
+                      onChange={(e) => setDetectSceneCuts(e.target.checked)}
+                    />
+                    <span>自动标记剪辑点</span>
+                  </label>
                 </div>
-                <label className="inline-flex items-center gap-1.5 text-[11.5px] text-[var(--fos-text-2)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    className="wf-switch"
-                    checked={detectSceneCuts}
-                    onChange={(e) => setDetectSceneCuts(e.target.checked)}
-                  />
-                  <span>自动标记剪辑点</span>
-                </label>
               </div>
               <button
                 type="button"
                 className="wf-btn wf-btn-primary"
                 disabled={running || uploading}
                 onClick={() => {
-                  void handleRerunRequest({ stageParamsOverride: { samplingPreset, detectSceneCuts }, forceRerun: true })
+                  void handleRerunRequest({
+                    stageParamsOverride: {
+                      videoUnderstandingModel: selectedVideoModel,
+                      samplingPreset,
+                      detectSceneCuts,
+                    },
+                    forceRerun: true,
+                  })
                 }}
               >
                 {running ? <span className="wf-spinner" /> : <AppIcon name="sparkles" className="h-3.5 w-3.5" />}
@@ -589,23 +679,26 @@ export const Stage1ScriptAnalysisView = memo(function Stage1ScriptAnalysisView({
               支持 MP4 / MOV / WEBM / AVI · 自动提取时间码节拍、镜头动作、对白与前 3 秒钩子
             </div>
 
-            <div className="wf-param-group" style={{ marginTop: 4 }}>
-              <span className="wf-param-label">解析精度</span>
-              <div className="wf-param-pills">
-                {([
-                  { value: 'fast', label: '快速' },
-                  { value: 'standard', label: '标准' },
-                  { value: 'detailed', label: '精细切镜' },
-                ] as const).map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    className={`wf-param-pill${samplingPreset === opt.value ? ' is-active' : ''}`}
-                    onClick={() => setSamplingPreset(opt.value)}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+            <div className="flex flex-wrap items-center justify-center gap-3" style={{ marginTop: 4 }}>
+              {renderVideoModelPills('视频理解模型')}
+              <div className="wf-param-group">
+                <span className="wf-param-label">解析精度</span>
+                <div className="wf-param-pills">
+                  {([
+                    { value: 'fast', label: '快速' },
+                    { value: 'standard', label: '标准' },
+                    { value: 'detailed', label: '精细切镜' },
+                  ] as const).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={`wf-param-pill${samplingPreset === opt.value ? ' is-active' : ''}`}
+                      onClick={() => setSamplingPreset(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -822,8 +915,11 @@ export const Stage1ScriptAnalysisView = memo(function Stage1ScriptAnalysisView({
         {playableVideoUrl ? (
           <div className="wf-card">
             <div className="wf-card-body flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {renderVideoModelPills('视频理解模型')}
+              </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="wf-param-label">视频重解析设置</span>
+                <span className="wf-param-label">采样粒度</span>
                 <div className="wf-param-pills">
                   {([
                     { value: 'fast', label: '快速' },
@@ -847,7 +943,14 @@ export const Stage1ScriptAnalysisView = memo(function Stage1ScriptAnalysisView({
                   className="wf-btn wf-btn-stage wf-btn-sm"
                   disabled={running || uploading}
                   onClick={() => {
-                    void handleRerunRequest({ stageParamsOverride: { samplingPreset, detectSceneCuts }, forceRerun: true })
+                    void handleRerunRequest({
+                      stageParamsOverride: {
+                        videoUnderstandingModel: selectedVideoModel,
+                        samplingPreset,
+                        detectSceneCuts,
+                      },
+                      forceRerun: true,
+                    })
                   }}
                 >
                   {running ? <span className="wf-spinner" /> : <AppIcon name="refresh" className="h-3.5 w-3.5" />}
@@ -923,6 +1026,41 @@ export const Stage1ScriptAnalysisView = memo(function Stage1ScriptAnalysisView({
 
       {/* Right 58%: Editable Summary + Beats */}
       <div className="wf-s1-script-col">
+        <div ref={toolbarRef} className={`wf-stage-toolbar${toolbarStuck ? ' is-stuck' : ''}`}>
+          <div className="wf-stage-toolbar-info">
+            <span className="wf-stage-toolbar-title">原剧本</span>
+            <span
+              className="wf-stage-toolbar-meta wf-num"
+              title={draft.sourceMode !== 'pasted_script' && draft.arkModel ? `解析引擎：${resolveVideoUnderstandingModelLabel(draft.arkModel)}` : undefined}
+            >
+              {[draft.genre, `${draft.beats.length} 拍`, `${draft.estimatedDurationSec}s`].filter(Boolean).join(' · ')}
+            </span>
+            {dirty && !isTrialView ? <span className="wf-badge is-warning">有未保存修改</span> : null}
+            {draft.editedScriptText ? <span className="wf-badge" title="后续步骤使用你修改后的版本，原文仍保留">已编辑</span> : null}
+          </div>
+          {!isTrialView ? (
+            <div className="wf-stage-toolbar-actions">
+              <button
+                type="button"
+                className="wf-btn wf-btn-sm"
+                disabled={saving || running || !dirty}
+                onClick={() => void handleSave()}
+              >
+                {saving ? <span className="wf-spinner" /> : <AppIcon name="check" className="h-3.5 w-3.5" />}
+                <span>保存修改</span>
+              </button>
+              <button
+                type="button"
+                className="wf-btn wf-btn-primary wf-btn-sm"
+                disabled={saving || running}
+                onClick={() => void handleApprove()}
+              >
+                <span>确认并进入洗稿</span>
+                <span className="wf-mono text-[10px] opacity-80">⌘↵</span>
+              </button>
+            </div>
+          ) : null}
+        </div>
         {saveError ? (
           <div className="wf-stale-banner wf-save-error" role="alert">
             <div className="wf-stale-banner-main">
@@ -949,38 +1087,6 @@ export const Stage1ScriptAnalysisView = memo(function Stage1ScriptAnalysisView({
           </div>
         ) : null}
         <div className="wf-s1-summary">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0 flex-1">
-              <span className="wf-badge is-stage">原剧本概览</span>
-              {draft.genre ? <span className="wf-badge">{draft.genre}</span> : null}
-              <span className="wf-badge wf-num">{draft.beats.length} 拍 · {draft.estimatedDurationSec}s</span>
-              {dirty && !isTrialView ? <span className="wf-badge is-warning">有未保存修改</span> : null}
-              {draft.editedScriptText ? <span className="wf-badge is-accent" title="已写入 editedScriptText，原文 fullScriptText 保留不变">已编辑</span> : <span className="wf-badge is-muted">原文</span>}
-            </div>
-            {!isTrialView ? (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  className="wf-btn wf-btn-sm"
-                  disabled={saving || running || !dirty}
-                  onClick={() => void handleSave()}
-                >
-                  {saving ? <span className="wf-spinner" /> : <AppIcon name="check" className="h-3.5 w-3.5" />}
-                  <span>保存修改</span>
-                </button>
-                <button
-                  type="button"
-                  className="wf-btn wf-btn-primary wf-btn-sm"
-                  disabled={saving || running}
-                  onClick={() => void handleApprove()}
-                >
-                  <span>确认并进入洗稿</span>
-                  <AppIcon name="arrowRight" className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            ) : null}
-          </div>
-
           <div className="wf-field-row">
             <div className="wf-field">
               <label className="wf-label">剧目标题</label>
@@ -1019,6 +1125,13 @@ export const Stage1ScriptAnalysisView = memo(function Stage1ScriptAnalysisView({
         <div className="wf-beat-list">
           {draft.beats.map((beat, idx) => {
             const isActive = idx === activeBeatIndex
+            const extrasKey = `${item.id}:${idx}`
+            const extrasOpen = openBeatExtras.has(extrasKey)
+            const extrasSummary = [
+              beat.voiceover ? `旁白：${beat.voiceover}` : '',
+              beat.sfxOrMusic ? `音效：${beat.sfxOrMusic}` : '',
+              beat.hookNote ? `钩子：${beat.hookNote}` : '',
+            ].filter(Boolean).join('　·　')
             return (
               <article
                 key={`${beat.beatIndex}-${idx}`}
@@ -1074,7 +1187,7 @@ export const Stage1ScriptAnalysisView = memo(function Stage1ScriptAnalysisView({
 
                 <div className="wf-beat-grid">
                   <div className="wf-field">
-                    <label className="wf-label">画面与景别运镜</label>
+                    <label className="wf-label">画面与运镜</label>
                     <textarea
                       className="wf-textarea"
                       rows={3}
@@ -1085,62 +1198,81 @@ export const Stage1ScriptAnalysisView = memo(function Stage1ScriptAnalysisView({
                     />
                   </div>
                   <div className="wf-field">
-                    <label className="wf-label">对白 / 旁白</label>
+                    <label className="wf-label">对白</label>
                     <textarea
                       className="wf-textarea"
                       rows={3}
                       value={beat.dialogue}
                       readOnly={isTrialView}
-                      placeholder="人物台词或画外音旁白…"
+                      placeholder="人物台词…"
                       onChange={(e) => updateBeat(idx, { dialogue: e.target.value })}
                     />
                   </div>
                 </div>
 
-                <div className="wf-field-row">
-                  <div className="wf-field">
-                    <label className="wf-label">时间码（编辑后写入 editedScriptText）</label>
-                    <input
-                      className="wf-input wf-input-sm"
-                      value={beat.timecode || ''}
-                      readOnly={isTrialView}
-                      placeholder="例如 00:05–00:12"
-                      onChange={(e) => updateBeat(idx, { timecode: e.target.value })}
-                    />
-                  </div>
-                  <div className="wf-field">
-                    <label className="wf-label">旁白（独立音轨）</label>
-                    <input
-                      className="wf-input wf-input-sm"
-                      value={beat.voiceover || ''}
-                      readOnly={isTrialView}
-                      placeholder="画外音 / 旁白内容…"
-                      onChange={(e) => updateBeat(idx, { voiceover: e.target.value })}
-                    />
-                  </div>
-                </div>
+                {extrasOpen ? (
+                  <>
+                    <div className="wf-field-row">
+                      <div className="wf-field">
+                        <label className="wf-label">时间码</label>
+                        <input
+                          className="wf-input wf-input-sm"
+                          value={beat.timecode || ''}
+                          readOnly={isTrialView}
+                          placeholder="例如 00:05–00:12"
+                          onChange={(e) => updateBeat(idx, { timecode: e.target.value })}
+                        />
+                      </div>
+                      <div className="wf-field">
+                        <label className="wf-label">旁白</label>
+                        <input
+                          className="wf-input wf-input-sm"
+                          value={beat.voiceover || ''}
+                          readOnly={isTrialView}
+                          placeholder="画外音内容，单独成轨…"
+                          onChange={(e) => updateBeat(idx, { voiceover: e.target.value })}
+                        />
+                      </div>
+                    </div>
 
-                <div className="wf-field-row">
-                  <div className="wf-field">
-                    <label className="wf-label">音效 / 配乐</label>
-                    <input
-                      className="wf-input wf-input-sm"
-                      value={beat.sfxOrMusic || ''}
-                      readOnly={isTrialView}
-                      placeholder="BGM 情绪转折、环境音或重音音效…"
-                      onChange={(e) => updateBeat(idx, { sfxOrMusic: e.target.value })}
-                    />
-                  </div>
-                  <div className="wf-field">
-                    <label className="wf-label">钩子 / 情绪备注</label>
-                    <input
-                      className="wf-input wf-input-sm"
-                      value={beat.hookNote || ''}
-                      readOnly={isTrialView}
-                      placeholder="本拍的留存点、情绪爆发或信息转折…"
-                      onChange={(e) => updateBeat(idx, { hookNote: e.target.value })}
-                    />
-                  </div>
+                    <div className="wf-field-row">
+                      <div className="wf-field">
+                        <label className="wf-label">音效 / 配乐</label>
+                        <input
+                          className="wf-input wf-input-sm"
+                          value={beat.sfxOrMusic || ''}
+                          readOnly={isTrialView}
+                          placeholder="BGM 情绪转折、环境音或重音音效…"
+                          onChange={(e) => updateBeat(idx, { sfxOrMusic: e.target.value })}
+                        />
+                      </div>
+                      <div className="wf-field">
+                        <label className="wf-label">钩子 / 情绪备注</label>
+                        <input
+                          className="wf-input wf-input-sm"
+                          value={beat.hookNote || ''}
+                          readOnly={isTrialView}
+                          placeholder="本拍的留存点、情绪爆发或信息转折…"
+                          onChange={(e) => updateBeat(idx, { hookNote: e.target.value })}
+                        />
+                      </div>
+                    </div>
+                  </>
+                ) : null}
+
+                <div className="wf-beat-extra">
+                  <span className="wf-beat-extra-text" title={!extrasOpen && extrasSummary ? extrasSummary : undefined}>
+                    {extrasOpen ? '' : extrasSummary}
+                  </span>
+                  <button
+                    type="button"
+                    className="wf-btn wf-btn-ghost wf-btn-xs shrink-0"
+                    aria-expanded={extrasOpen}
+                    onClick={() => toggleBeatExtras(extrasKey)}
+                  >
+                    <span>{extrasOpen ? '收起' : '时间码 · 旁白 · 音效'}</span>
+                    <AppIcon name={extrasOpen ? 'chevronUp' : 'chevronDown'} className="h-3 w-3" />
+                  </button>
                 </div>
               </article>
             )
@@ -1148,30 +1280,9 @@ export const Stage1ScriptAnalysisView = memo(function Stage1ScriptAnalysisView({
         </div>
 
         {!isTrialView ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <button type="button" className="wf-btn wf-btn-subtle wf-btn-sm" onClick={addBeat}>
-              <AppIcon name="plus" className="h-3.5 w-3.5" />新增节拍
-            </button>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                className="wf-btn wf-btn-sm"
-                disabled={saving || running || !dirty}
-                onClick={() => void handleSave()}
-              >
-                <AppIcon name="check" className="h-3.5 w-3.5" />保存修改
-              </button>
-              <button
-                type="button"
-                className="wf-btn wf-btn-primary wf-btn-sm"
-                disabled={saving || running}
-                onClick={() => void handleApprove()}
-              >
-                <span>确认并进入洗稿</span>
-                <span className="wf-mono text-[10px] opacity-80">⌘↵</span>
-              </button>
-            </div>
-          </div>
+          <button type="button" className="wf-add-row" onClick={addBeat}>
+            <AppIcon name="plus" className="h-3.5 w-3.5" />新增节拍
+          </button>
         ) : null}
       </div>
 

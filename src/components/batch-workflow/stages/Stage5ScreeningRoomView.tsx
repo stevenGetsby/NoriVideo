@@ -345,7 +345,7 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
       const suffix = missingAssets.length > 4 ? ` 等 ${missingAssets.length} 项` : ''
       const ok = await confirmAction({
         title: '被引用资产尚未出图，仍要提交生视频？',
-        message: `有 ${missingAssets.length} 项被引用资产（${namesPreview}${suffix}）尚未出图，生视频将无法保持角色/场景一致且会消耗视频生成额度。建议先返回第 3 步一键出图。`,
+        message: `有 ${missingAssets.length} 项被引用资产（${namesPreview}${suffix}）尚未出图，生视频将无法保持角色/场景一致且会消耗视频生成额度。建议先回第 3 步补齐资产图。`,
         confirmLabel: '仍要生视频',
         cancelLabel: '取消',
       })
@@ -471,7 +471,7 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
                 className="wf-btn wf-btn-warning wf-btn-xs"
                 onClick={onJumpToAssets}
               >
-                <AppIcon name="sparkles" className="h-3 w-3" />返回第 3 步一键出图
+                <AppIcon name="image" className="h-3 w-3" />去第 3 步补图
               </button>
             </div>
           ) : null}
@@ -482,17 +482,14 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
       <section className="wf-screening-stage nori-force-dark" aria-label="导演审片室">
         <div className="wf-screening-head">
           <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-            <span className="wf-badge is-stage">
-              <AppIcon name="clapperboard" className="h-3 w-3" />导演审片室
-            </span>
             <span className="text-[13px] font-bold truncate">
               {item.title}
             </span>
-            <span className="wf-badge is-success wf-num">
+            <span className={`wf-badge wf-num${shots.length > 0 && readyCount === shots.length ? ' is-success' : ''}`}>
               {readyCount} / {shots.length} 镜已成片
             </span>
             {artifact ? (
-              <span className="wf-badge is-muted wf-num">
+              <span className="wf-screening-meta wf-num">
                 {artifact.aspectRatio} · {artifact.resolution} · {artifact.generateAudio ? '含音效/配音' : '静音画面'}
               </span>
             ) : null}
@@ -502,8 +499,9 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
             {pendingOrFailedShotIds.length > 0 ? (
               <button
                 type="button"
-                className="wf-btn wf-btn-stage wf-btn-sm"
+                className="wf-btn wf-btn-primary wf-btn-sm"
                 disabled={running}
+                title={artifact ? '为还没有成片或生成失败的镜头提交生成' : '为全部镜头提交视频生成'}
                 onClick={() => runGenerateVideos({
                   shotIds: artifact ? pendingOrFailedShotIds : undefined,
                   forceRerun: false,
@@ -512,34 +510,36 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
                 {running ? <span className="wf-spinner" /> : <AppIcon name="sparkles" className="h-3.5 w-3.5" />}
                 <span>
                   {artifact
-                    ? `一键批量生成全部未完成镜头 (${pendingOrFailedShotIds.length})`
-                    : `一键批量生成全部镜头 (${shots.length})`}
+                    ? `生成剩余 ${pendingOrFailedShotIds.length} 个镜头`
+                    : `生成全部 ${shots.length} 个镜头`}
                 </span>
               </button>
             ) : renderingCount > 0 ? (
               <button
                 type="button"
-                className="wf-btn wf-btn-stage wf-btn-sm"
+                className="wf-btn wf-btn-sm"
                 disabled
               >
                 <span className="wf-spinner" />
-                <span>云端批量渲染中 ({readyCount}/{shots.length})…</span>
+                <span>云端渲染中 {readyCount}/{shots.length}</span>
               </button>
             ) : (
               <button
                 type="button"
                 className="wf-btn wf-btn-sm"
                 disabled={running}
+                title="为每个镜头再生成一版，旧版本保留可对比"
                 onClick={() => void handleRerollAll()}
               >
-                <AppIcon name="refresh" className="h-3.5 w-3.5" />全部追加重抽
+                <AppIcon name="refresh" className="h-3.5 w-3.5" />全部再抽一版
               </button>
             )}
 
             <button
               type="button"
-              className="wf-btn wf-btn-primary wf-btn-sm"
+              className={`wf-btn wf-btn-sm${pendingOrFailedShotIds.length === 0 && renderingCount === 0 ? ' wf-btn-primary' : ''}`}
               disabled={materializing}
+              title="把成片、分镜与资产展开到无限画布继续精修"
               onClick={() => {
                 void onMaterializeCanvas(false).catch((err) => {
                   const msg = err instanceof Error ? err.message : '展开画布失败'
@@ -549,7 +549,7 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
               }}
             >
               {materializing ? <span className="wf-spinner" /> : <AppIcon name="monitor" className="h-3.5 w-3.5" />}
-              <span>{materializing ? '正在构建画布…' : '展开到无限画布精修'}</span>
+              <span>{materializing ? '正在构建画布…' : '展开到画布精修'}</span>
             </button>
           </div>
         </div>

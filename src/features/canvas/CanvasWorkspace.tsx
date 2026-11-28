@@ -28,6 +28,7 @@ export function CanvasWorkspace({
   onSelectProject,
   canvasHomeHref,
   createProjectHref,
+  batchWorkflowHref,
 }: {
   /** 'story' adds the 影游 layer; 'canvas' is the plain infinite canvas with no story affordances. */
   mode: 'canvas' | 'story'
@@ -44,6 +45,7 @@ export function CanvasWorkspace({
   onSelectProject?: (projectId: string) => void
   canvasHomeHref?: string
   createProjectHref?: string
+  batchWorkflowHref?: string
 }) {
   const router = useRouter()
   const { data: session } = useSession()
@@ -208,6 +210,7 @@ export function CanvasWorkspace({
             parentProjectHref={parentHref}
             onSelectProject={onSelectProject}
             canvasHomeHref={canvasHomeHref}
+            batchWorkflowHref={batchWorkflowHref}
           />
           <EmptyCanvasSurfaceControls />
           <section className="nori-canvas-onboarding-card" aria-labelledby="empty-canvas-title">
@@ -253,6 +256,7 @@ export function CanvasWorkspace({
         onSelectProject={onSelectProject}
         canvasHomeHref={canvasHomeHref}
         createProjectHref={createProjectHref}
+        batchWorkflowHref={batchWorkflowHref}
         onCanvasUpdated={(updated) => setCanvases((current) => current.map((canvas) => canvas.id === updated.id ? { ...updated, nodeCount: updated.nodeCount ?? canvas.nodeCount } : canvas))}
       />
       <CanvasManagementDialog intent={managementIntent} busy={managementBusy} error={managementError} onClose={closeManagementDialog} onSubmit={submitManagementDialog} />

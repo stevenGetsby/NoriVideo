@@ -5,7 +5,7 @@ import { Link } from '@/i18n/navigation'
 import { AppIcon } from '@/components/ui/icons'
 import { useFosCanvasShell } from '@/components/frameos/FosCanvasShellContext'
 import type { CanvasProjectOption, CanvasStoryNavigation } from '../types'
-import { projectHref, projectLinkProps } from '@/lib/projects/navigation'
+import { projectLinkProps, toNavigationLinkHref } from '@/lib/projects/navigation'
 import { chapterHref } from '@/lib/interactive/routes'
 import { CanvasToolRail, CanvasViewportControls } from './CanvasToolRail'
 
@@ -21,6 +21,7 @@ export function EmptyCanvasChrome({
   parentProjectHref,
   onSelectProject,
   canvasHomeHref,
+  batchWorkflowHref,
 }: {
   projectId: string
   projectName: string
@@ -32,6 +33,7 @@ export function EmptyCanvasChrome({
   parentProjectHref?: string
   onSelectProject?: (projectId: string) => void
   canvasHomeHref?: string
+  batchWorkflowHref?: string
 }) {
   const canvasShell = useFosCanvasShell()
   const rootRef = useRef<HTMLDivElement>(null)
@@ -41,7 +43,7 @@ export function EmptyCanvasChrome({
   const activeWorkId = parentProjectId || activeProject?.workId || null
   const activeWorkName = parentProjectName || activeProject?.workName || (activeWorkId ? '未命名项目' : '未归属项目')
   const parentLink = parentProjectHref
-    ? { pathname: parentProjectHref }
+    ? toNavigationLinkHref(parentProjectHref)
     : activeWorkId
       ? projectLinkProps(activeWorkId)
       : { pathname: '/projects' }
@@ -115,10 +117,10 @@ export function EmptyCanvasChrome({
       ) : null}
       <div className={`nori-canvas-breadcrumbs${hasGlobalHierarchy ? ' is-global-hierarchy' : ''}`} aria-label="画布层级">
         <Link
-          href={story ? storyWorkHref! : { pathname: '/projects' }}
+          href={story ? storyWorkHref! : parentLink}
           className="nori-canvas-parent-back"
-          aria-label={story ? '返回影游总览' : '返回我的项目'}
-          title={story ? '返回影游总览' : '返回我的项目'}
+          aria-label={story ? '返回影游总览' : activeWorkId ? `返回项目：${activeWorkName}` : '返回我的项目'}
+          title={story ? '返回影游总览' : activeWorkId ? `返回项目：${activeWorkName}` : '返回我的项目'}
           data-testid="empty-canvas-parent-back"
         ><AppIcon name="chevronLeft" /></Link>
         {canvasShell.enabled && !canvasShell.sidebarCollapsed ? (
@@ -192,6 +194,30 @@ export function EmptyCanvasChrome({
             >
               <span>{projectName}</span><AppIcon name="chevronDown" />
             </button>
+            {batchWorkflowHref ? (
+              <Link
+                href={toNavigationLinkHref(batchWorkflowHref)}
+                className="nori-canvas-work-link"
+                title="返回视频工作流"
+                data-testid="empty-canvas-return-batch-workflow"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  marginLeft: 6,
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  border: '1px solid rgba(167, 139, 250, 0.4)',
+                  background: 'rgba(108, 92, 255, 0.16)',
+                  color: 'var(--fos-primary-text)',
+                }}
+              >
+                <AppIcon name="sparkles" className="h-3 w-3" />
+                <span>返回工作流</span>
+              </Link>
+            ) : null}
 
             {menu === 'work' && canPickWork ? (
               <div className="nori-canvas-dropdown nori-canvas-project-dropdown nori-canvas-work-dropdown">
@@ -201,7 +227,7 @@ export function EmptyCanvasChrome({
                   {filteredWorks.map((work) => (
                     <Link
                       key={work.id}
-                      href={projectHref(work.id)}
+                      href={projectLinkProps(work.id)}
                       className={work.id === activeWorkId ? 'is-active' : ''}
                       onClick={() => setMenu(null)}
                     >

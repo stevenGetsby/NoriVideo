@@ -16,7 +16,7 @@ import { PROJECT_STYLE_REFERENCE_FIELD } from '@/lib/projects/style-reference-co
 import { logError } from '@/lib/logging/core'
 import { notify } from '@/lib/ui/feedback'
 import { isManagementRole } from '@/lib/account/permissions'
-import { FosShell } from './FosShell'
+import { FosShell, rememberProjectCreationMode } from './FosShell'
 import { CreateProjectDialog, type CreateProjectDraft } from './CreateProjectDialog'
 import { FosProjectModelConfigDialog } from './FosProjectModelConfigDialog'
 import { notifyProjectChanged } from '@/lib/projects/change-client'
@@ -372,6 +372,7 @@ export function FosProjectsClient() {
           : '进入工作台…',
     )
     setCreateProjectWork(null)
+    rememberProjectCreationMode(projectId, draft.creationMode)
     router.push({
       pathname: draft.creationMode === 'canvas'
         ? `/canvas/${projectId}/${payload.canvas!.id}`
