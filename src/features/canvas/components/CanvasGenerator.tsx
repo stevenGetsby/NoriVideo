@@ -183,6 +183,31 @@ function videoGenerationParameters(
   return next
 }
 
+function canvasNodeAsMatchMaterial(node: CanvasFlowNode, projectId: string): FrameosMaterialItem | null {
+  const materialId = typeof node.data.materialId === 'string' ? node.data.materialId.trim() : ''
+  const type = node.data.mediaType || node.type
+  if (!materialId || !['image', 'video', 'audio'].includes(type)) return null
+  const url = node.data.contentUrl || node.data.imageUrl || node.data.videoUrl || node.data.audioUrl || null
+  if (!url) return null
+  return {
+    id: materialId,
+    projectId,
+    projectName: '',
+    ownerName: null,
+    title: node.data.title || null,
+    type: type as FrameosMaterialItem['type'],
+    source: 'production',
+    status: 'ready',
+    isFavorited: false,
+    resultUrl: url,
+    storageKey: url,
+    url,
+    metadata: node.data.sourceMetadata || null,
+    createdAt: '',
+    updatedAt: '',
+  }
+}
+
 function materialReferenceSummary(id: string, material: FrameosMaterialItem): CanvasReferenceMediaSummary | null {
   const type = material.type
   if (type !== 'image' && type !== 'video' && type !== 'audio') return null
@@ -1293,9 +1318,9 @@ export function CanvasGenerator({
     ]
   }
 
-  // One-click matching selects project assets named in the prompt (official
-  // names and aliases) and wires them as references. Additive: existing wires
-  // and manual references are never removed.
+  // One-click matching selects assets already present on this canvas by their
+  // official names and aliases. It never queries the project asset library or
+  // creates a new canvas node.
   const autoMatchReferences = async () => {
     if (!onMatchPromptMaterials || autoMatching) return
     const text = prompt.trim()
@@ -1309,16 +1334,14 @@ export function CanvasGenerator({
     const stale = () => controller.signal.aborted
       || autoMatchContextRef.current !== autoMatchContext
     try {
-      const query = new URLSearchParams({ projectId, scope: 'current-project', limit: '500' })
-      const materials = await fetchAllFrameosMaterials(query, controller.signal)
-      if (stale()) return
-      if (promptRef.current.trim() !== startPrompt) {
-        setAutoMatchNotice('提示词已变化，请重新点击一键匹配。')
-        return
-      }
-      const hits = matchCanvasPromptAssets(text, materials, mentionAllowedTypes)
+      const canvasMaterials = referenceNodes.flatMap((canvasNode) => {
+        if (canvasNode.id === node.id) return []
+        const material = canvasNodeAsMatchMaterial(canvasNode, projectId)
+        return material ? [material] : []
+      })
+      const hits = matchCanvasPromptAssets(text, canvasMaterials, mentionAllowedTypes)
       if (hits.length === 0) {
-        setAutoMatchNotice('提示词中没有匹配到项目资产（正式名或别名）。')
+        setAutoMatchNotice('当前画布中没有匹配到可用资产（正式名或别名）。')
         return
       }
       const result = onMatchPromptMaterials(hits.map((hit) => hit.material), (references) => {
@@ -1345,10 +1368,10 @@ export function CanvasGenerator({
       ].filter(Boolean).join('，')
       const detail = skipped ? `（${skipped}）` : `：${names}${hits.length > 4 ? ' 等' : ''}`
       setAutoMatchNotice(result.added > 0 || result.restored > 0
-        ? `已匹配 ${result.matched} 个资产，新连线 ${result.added} 条${result.restored ? `，恢复引用 ${result.restored} 个` : ''}${detail}`
+        ? `已匹配 ${result.matched} 个画布资产，新连线 ${result.added} 条${result.restored ? `，恢复引用 ${result.restored} 个` : ''}${detail}`
         : skipped
-          ? `已有 ${result.matched} 个匹配资产在引用中${detail}`
-          : `匹配到 ${result.matched} 个资产，均已在引用中${detail}`)
+          ? `已有 ${result.matched} 个匹配画布资产在引用中${detail}`
+          : `匹配到 ${result.matched} 个画布资产，均已在引用中${detail}`)
     } catch (matchError) {
       if (stale()) return
       setAutoMatchNotice(matchError instanceof Error ? matchError.message : '一键匹配失败，请重试。')
@@ -1856,7 +1879,7 @@ export function CanvasGenerator({
             </button>
           ) : null}
           {referencePickerType ? <button ref={referenceAddRef} type="button" className={`nori-canvas-generator-ref-add${referenceMenuOpen ? ' is-active' : ''}`} title="添加引用素材（无需连线）" aria-label="添加引用素材" aria-haspopup="menu" aria-expanded={referenceMenuOpen} onClick={() => setReferenceMenuOpen((open) => !open)}><Plus /><span aria-hidden="true">参考</span></button> : null}
-          {onMatchPromptMaterials && shouldBindCanvasMentionReference(type) ? <button type="button" className="nori-canvas-generator-entry" title="按提示词中出现的资产名/别名，一键引用项目资产并自动连线（不影响已有引用）" aria-label="一键匹配引用" disabled={autoMatching} onClick={() => { void autoMatchReferences() }}><Sparkles /><span>{autoMatching ? '匹配中…' : '一键匹配'}</span></button> : null}
+          {onMatchPromptMaterials && shouldBindCanvasMentionReference(type) ? <button type="button" className="nori-canvas-generator-entry" title="按提示词中出现的资产名/别名，一键引用当前画布已有资产并自动连线（不影响已有引用）" aria-label="一键匹配引用" disabled={autoMatching} onClick={() => { void autoMatchReferences() }}><Sparkles /><span>{autoMatching ? '匹配中…' : '一键匹配'}</span></button> : null}
           {displayedReferenceNodes.length > 0 ? <label className="nori-canvas-generator-sound nori-canvas-reference-preview-toggle">
             <input type="checkbox" role="switch" checked={referencePreviewEnabled} onChange={(event) => setReferencePreviewEnabled(event.target.checked)} />
             <span>放大模式</span>
