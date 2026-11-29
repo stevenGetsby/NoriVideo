@@ -36,4 +36,19 @@ describe('Seedance private-asset ownership', () => {
     } } }])
     await expect(assertSeedanceAssetOwnership(input)).rejects.toThrow('SEEDANCE_ASSET_PROVIDER_CHANGED')
   })
+  it('accepts Active TopenRouter Ark-style asset URIs within matching project and account scope', async () => {
+    const trInput = {
+      userId: 'u1',
+      projectId: 'p1',
+      modelKey: 'topenrouter::doubao-seedance-2-5-260628',
+      references: ['asset://asset-20260828120000-ab12c'],
+    }
+    mocks.provider.mockResolvedValue({ scope: 'topenrouter:account-a' })
+    mocks.appearances.mockResolvedValue([{ seedanceAssetUri: trInput.references[0] }])
+    await assertSeedanceAssetOwnership(trInput)
+    expect(mocks.appearances).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
+      seedanceAssetScope: 'topenrouter:account-a',
+      seedanceAssetStatus: 'Active',
+    }) }))
+  })
 })

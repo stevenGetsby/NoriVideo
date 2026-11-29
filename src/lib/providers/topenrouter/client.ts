@@ -31,9 +31,53 @@ export function buildTopenrouterUrl(baseUrl: string | undefined, path: string): 
   return `${base}${normalizedPath}`
 }
 
-function errorMessage(payload: unknown, fallback: string): string {
-  const error = asRecord(asRecord(payload)?.error)
-  return sanitizePublicError(readString(error?.message) || fallback)
+export class TopenrouterHttpError extends Error {
+  readonly status: number
+  readonly errorCode?: string
+  readonly requestId?: string
+
+  constructor(message: string, options: { status: number; errorCode?: string; requestId?: string }) {
+    super(message)
+    this.name = 'TopenrouterHttpError'
+    this.status = options.status
+    this.errorCode = options.errorCode
+    this.requestId = options.requestId
+  }
+}
+
+function extractErrorDetails(payload: unknown, fallback: string): {
+  message: string
+  errorCode?: string
+  requestId?: string
+} {
+  const root = asRecord(payload)
+  const metadata = asRecord(root?.ResponseMetadata)
+  const arkError = asRecord(metadata?.Error)
+  if (arkError) {
+    const code = readString(arkError.Code) || undefined
+    const msg = readString(arkError.Message) || code || fallback
+    const requestId = readString(metadata?.RequestId) || undefined
+    return {
+      message: sanitizePublicError(code && !msg.includes(code) ? `${code}: ${msg}` : msg),
+      errorCode: code,
+      requestId,
+    }
+  }
+  const error = asRecord(root?.error)
+  if (error) {
+    return {
+      message: sanitizePublicError(readString(error.message) || fallback),
+      errorCode: readString(error.code) || undefined,
+    }
+  }
+  const topLevelMessage = readString(root?.message)
+  if (topLevelMessage) {
+    return {
+      message: sanitizePublicError(topLevelMessage),
+      errorCode: readString(root?.code) || undefined,
+    }
+  }
+  return { message: sanitizePublicError(fallback) }
 }
 
 async function readJsonResponse(response: Response): Promise<unknown> {
@@ -66,7 +110,15 @@ export async function requestTopenrouter(input: {
   })
   const payload = await readJsonResponse(response)
   if (!response.ok) {
-    throw new Error(`TOPENROUTER_HTTP_ERROR(${response.status}): ${errorMessage(payload, response.statusText || 'request failed')}`)
+    const details = extractErrorDetails(payload, response.statusText || 'request failed')
+    throw new TopenrouterHttpError(
+      `TOPENROUTER_HTTP_ERROR(${response.status}): ${details.message}`,
+      {
+        status: response.status,
+        errorCode: details.errorCode,
+        requestId: details.requestId,
+      },
+    )
   }
   return payload
 }

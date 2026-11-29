@@ -9,6 +9,7 @@ vi.mock('@/lib/api-config', () => ({
 vi.mock('@/lib/config-service', () => ({ getProjectModelConfig: mocks.project }))
 import { getSeedanceAssetsProvider } from '@/lib/volcengine/seedance-assets-provider'
 import { KuaiziAssetsClient } from '@/lib/providers/kuaizi/assets'
+import { TopenrouterAssetsClient } from '@/lib/providers/topenrouter/assets'
 
 describe('Seedance asset provider and ownership selection', () => {
   beforeEach(() => {
@@ -33,6 +34,17 @@ describe('Seedance asset provider and ownership selection', () => {
     expect(a.scope).not.toBe(b.scope)
     expect(b.scope).not.toContain('test-account-b')
     expect(mocks.project).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns TopenrouterAssetsClient with isolated topenrouter scope for TopenRouter Seedance models', async () => {
+    mocks.select.mockResolvedValue({ provider: 'topenrouter', modelId: 'doubao-seedance-2-5-260628' })
+    mocks.provider.mockResolvedValue({ apiKey: 'test-tr-key', baseUrl: 'https://tp-api.chinadatapay.com:8000' })
+
+    const result = await getSeedanceAssetsProvider({ userId: 'u1', projectId: 'p1', modelKey: 'topenrouter::doubao-seedance-2-5-260628' })
+    expect(result.client).toBeInstanceOf(TopenrouterAssetsClient)
+    expect(result.projectName).toBe('')
+    expect(result.scope).toMatch(/^topenrouter:[a-f0-9]{64}$/)
+    expect(result.scope).not.toContain('test-tr-key')
   })
 
   it('rejects retired Ark asset clients before reading credentials', async () => {

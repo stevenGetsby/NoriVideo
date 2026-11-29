@@ -4,17 +4,28 @@ import { getProjectModelConfig } from '@/lib/config-service'
 import { KuaiziAssetsClient } from '@/lib/providers/kuaizi/assets'
 import { KUAIZI_SEEDANCE_25_INTL_MODEL_ID } from '@/lib/providers/kuaizi/catalog'
 import { buildKuaiziUrl } from '@/lib/providers/kuaizi/client'
+import { TOPENROUTER_ASSETS_PATH, TopenrouterAssetsClient } from '@/lib/providers/topenrouter/assets'
+import { buildTopenrouterUrl } from '@/lib/providers/topenrouter/client'
 
-/** Stored in the existing project/character ownership field, never sent as ProjectName to Kuaizi. */
+/** Stored in the existing project/character ownership field, never sent as ProjectName to upstream. */
 export async function getSeedanceAssetsProvider(input: { userId: string; projectId: string; modelKey?: string }) {
   const modelKey = input.modelKey || (await getProjectModelConfig(input.projectId, input.userId)).videoModel
   if (!modelKey) throw new Error('SEEDANCE_ASSETS_VIDEO_MODEL_REQUIRED')
   const selection = await resolveModelSelection(input.userId, modelKey, 'video')
   const provider = getProviderKey(selection.provider).toLowerCase()
-  if (provider !== 'kuaizi' || !/doubao-seedance/i.test(selection.modelId)) {
+  if ((provider !== 'kuaizi' && provider !== 'topenrouter') || !/doubao-seedance/i.test(selection.modelId)) {
     throw new Error('SEEDANCE_ASSETS_PROVIDER_UNSUPPORTED')
   }
   const config = await getProviderConfig(input.userId, selection.provider)
+  if (provider === 'topenrouter') {
+    const endpoint = buildTopenrouterUrl(config.baseUrl, TOPENROUTER_ASSETS_PATH)
+    const digest = createHash('sha256').update(JSON.stringify([selection.provider, endpoint, config.apiKey])).digest('hex')
+    return {
+      client: new TopenrouterAssetsClient({ apiKey: config.apiKey, baseUrl: config.baseUrl }),
+      projectName: '',
+      scope: `topenrouter:${digest}`,
+    }
+  }
   const isIntlModel = selection.modelId === KUAIZI_SEEDANCE_25_INTL_MODEL_ID
   const kzep = isIntlModel ? (config.seedance25IntlKzep?.trim() || '') : ''
   if (isIntlModel && !/^kzep_[A-Za-z0-9_-]+$/.test(kzep)) {

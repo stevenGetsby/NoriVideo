@@ -1,12 +1,17 @@
 import { getProviderConfig } from '@/lib/api-config'
 import type { GenerateResult } from '@/lib/generators/base'
 import {
-  normalizeReferenceImagesForGeneration,
-  normalizeToOriginalMediaUrl,
-  normalizeToPublicImageUrlForGeneration,
-} from '@/lib/media/outbound-image'
+  normalizeSeedanceImageReference,
+  normalizeSeedanceImageReferences,
+  normalizeSeedanceMediaReference,
+} from '@/lib/media/seedance-reference'
+import {
+  evictTopenrouterImageAssetCache,
+  isTopenrouterAssetUri,
+  resolveTopenrouterImageToAssetUri,
+} from './assets'
 import { getTopenrouterModelDefinition } from './catalog'
-import { asRecord, readFiniteNumber, readString, requestTopenrouter } from './client'
+import { TopenrouterHttpError, asRecord, readFiniteNumber, readString, requestTopenrouter } from './client'
 import { formatTopenrouterExternalId } from './external-id'
 import type { TopenrouterGenerateRequestOptions } from './types'
 
@@ -27,16 +32,50 @@ type SeedanceOmniReferenceTaskType = 'auto' | 'reference' | 'edit' | 'extend'
 
 const SEEDANCE_25_TASK_TYPES = new Set<SeedanceOmniReferenceTaskType>(['auto', 'reference', 'edit', 'extend'])
 
+const ASSET_REGISTRATION_CONCURRENCY = 3
+
 function stringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.map(readString).filter(Boolean) : []
 }
 
-async function normalizePublicUrl(value: string, kind: 'VIDEO' | 'AUDIO'): Promise<string> {
-  const normalized = await normalizeToOriginalMediaUrl(value)
-  if (!/^https?:\/\//i.test(normalized)) {
-    throw new Error(`TOPENROUTER_${kind}_URL_PUBLIC_REQUIRED`)
+async function normalizeMediaReference(value: string, modelKey: string, kind: 'VIDEO' | 'AUDIO'): Promise<string> {
+  try {
+    return await normalizeSeedanceMediaReference(value, modelKey)
+  } catch (error) {
+    if (error instanceof Error && error.message === 'SEEDANCE_MEDIA_URL_PUBLIC_REQUIRED') {
+      throw new Error(`TOPENROUTER_${kind}_URL_PUBLIC_REQUIRED`)
+    }
+    throw error
   }
-  return normalized
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  mapper: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return []
+  const results = new Array<R>(items.length)
+  let nextIndex = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (nextIndex < items.length) {
+      const current = nextIndex
+      nextIndex += 1
+      results[current] = await mapper(items[current], current)
+    }
+  })
+  await Promise.all(workers)
+  return results
+}
+
+function isMissingAssetSubmissionError(error: unknown): boolean {
+  if (error instanceof TopenrouterHttpError) {
+    if (error.errorCode && /notfound\.asset_id/i.test(error.errorCode)) return true
+  }
+  const message = error instanceof Error ? error.message : String(error || '')
+  return /NotFound\.asset_id/i.test(message)
+    || /specified asset\s+\S+\s+is not found/i.test(message)
+    || /asset[_ -]?id.*not found/i.test(message)
 }
 
 function pickAllowed(value: string, allowed: readonly string[], code: string): string | undefined {
@@ -132,40 +171,38 @@ export async function buildTopenrouterVideoRequest(
   const effectiveRatio = forcedAdaptive ? 'adaptive' : requestedRatio
   const effectiveDuration = omniReferenceTaskType === 'edit' ? -1 : duration
 
+  const modelKey = readString(params.options.modelKey) || `${params.options.provider}::${model.modelId}`
   const content: ContentItem[] = []
   if (prompt) content.push({ type: 'text', text: prompt })
   if (firstFrame) {
     content.push({
       type: 'image_url',
-      image_url: { url: await normalizeToPublicImageUrlForGeneration(firstFrame) },
+      image_url: { url: await normalizeSeedanceImageReference(firstFrame, modelKey) },
       role: 'first_frame',
     })
   }
   if (lastFrame) {
     content.push({
       type: 'image_url',
-      image_url: { url: await normalizeToPublicImageUrlForGeneration(lastFrame) },
+      image_url: { url: await normalizeSeedanceImageReference(lastFrame, modelKey) },
       role: 'last_frame',
     })
   }
-  const referenceImages = await normalizeReferenceImagesForGeneration(
-    referenceImageUrls,
-    { context: { provider: params.options.provider, modelId: model.modelId } },
-  )
+  const referenceImages = await normalizeSeedanceImageReferences(referenceImageUrls, modelKey)
   for (const url of referenceImages) {
     content.push({ type: 'image_url', image_url: { url }, role: 'reference_image' })
   }
   for (const url of referenceVideoUrls) {
     content.push({
       type: 'video_url',
-      video_url: { url: await normalizePublicUrl(url, 'VIDEO') },
+      video_url: { url: await normalizeMediaReference(url, modelKey, 'VIDEO') },
       role: 'reference_video',
     })
   }
   for (const url of referenceAudioUrls) {
     content.push({
       type: 'audio_url',
-      audio_url: { url: await normalizePublicUrl(url, 'AUDIO') },
+      audio_url: { url: await normalizeMediaReference(url, modelKey, 'AUDIO') },
       role: 'reference_audio',
     })
   }
@@ -185,16 +222,102 @@ export async function buildTopenrouterVideoRequest(
   }
 }
 
+async function applyTopenrouterFacePassAssets(input: {
+  content: ContentItem[]
+  apiKey: string
+  baseUrl?: string
+  forceRefresh?: boolean
+}): Promise<{
+  content: ContentItem[]
+  cachedKeys: string[]
+}> {
+  const imageEntries = input.content
+    .map((item, index) => ({ item, index }))
+    .filter((entry): entry is { item: Extract<ContentItem, { type: 'image_url' }>; index: number } => (
+      entry.item.type === 'image_url' && !isTopenrouterAssetUri(entry.item.image_url.url)
+    ))
+  if (imageEntries.length === 0) {
+    return { content: input.content, cachedKeys: [] }
+  }
+
+  const resolved = await mapWithConcurrency(
+    imageEntries,
+    ASSET_REGISTRATION_CONCURRENCY,
+    async (entry, order) => {
+      const result = await resolveTopenrouterImageToAssetUri({
+        apiKey: input.apiKey,
+        baseUrl: input.baseUrl,
+        imageUrl: entry.item.image_url.url,
+        name: `seedance-${entry.item.role}-${order + 1}`,
+        forceRefresh: input.forceRefresh,
+      })
+      return { index: entry.index, role: entry.item.role, ...result }
+    },
+  )
+
+  const byIndex = new Map(resolved.map((entry) => [entry.index, entry]))
+  const nextContent = input.content.map((item, index) => {
+    const match = byIndex.get(index)
+    if (!match || item.type !== 'image_url') return item
+    return {
+      ...item,
+      image_url: { url: match.assetUri },
+    }
+  })
+  const cachedKeys = resolved
+    .filter((entry) => entry.fromCache && entry.cacheKey)
+    .map((entry) => entry.cacheKey as string)
+  return { content: nextContent, cachedKeys }
+}
+
 export async function generateTopenrouterVideo(params: TopenrouterVideoGenerateParams): Promise<GenerateResult> {
   const { model, body } = await buildTopenrouterVideoRequest(params)
   const config = await getProviderConfig(params.userId, params.options.provider)
-  const payload = await requestTopenrouter({
-    apiKey: config.apiKey,
-    baseUrl: config.baseUrl,
-    path: '/api/v3/contents/generations/tasks',
-    method: 'POST',
-    body,
-  })
+  const skipAssetFacePass = params.options.skipAssetFacePass === true
+  const rawContent = body.content as ContentItem[]
+
+  let effectiveBody = body
+  let cachedKeys: string[] = []
+  if (!skipAssetFacePass) {
+    const facePass = await applyTopenrouterFacePassAssets({
+      content: rawContent,
+      apiKey: config.apiKey,
+      baseUrl: config.baseUrl,
+    })
+    effectiveBody = { ...body, content: facePass.content }
+    cachedKeys = facePass.cachedKeys
+  }
+
+  let payload: unknown
+  try {
+    payload = await requestTopenrouter({
+      apiKey: config.apiKey,
+      baseUrl: config.baseUrl,
+      path: '/api/v3/contents/generations/tasks',
+      method: 'POST',
+      body: effectiveBody,
+    })
+  } catch (error) {
+    if (!skipAssetFacePass && cachedKeys.length > 0 && isMissingAssetSubmissionError(error)) {
+      evictTopenrouterImageAssetCache(cachedKeys)
+      const refreshed = await applyTopenrouterFacePassAssets({
+        content: rawContent,
+        apiKey: config.apiKey,
+        baseUrl: config.baseUrl,
+        forceRefresh: true,
+      })
+      payload = await requestTopenrouter({
+        apiKey: config.apiKey,
+        baseUrl: config.baseUrl,
+        path: '/api/v3/contents/generations/tasks',
+        method: 'POST',
+        body: { ...body, content: refreshed.content },
+      })
+    } else {
+      throw error
+    }
+  }
+
   const taskId = readString(asRecord(payload)?.id)
   if (!taskId) throw new Error('TOPENROUTER_VIDEO_TASK_ID_MISSING')
 

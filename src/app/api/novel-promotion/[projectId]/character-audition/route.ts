@@ -16,11 +16,12 @@ function cleanText(value: unknown, maximum: number) {
 
 function isSeedance2Model(modelKey: string) {
   const parsed = parseModelKeyStrict(resolveRuntimeModelKey(modelKey) || modelKey)
-  return parsed?.provider === 'kuaizi'
+  return (parsed?.provider === 'kuaizi' || parsed?.provider === 'topenrouter')
     && (
       /^doubao-seedance-2-0(?:-|$)/.test(parsed.modelId)
       || parsed.modelId === 'doubao-seedance-2-5-260628'
       || parsed.modelId === 'doubao-seedance-2-5-260628-intl'
+      || parsed.modelId === 'doubao-seedance-2-5-260628-exp'
     )
 }
 

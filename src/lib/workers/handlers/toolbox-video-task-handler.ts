@@ -35,9 +35,9 @@ type GeneratedVideo = VideoResultMetadata & {
   downloadHeaders?: Record<string, string>
 }
 
-function isKuaiziSeedanceModel(modelKey: string): boolean {
+function isSeedancePrivateAssetModel(modelKey: string): boolean {
   const parsed = parseModelKeyStrict(resolveRuntimeModelKey(modelKey) || modelKey)
-  return parsed?.provider === 'kuaizi'
+  return (parsed?.provider === 'kuaizi' || parsed?.provider === 'topenrouter')
     && /^doubao-seedance-2-(?:0|5)(?:-|$)/i.test(parsed.modelId)
 }
 
@@ -242,7 +242,7 @@ export async function handleToolboxVideoTask(job: Job<TaskJobData>) {
     const imageTitles = referenceImageNames.length > 0 ? referenceImageNames : referenceNames
     let normalized: string[]
     let imageNumbers: number[]
-    if (asset.bizType === 'character_audition' && isKuaiziSeedanceModel(modelId)) {
+    if (asset.bizType === 'character_audition' && isSeedancePrivateAssetModel(modelId)) {
       const characterId = readString(readJsonObject(asset.params).characterId)
       if (!characterId) throw new Error('角色试镜任务缺少 characterId。')
       await reportTaskProgress(job, 18, { stage: 'prepare_character_private_asset' })

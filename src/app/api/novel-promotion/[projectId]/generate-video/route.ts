@@ -44,11 +44,12 @@ function resolveVideoGenerationMode(payload: unknown): 'normal' | 'firstlastfram
 function isSeedance2Model(modelKey: string): boolean {
   const parsed = parseModelKeyStrict(resolveRuntimeModelKey(modelKey) || modelKey)
   if (!parsed) return false
-  return parsed.provider === 'kuaizi'
+  return (parsed.provider === 'kuaizi' || parsed.provider === 'topenrouter')
     && (
       parsed.modelId.startsWith('doubao-seedance-2-0')
       || parsed.modelId === 'doubao-seedance-2-5-260628'
       || parsed.modelId === 'doubao-seedance-2-5-260628-intl'
+      || parsed.modelId === 'doubao-seedance-2-5-260628-exp'
     )
 }
 
