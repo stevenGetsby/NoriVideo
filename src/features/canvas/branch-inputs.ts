@@ -1,6 +1,8 @@
 import { videoSoundPolicy } from '@/lib/canvas/generator-options'
 import { apiFetch } from '@/lib/api-fetch'
 import { isTeamModelKey } from '@/lib/platform-services/team-model-mappings-contract'
+import { carries } from './shot-voices'
+import { characterVoiceMaterialId } from '@/lib/frameos/character-voice-reference'
 import { videoTextPlan } from './video-text'
 import { readCanvasGlobalStylePrompt, readCanvasVideoPrefixPrompt } from '@/lib/canvas/global-style-prompt'
 import type { CanvasFlowNode as Node, CanvasFlowEdge as Edge } from './editor-types'
@@ -56,18 +58,30 @@ export function inspectInputs(nodes: Node[], edges: Edge[]) {
       parents.get(e.target)?.add(e.source)
   }
   const signatures = new Map<string, string>()
+  const voices = new Map<string, string>()
   for (const n of nodes) {
     const inputs = Array.from(parents.get(n.id)!, (id) => [id, outputs.get(id)])
-    signatures.set(n.id, digest([n.data.prompt?.trim() || '', inputs, n.data.shotVoices]))
+    // Record only audible differences from each active source's default. Explicit
+    // enable, mute-all followed by enable, and untouched defaults can be identical.
+    const changes = new Set<string>()
+    for (const id of parents.get(n.id)!) {
+      const source = byId.get(id)?.data
+      if (!source || !characterVoiceMaterialId(source.sourceMetadata)) continue
+      const ref = { id: source.materialId || id, legacyMuted: source.voiceDetached }
+      if (carries(n.data.shotVoices, ref) !== carries(undefined, ref)) changes.add(id)
+    }
+    const voice = digest(changes.size ? [...changes].sort() : {})
+    voices.set(n.id, voice)
+    signatures.set(n.id, digest([n.data.prompt?.trim() || '', inputs, voice]))
   }
-  return { byId, parents, outputs, signatures }
+  return { byId, parents, outputs, signatures, voices }
 }
 export type Inputs = ReturnType<typeof inspectInputs>
-type Snapshot = { prompt: string; voice: string; refs: [string,string,string][] }
+type Snapshot = { prompt: string; voice: string; effectiveVoice?: true; refs: [string,string,string][] }
 export type Baseline = Record<string, [string, string, Snapshot?]>
 function snapshot(graph: Inputs, n: Node): Snapshot {
   return {
-    prompt: digest(n.data.prompt?.trim() || ''), voice: digest(n.data.shotVoices || {}),
+    prompt: digest(n.data.prompt?.trim() || ''), voice: graph.voices.get(n.id)!, effectiveVoice: true,
     refs: Array.from(graph.parents.get(n.id)!, (id) => {
       const parent = graph.byId.get(id)
       return [id, graph.outputs.get(id) || '', parent ? label(parent).slice(0,100) : '缺失素材']
@@ -111,6 +125,10 @@ export function scan(graph: Inputs, old: Baseline) {
     const current = snapshot(graph,n)
     // Older caches have no individual inputs. Start tracking at the first comparable state.
     next[id] = previous?.[2] && previous[0] === out ? previous : [out, signature, current]
+    const baseline = next[id][2]!
+    if (!baseline.effectiveVoice && baseline.voice === digest(n.data.shotVoices || {})) {
+      next[id] = [out, next[id][1], { ...baseline, voice: current.voice, effectiveVoice: true }]
+    }
     if (next[id][1] !== signature) {
       const details = describe(next[id][2]!,current,n.data.generation?.pausedReferenceNodeIds)
       if (details.length) { changed.add(id); reasons.set(id,details) }

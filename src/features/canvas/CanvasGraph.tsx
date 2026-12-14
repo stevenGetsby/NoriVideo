@@ -62,6 +62,7 @@ import { buildNovelVideoExportFileName } from '@/lib/novel-promotion/video-expor
 import { savedSoundPolicies } from './branch-inputs'
 import { CANVAS_PANORAMA_ASPECT_RATIO, isSeedance25VideoModelKey, videoSoundPolicy } from '@/lib/canvas/generator-options'
 import { isTeamModelKey } from '@/lib/platform-services/team-model-mappings-contract'
+import { historyPromptPatch } from './history-prompt'
 import { composeVideoText } from './video-text'
 import {
   composeCanvasGlobalStylePrompt,
@@ -5800,7 +5801,16 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
         {historyNode ? <CanvasHistoryDialog key={historyNode.id} node={historyNode} projectId={projectId} canvasId={initialGraph.canvas.id} onDemand={summaryMode} canUse={!readOnly} onClose={() => setHistoryNodeId(null)} onUse={(item) => {
           void prepareNodeForWrite(historyNode.id).then(() => {
             const type = getMediaType(historyNode)
-            updateNodeData(historyNode.id, { text: type === 'text' && typeof item.text === 'string' ? item.text : historyNode.data.text, ...(type === 'text' ? { textMarks: undefined } : {}), contentUrl: type === 'text' ? historyNode.data.contentUrl : item.url, imageUrl: type === 'image' ? item.url : historyNode.data.imageUrl, videoUrl: type === 'video' ? item.url : historyNode.data.videoUrl, audioUrl: type === 'audio' ? item.url : historyNode.data.audioUrl, materialId: type === 'text' ? historyNode.data.materialId : item.materialId || historyNode.data.materialId }, '选用历史版本')
+            updateNodeData(historyNode.id, {
+              ...historyPromptPatch(item, type),
+              text: type === 'text' && typeof item.text === 'string' ? item.text : historyNode.data.text,
+              ...(type === 'text' ? { textMarks: undefined } : {}),
+              contentUrl: type === 'text' ? historyNode.data.contentUrl : item.url,
+              imageUrl: type === 'image' ? item.url : historyNode.data.imageUrl,
+              videoUrl: type === 'video' ? item.url : historyNode.data.videoUrl,
+              audioUrl: type === 'audio' ? item.url : historyNode.data.audioUrl,
+              materialId: type === 'text' ? historyNode.data.materialId : item.materialId || historyNode.data.materialId,
+            }, '选用历史版本')
           }).catch((error: unknown) => setToast(error instanceof Error ? error.message : '节点详情加载失败'))
         }} /> : null}
         {revisionsOpen ? <CanvasRevisionDialog revisions={revisions} currentRevision={canvasRef.current.revision} loading={revisionsLoading} restoringId={restoringRevisionId} canRestore={!readOnly} error={revisionsError} onReload={() => void loadRevisions()} onRestore={(revision) => void restoreRevision(revision)} onClose={() => { if (!restoringRevisionId) setRevisionsOpen(false) }} /> : null}
