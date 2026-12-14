@@ -10,6 +10,7 @@ import {
   defaultCanvasNodeData,
   createFlowNode,
 } from '@/features/canvas/editor-types'
+import { videoTextPlan } from '@/features/canvas/video-text'
 import { CANVAS_NODE_TYPE_AUDIO, CANVAS_NODE_TYPE_VIDEO_SUPERRESOLVE } from '@/features/canvas/types'
 
 vi.mock('next-auth/react', () => ({
@@ -36,6 +37,21 @@ function enabledButtonContaining(markup: string, labelMarker: string): string {
 }
 
 describe('infinite canvas creative surface parity', () => {
+  it('adds an editable shot note without changing standalone video prompts', () => {
+    vi.stubGlobal('crypto', { randomUUID: () => 'shot-note' })
+    const panel = renderToStaticMarkup(React.createElement(CanvasAddPanel, { onAddNode: vi.fn(), onUpload: vi.fn() }))
+    enabledButtonContaining(panel, '分镜笔记')
+    const note = createFlowNode('note', { x: 5, y: 10 })
+    expect(note.type).toBe('note')
+    expect(note.data).toMatchObject({ title: '分镜笔记', mediaType: 'text', text: '', prompt: '' })
+    expect(note.data.generation).toBeUndefined()
+    note.data.text = '镜头调度\n中景推到近景'
+    expect(videoTextPlan('', []).prompt).toBe('')
+    expect(videoTextPlan('', [note, note]).prompt).toBe(note.data.text)
+    expect(videoTextPlan('原有提示词', [note]).prompt).toBe('原有提示词')
+    expect(defaultCanvasNodeData('text').title).toBe('文本节点')
+  })
+
   it('persists video superresolve presets as ordinary video nodes', () => {
     vi.stubGlobal('crypto', { randomUUID: () => 'superresolve-node' })
     const node = createFlowNode(CANVAS_NODE_TYPE_VIDEO_SUPERRESOLVE, { x: 0, y: 0 })

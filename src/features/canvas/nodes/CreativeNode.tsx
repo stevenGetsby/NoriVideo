@@ -38,6 +38,7 @@ import { toCanvasDisplayImageUrl, toDisplayImageUrl, toPlayableVideoUrl, toVideo
 import { useCanvasEditor, useCanvasMultiSelection, type CanvasNodeAction } from '../CanvasEditorContext'
 import { areCanvasNodePropsEqual } from '../drag-perf'
 import { selectZoomBucket } from '../zoom-bucket'
+import NotePencil from '@/components/ui/icons/ph/note-pencil'
 import type { CanvasFlowNode } from '../editor-types'
 import { CanvasModel3DViewer } from '../components/CanvasModel3D'
 import { CanvasMediaPreviewDialog } from '../components/CanvasMediaPreviewDialog'
@@ -165,7 +166,7 @@ export const CreativeNode = memo(function CreativeNode(props: NodeProps<CanvasFl
   const multiSelected = useCanvasMultiSelection()
   const chromeVisible = selected && !multiSelected
   const mediaType = displayType(props as unknown as CanvasFlowNode)
-  const Icon = ICONS[mediaType as keyof typeof ICONS] || ImageIcon
+  const Icon = props.type === 'note' ? NotePencil : ICONS[mediaType as keyof typeof ICONS] || ImageIcon
   const status = data.__server?.status || 'IDLE'
   const imageSource = mediaType === 'image'
     ? data.contentUrl || data.imageUrl || data.posterUrl || null
@@ -530,7 +531,7 @@ export const CreativeNode = memo(function CreativeNode(props: NodeProps<CanvasFl
 
       <div ref={imageContainerRef} className="nori-canvas-node-body">
         {mediaType !== 'text' ? <span className="nori-canvas-node-drag-frame" title="拖动节点" aria-hidden="true" /> : null}
-        {mediaType === 'text' ? <CanvasTextContent id={id} value={data.text || ''} marks={data.textMarks} readOnly={editor.readOnly} /> : null}
+        {mediaType === 'text' ? <CanvasTextContent id={id} isNote={props.type === 'note'} value={data.text || ''} marks={data.textMarks} readOnly={editor.readOnly} /> : null}
         {mediaType === 'image' && imageUrl ? <CanvasPreviewImage src={imageUrl} alt={title} fill sizes="480px" style={{ objectFit: 'contain' }} onError={() => { if (originalImageUrl) setImageUrl(originalImageUrl) }} /> : null}
         {canPreviewPanorama ? (
           <button
