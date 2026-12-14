@@ -64,6 +64,7 @@ import { canvasMaterialWhere } from '@/lib/frameos/canvas-material-scope'
 import { requireCanvasInProject } from '@/lib/canvas/access'
 import { characterVoiceMaterialId } from '@/lib/frameos/character-voice-reference'
 import { materializeStructuredCharacterVoices } from '@/lib/frameos/structured-character-voices'
+import { checkMedia, mediaRules } from '@/lib/canvas/media-rules'
 import { ensureFrameosReferenceMediaDurations } from '@/lib/frameos/reference-media-duration'
 import { resolveCanvasAssetProjectIds, resolveProjectAssetScope } from '@/lib/frameos/project-asset-scope'
 import { PERSONAL_MATERIAL_PROJECT_ID } from '@/lib/frameos/material-ownership'
@@ -729,6 +730,8 @@ async function executeToolboxGeneration(
     ? requestedInputSchema.image.max + requestedInputSchema.video.max + requestedInputSchema.audio.max
     : type === 'audio' ? 9 : requestedInputSchema.image.max
   const legacyMaterialIds = cleanMaterialIds(body.referenceMaterialIds, Number.POSITIVE_INFINITY)
+  const limits = type==='video' ? mediaRules(actualModelKey) : null
+  if (isBopbopTarget && legacyMaterialIds.length > referenceLimit) throw new ApiError('INVALID_PARAMS',{message:`当前模型最多接受 ${referenceLimit} 个参考素材，请移除 ${legacyMaterialIds.length-referenceLimit} 个。`})
   const comparableMaterialIds = Array.isArray(body.referenceMaterials) ? legacyMaterialIds.slice(0, referenceLimit) : legacyMaterialIds
   if (imageEdit && legacyMaterialIds.includes(maskMaterialId)) {
     throw new ApiError('INVALID_PARAMS', { message: '蒙版必须通过 maskMaterialId 单独提交，不能混入普通参考图片。' })
@@ -920,6 +923,7 @@ async function executeToolboxGeneration(
     ? firstLastFrameInputSchema()
     : resolveCanvasGenerationInputSchema(type, capabilities)
   const inputErrors = [
+    ...checkMedia(limits,resolvedMaterials.map(m=>({...m,durationSeconds:readMediaDurationSeconds(m.metadata)})),prompt),
     ...validateCanvasRequiredFields(inputSchema, {
       prompt,
       inputMode,
@@ -928,7 +932,7 @@ async function executeToolboxGeneration(
     }),
     ...validateCanvasReferenceMedia(inputSchema, referenceSummary, {
       enforceMinimums: true,
-      requireKnownAudioDuration: true,
+      requireKnownAudioDuration: !limits,
     }),
     ...(type === 'video' ? validateVideoReferenceMediaCombination(referenceSummary, {
       allowAudioOnly: videoSurfaceFlags?.supportsAudioOnlyReference === true,

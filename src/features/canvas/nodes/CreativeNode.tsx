@@ -1,6 +1,6 @@
 'use client'
 
-import { sanitizePublicError } from '@/lib/errors/sanitize-public-error'
+import { generationFailure } from '@/lib/errors/generation-failure'
 
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -598,7 +598,7 @@ export const CreativeNode = memo(function CreativeNode(props: NodeProps<CanvasFl
         ) : null}
         {status === 'FAILED' ? (
           // Display-only on purpose: a one-click retry here was mis-triggered and re-submitted paid generations.
-          <div className="nodrag nori-canvas-node-error" role="alert"><AlertTriangle />{sanitizePublicError(data.errorMessage || '生成失败')}</div>
+          <div className="nodrag nowheel nori-canvas-node-error" role="alert" style={{maxHeight:'75%',overflow:'auto',overflowWrap:'anywhere'}}><AlertTriangle /><div>{generationFailure(data.errorMessage || '生成失败')}{data.errorMessage && <details onPointerDown={e=>e.stopPropagation()} onClick={e=>e.stopPropagation()}><summary style={{cursor:'pointer'}}>查看原始报错</summary>{generationFailure(data.errorMessage,true)}</details>}</div></div>
         ) : null}
         {status === 'FAILED' && data.cgtid ? <div className="nodrag nori-canvas-node-error">cgtid：{data.cgtid}（向上游反馈时提供）</div> : null}
       </div>

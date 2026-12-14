@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react'
 import { AlertTriangle, Check, Clock3, Copy, History, LoaderCircle, RefreshCw, Server, X } from '@/components/ui/icons'
+import { generationFailure } from '@/lib/errors/generation-failure'
 import { MediaImage } from '@/components/media/MediaImage'
 import { toDisplayImageUrl, toPlayableAudioUrl, toPlayableVideoUrl, toVideoPosterUrl } from '@/lib/media/image-url'
 import type { CanvasFlowNode } from '../editor-types'
@@ -308,9 +309,13 @@ export function CanvasHistoryDialog({ node, projectId, canvasId, onDemand = fals
             <div className="canvas-history-section-heading"><h3>本次提示词</h3><button type="button" aria-label={`复制版本 ${versionNumber(history.indexOf(item))} 提示词`} disabled={!item.prompt} onClick={() => void copyPrompt(item)}>{copyState?.id === item.id && copyState.status === 'copied' ? <Check /> : <Copy />}{copyState?.id === item.id ? copyState.status === 'copied' ? '已复制' : '复制失败' : '复制'}</button></div>
             <p className="canvas-history-prompt">{item.prompt || '（未记录提示词）'}</p>
           </section>
-          {item.modelKey || parameters || cost !== null || item.errorMessage ? <details className="canvas-history-parameters">
+          {item.status==='failed' && item.errorMessage && <section className="canvas-history-section" role="alert">
+            <h3>失败原因</h3><p style={{overflowWrap:'anywhere'}}>{generationFailure(item.errorMessage)}</p>
+            <details><summary>查看原始报错</summary><p style={{overflowWrap:'anywhere'}}>{generationFailure(item.errorMessage,true)}</p></details>
+          </section>}
+          {item.modelKey || parameters || cost !== null ? <details className="canvas-history-parameters">
             <summary>生成详情</summary>
-            <p>{[canvasHistorySourceLabel(item), item.modelKey, parameters, cost === null ? null : `${actualCost !== null ? '实际' : '预计'} ${cost.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} 积分`, item.errorMessage].filter(Boolean).join(' · ')}</p>
+            <p>{[canvasHistorySourceLabel(item), item.modelKey, parameters, cost === null ? null : `${actualCost !== null ? '实际' : '预计'} ${cost.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} 积分`, item.status==='failed'?null:item.errorMessage].filter(Boolean).join(' · ')}</p>
           </details> : null}
           <button type="button" className="canvas-history-restore" disabled={!canUse || current || item.status !== 'ready' || !canvasHistoryHasRestorableValue(item, mediaType)} title={canUse ? undefined : '当前账号只有查看权限'} onClick={() => void fullItem(item).then(onUse).catch((useError: unknown) => setError(useError instanceof Error ? useError.message : '历史条目加载失败'))}>
             {current ? <><Check />当前版本</> : '设为当前版本'}

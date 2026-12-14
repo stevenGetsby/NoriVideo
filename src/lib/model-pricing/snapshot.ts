@@ -6,6 +6,7 @@ export interface PricingSnapshotUpstreamOverride {
   outputPerMillionCny?: number
   /** OpenLux live flat image price at freeze time (CNY / image) */
   flatCny?: number
+  bopRates?: Record<string,number>
   /** Video provider official discount rate at freeze time */
   officialDiscountRate?: number
 }
@@ -51,7 +52,9 @@ function extractUpstreamOverride(raw: unknown): PricingSnapshotUpstreamOverride 
   const outputPerMillionCny = positiveFinite(raw.outputPerMillionCny, 0.0001, 10000)
   const flatCny = positiveFinite(raw.flatCny, 0.0001, 1000)
   const officialDiscountRate = positiveFinite(raw.officialDiscountRate, 0.05, 2.0)
+  const bopRates = Object.fromEntries(Object.entries(isRecord(raw.bopRates)?raw.bopRates:{}).filter(([key,value])=>/^(image|480p|720p|1080p|4k)$/.test(key) && positiveFinite(value,0,10000)!==undefined)) as Record<string,number>
   const next: PricingSnapshotUpstreamOverride = {
+    ...(Object.keys(bopRates).length ? {bopRates} : {}),
     ...(inputPerMillionCny !== undefined ? { inputPerMillionCny } : {}),
     ...(outputPerMillionCny !== undefined ? { outputPerMillionCny } : {}),
     ...(flatCny !== undefined ? { flatCny } : {}),

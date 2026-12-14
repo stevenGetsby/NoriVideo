@@ -1,3 +1,4 @@
+import { mediaRules } from '@/lib/canvas/media-rules'
 import { NextRequest, NextResponse } from 'next/server'
 import { apiHandler } from '@/lib/api-errors'
 import { isErrorResponse, requireProjectAuthLight, requireUserAuth } from '@/lib/api-auth'
@@ -109,7 +110,7 @@ export const GET = apiHandler(async (request: NextRequest) => {
         ...(type === 'image' ? { unitPriceCny } : {}),
         ...publicAvailability,
         ...(internalViewer ? { runtimeModelKey } : {}),
-        ...(type === 'video' ? { soundPolicy: videoSoundPolicy(resolvedModelKey), referenceSyntax: resolveVideoReferenceSyntax(resolvedModelKey) } : {}),
+        ...(type === 'video' ? { mediaRules: mediaRules(resolvedModelKey), soundPolicy: videoSoundPolicy(resolvedModelKey), referenceSyntax: resolveVideoReferenceSyntax(resolvedModelKey) } : {}),
         options: modelOptions,
         inputSchema: type === 'llm' ? null : resolveCanvasGenerationInputSchema(type, capabilities),
         supportsInpaint: type === 'image' ? capabilities?.image?.supportsInpaint === true : false,

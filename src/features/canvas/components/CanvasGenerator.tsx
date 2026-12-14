@@ -1,5 +1,7 @@
 'use client'
 
+import { checkMedia, mediaRules } from '@/lib/canvas/media-rules'
+
 import {
   memo,
   useEffect,
@@ -1590,6 +1592,11 @@ export const CanvasGenerator = memo(function CanvasGenerator({
       const summary = selected ? referenceSummary(selected) : createdById.get(id) || null
       return summary ? [summary] : []
     })
+    if (type === 'video' && strict) {
+      const checked = summaries.map(s=>({...s,metadata:referenceNodes.find(n=>n.id===s.id)?.data.sourceMetadata}))
+      const errors=checkMedia(selectedVideoModel?.mediaRules ?? mediaRules(effectiveRawModelKey || ''),checked,prompt)
+      if(errors.length)return errors
+    }
     const bopbopVideoErrors: string[] = []
     if (type === 'video' && strict && isBopbopSeedanceVideoModelKey(effectiveRawModelKey)) {
       const imageCount = summaries.filter((item) => item.type === 'image').length

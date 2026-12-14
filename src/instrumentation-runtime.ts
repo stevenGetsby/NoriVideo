@@ -41,6 +41,11 @@ export async function registerProductionInstrumentation() {
     const { redis } = await import('@/lib/redis')
     const { logInfo: _ulogInfo, logWarn: _ulogWarn, logError: _ulogError } = await import('@/lib/logging/core')
 
+    if (process.env.NODE_ENV === 'production' && process.env.NEXT_PHASE !== 'phase-production-build') {
+      const { refreshBop } = await import('@/lib/providers/bopbop/pricing-sync')
+      refreshBop()
+      setInterval(refreshBop, 15 * 60000).unref()
+    }
     const STARTUP_LOCK_KEY = 'nori:instrumentation:startup-recovery:lock'
     const STARTUP_LOCK_TTL_SECONDS = 45
     const configuredGraceMs = Number.parseInt(process.env.TASK_STARTUP_RECOVERY_GRACE_MS || '', 10)

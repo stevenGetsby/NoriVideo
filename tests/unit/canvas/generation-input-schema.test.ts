@@ -33,7 +33,7 @@ describe('canvas generation input schema', () => {
     const schema = resolveCanvasGenerationInputSchema('video', capabilities)
     expect(schema.image.max).toBeLessThan(30)
     const references = Array.from({ length: schema.image.max + 1 }, (_, index) => ({ id: `image-${index}`, title: '图片', type: 'image' as const }))
-    expect(validateCanvasReferenceMedia(schema, references)).toContain(`参考图片最多支持 ${schema.image.max} 个。`)
+    expect(validateCanvasReferenceMedia(schema, references)).toContain(`参考图片最多支持 ${schema.image.max} 个，当前 ${references.length} 个，请移除 1 个。`)
   })
 
   it('uses provider capability input limits instead of a second UI-only limit table', () => {

@@ -22,6 +22,7 @@ import {
   resolveOfficialVideoBaseAmount,
   resolveOfficialVideoFamily,
 } from '@/lib/model-pricing/official-video-base'
+import { bopPrices } from '@/lib/providers/bopbop/pricing-sync'
 import { readOpenLuxLiveModelPrice } from '@/lib/providers/openlux/pricing-sync'
 import type { RouteFixedRetailPrice } from '@/lib/service-config'
 
@@ -364,6 +365,18 @@ export function resolveBuiltinPricing(input: {
   // 1) Upstream scope: strictly 1.0x real procurement cost
   if (scope === 'upstream') {
     const targetKey = snapshot?.runtimeModelKey || resolveRuntimeModelKey(input.model) || input.model
+    const target = parseModelKeyStrict(targetKey)
+    if (target?.provider === 'bopbop') {
+      // Only procurement reads live quotes. Keep the retail basis and fixed price floor unchanged.
+      const base = resolveUpstreamAmount({apiType:input.apiType,targetKey,selections,snapshot,requireTokenPricing:input.requireTokenPricing})
+      if (base.status !== 'resolved') return base
+      const rates = snapshot ? snapshot.upstreamUnitOverride?.bopRates : bopPrices(target.modelId)
+      const key = input.apiType === 'image' ? 'image' : String(selections.resolution || '').toLowerCase()
+      const rate = rates?.[key]
+      if (typeof rate !== 'number' || !Number.isFinite(rate) || rate<0) return base
+      const factor = input.apiType === 'video' && base.entry.pricing.unit !== 'request' ? 5 : 1
+      return {...base, amount: Math.round(rate*factor*1e8)/1e8}
+    }
     return resolveUpstreamAmount({
       apiType: input.apiType,
       targetKey,
