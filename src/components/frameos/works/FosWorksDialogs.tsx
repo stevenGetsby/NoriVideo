@@ -457,7 +457,7 @@ export function ProjectCoverDialog({
         <div className={`works-cover-preview${shownUrl ? ' has-image' : ''}`}>
           {shownUrl
             ? <Image src={shownUrl} alt="作品封面预览" fill unoptimized sizes="428px" />
-            : <span><AppIcon name="image" /><small>有合适的作品素材后自动选取封面，暂无素材时显示渐变文字。</small></span>}
+            : <span><AppIcon name="image" /><small>有合适的作品素材后自动选取封面，暂无素材时显示蓝喵默认封面。</small></span>}
         </div>
         <input
           ref={inputRef}

@@ -4,6 +4,7 @@ import { useSession } from 'next-auth/react'
 import { useState, type ReactNode } from 'react'
 import { AppIcon } from '@/components/ui/icons'
 import { GalleryActions, type MutateEntry } from './GalleryActions'
+import { GrayCover } from './works/GrayCover'
 import { WorkCover } from './works/WorkCover'
 
 export type GalleryEntry = {
@@ -110,12 +111,21 @@ export function StudioGallery({
           </div>
         ))}
       </div>
-      {!list.length &&
-        (!loading && empty ? (
-          empty
-        ) : (
-          <p role="status">{loading ? '正在加载…' : `暂无${noun === '画布' ? '可进入的作品' : noun}`}</p>
-        ))}
+      {!list.length && (
+        <div className="sg-empty">
+          {loading ? <p role="status">正在加载…</p> : <>
+            <div className="sg-illustration" aria-hidden="true"><GrayCover /></div>
+            {empty ?? <section>
+              <strong>{tab === 2 ? `暂无共享${noun}` : tab === 1 ? `你还没有创建${noun}` : `还没有${noun}`}</strong>
+              <p>{tab === 2 ? `团队成员共享的${noun}会出现在这里。` : noun === '工作流'
+                ? '从一段剧本开始，逐步完成分镜和视频制作。'
+                : create ? '选择一部作品，在画布上编排素材和分镜。' : '可访问的作品会显示在这里。'}</p>
+              {tab !== 2 && create ? <button type="button" onClick={create}><AppIcon name="plus" />新建{noun}</button>
+                : tab !== 0 && entries.length > 0 ? <button type="button" onClick={() => setTab(0)}>查看最近编辑</button> : null}
+            </section>}
+          </>}
+        </div>
+      )}
     </div>
   )
 }

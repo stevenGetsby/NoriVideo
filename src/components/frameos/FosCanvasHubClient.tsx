@@ -100,9 +100,14 @@ function CanvasProjectChooser({
         onRetry()
       }}
       actions={<Link href={{pathname:'/projects'}}>管理项目</Link>}
-      empty={error ? <p role="alert">{error}</p> : !works.length ? <section>
+      empty={error ? <section><strong>画布加载失败</strong><p role="alert">{error}</p><button type="button" onClick={onRetry}>重新加载</button></section>
+        : selectedWork && !directProjects.length ? <section>
+          <strong>这个项目还没有可用作品</strong>
+          <p>切换到全部项目，查看其他可进入的作品。</p>
+          <button type="button" onClick={() => onSelectWork('')}>查看全部项目</button>
+        </section> : !directProjects.length ? <section>
         <strong>{canCreateProjects ? '暂无可用项目' : '暂无已分配作品'}</strong>
-        <p>当前账号尚未分配可访问的项目或作品，请联系管理账号完成分配。</p>
+        <p>{canCreateProjects ? '在项目中创建一部作品，就可以开始使用画布了。' : '请联系管理员分配项目或作品，获得访问权限后即可查看。'}</p>
         <Link href={{pathname:'/projects'}}>{canCreateProjects ? '创建或管理项目' : '查看我的项目'}</Link>
       </section> : undefined}
       create={canEditInfiniteCanvas(data?.user) && directProjects.length ? () => { setKeyword(''); setCreating(true); setPicker('project') } : undefined}
