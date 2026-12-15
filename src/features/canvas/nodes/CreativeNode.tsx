@@ -3,6 +3,10 @@
 import { generationFailure } from '@/lib/errors/generation-failure'
 
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { NodeCommands } from '../components/StudioEditorTools'
+import Preview from '@/components/ui/icons/ph/arrows-out'
+import DownloadSimple from '@/components/ui/icons/ph/download-simple'
+import HistoryClock from '@/components/ui/icons/ph/clock-counter-clockwise'
 import { createPortal } from 'react-dom'
 import {
   AlertTriangle,
@@ -242,12 +246,10 @@ export const CreativeNode = memo(function CreativeNode(props: NodeProps<CanvasFl
       videoPlayingRef.current = false
     }
   }, [id, mediaType, videoActive, videoUrl])
-  const inlineActions = mediaType === 'image'
-    ? actions
+  const inlineActions = mediaType === 'image' || mediaType === 'video'
+    ? ['preview','history','download'].flatMap(kind => actions.filter(item=>item.action===kind))
     : actions.filter(({ action }) => action === 'preview' || action === 'download')
-  const overflowActions = mediaType === 'image'
-    ? []
-    : actions.filter(({ action }) => action !== 'preview' && action !== 'download')
+  const overflowActions = actions.filter(item=>!inlineActions.includes(item))
   const references = mediaType === 'video' ? data.generation?.referenceSummary || [] : []
   const hiddenReferenceCount = references.length - COLLAPSED_REFERENCE_COUNT
   const visibleReferences = references.slice(0, COLLAPSED_REFERENCE_COUNT)
@@ -467,7 +469,7 @@ export const CreativeNode = memo(function CreativeNode(props: NodeProps<CanvasFl
             className={action === 'favorite' && data.isFavorited ? 'is-active' : ''}
             onClick={() => editor.runNodeAction(id, action)}
           >
-            <ActionIcon />
+            {action==='preview' ? <><Preview/>预览</> : action==='history' ? <><HistoryClock/>生成历史</> : action==='download' ? <DownloadSimple/> : <ActionIcon />}
           </button>
         ))}
         {overflowActions.length > 0 ? (
@@ -503,6 +505,7 @@ export const CreativeNode = memo(function CreativeNode(props: NodeProps<CanvasFl
             ) : null}
           </div>
         ) : null}
+        {chromeVisible && (mediaType==='image'||mediaType==='video') && <NodeCommands id={id}/>}
       </NodeToolbar>
 
       <header className="nori-canvas-node-label">

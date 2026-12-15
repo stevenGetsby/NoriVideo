@@ -159,7 +159,7 @@ async function copyText(value: string) {
   if (!copied) throw new Error('复制失败')
 }
 
-export function CanvasHistoryDialog({ node, projectId, canvasId, onDemand = false, canUse = true, onUse, onClose }: { node: CanvasFlowNode; projectId?: string; canvasId?: string; onDemand?: boolean; canUse?: boolean; onUse: (item: CanvasGenerationHistoryItem) => void; onClose: () => void }) {
+export function CanvasHistoryDialog({ compare = false, node, projectId, canvasId, onDemand = false, canUse = true, onUse, onClose }: { compare?: boolean; node: CanvasFlowNode; projectId?: string; canvasId?: string; onDemand?: boolean; canUse?: boolean; onUse: (item: CanvasGenerationHistoryItem) => void; onClose: () => void }) {
   const mediaType = node.data.mediaType || node.type || 'image'
   const fetchHistory = onDemand || (mediaType === 'video' && Boolean(projectId && canvasId))
   const [history, setHistory] = useState<CanvasGenerationHistoryItem[]>(node.data.history || [])
@@ -177,6 +177,9 @@ export function CanvasHistoryDialog({ node, projectId, canvasId, onDemand = fals
   const previewTitleId = useId()
   const item = history.find((entry) => entry.id === selectedId)
     || history.find((entry) => isCanvasHistoryItemCurrent(entry, node.data, mediaType)) || history[0]
+  const [peerId, setPeerId] = useState('')
+  const peers = history.filter(entry=>entry.id!==item?.id && entry.status==='ready')
+  const peer = compare ? peers.find(entry=>entry.id===peerId) || peers[0] : undefined
   const itemId = item?.id
   const needsDetail = fetchHistory && item?.references === undefined && Boolean(itemId)
   const detailsLoaded = useRef(new Set<string>())
@@ -274,7 +277,7 @@ export function CanvasHistoryDialog({ node, projectId, canvasId, onDemand = fals
       else onClose()
     }}>
       <header className="canvas-history-header">
-        <div><h2 id={titleId}>生成历史</h2><p><span>{node.data.title || '未命名节点'}</span><span>{count} 个版本</span></p></div>
+        <div><h2 id={titleId}>{compare ? '版本对比' : '生成历史'}</h2><p><span>{node.data.title || '未命名节点'}</span><span>{count} 个版本</span></p></div>
         <button ref={closeButton} type="button" className="canvas-history-icon" aria-label="关闭生成历史" onClick={onClose}><X /></button>
       </header>
       <div className="canvas-history-body nowheel">
@@ -286,7 +289,11 @@ export function CanvasHistoryDialog({ node, projectId, canvasId, onDemand = fals
         </div> : null}
         {item ? <article key={item.id} className="canvas-history-version">
           <div className="canvas-history-version-header"><h3>版本 V{versionNumber(history.indexOf(item))}</h3><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString('zh-CN')}</time></div>
+          {compare && !peer && !loading && <p>请选择或加载另一个已完成版本进行对比。</p>}
+          <div className={peer?'studio-history-pair':undefined}>
           <div className="nori-canvas-history-preview">{historyPreview(item, mediaType)}<span className={`is-${item.status}`}>{item.status === 'ready' ? '完成' : item.status === 'failed' ? '失败' : item.status === 'processing' ? '生成中' : '排队中'}</span></div>
+          {peer && <div><div className="nori-canvas-history-preview">{historyPreview(peer,mediaType)}</div><label>对比版本 <select value={peer.id} aria-label="对比版本" onChange={event=>setPeerId(event.target.value)}>{peers.map(entry=><option key={entry.id} value={entry.id}>V{versionNumber(history.indexOf(entry))}</option>)}</select></label></div>}
+          </div>
           <section className="canvas-history-section">
             <h3>本次引用{item.references ? ` · ${item.references.length} 项` : ''}</h3>
             {item.references?.length ? <div className="canvas-history-assets">{item.references.map((reference) => {
