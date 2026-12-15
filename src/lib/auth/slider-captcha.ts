@@ -19,7 +19,7 @@ export const SLIDER_CAPTCHA_MIN_TRAIL_POINTS = 6
 const CHALLENGE_KEY_PREFIX = 'auth:captcha:challenge:'
 const TICKET_KEY_PREFIX = 'auth:captcha:ticket:'
 
-export type SliderCaptchaPurpose = 'login' | 'register'
+export type SliderCaptchaPurpose = 'login' | 'register' | 'reset_password'
 
 export interface SliderCaptchaChallengeResponse {
   challengeId: string
@@ -420,7 +420,7 @@ export async function verifySliderCaptcha(input: {
 }): Promise<{ passTicket: string; expiresInSec: number }> {
   const challengeId = typeof input.challengeId === 'string' ? input.challengeId.trim() : ''
   const clientIp = input.clientIp || 'unknown'
-  const purpose: SliderCaptchaPurpose = input.purpose === 'login' ? 'login' : 'register'
+  const purpose: SliderCaptchaPurpose = input.purpose === 'reset_password' ? 'reset_password' : input.purpose === 'login' ? 'login' : 'register'
 
   if (!input.rateLimitChecked) {
     const verifyLimit = await checkRateLimit('auth:captcha:verify', clientIp, {
