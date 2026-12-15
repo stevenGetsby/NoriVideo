@@ -307,6 +307,9 @@ html body dialog.sg-finder {
 }
 .sg-finder section {
   display: grid;
+  align-content: start;
+  grid-auto-rows: max-content;
+  height: min(580px, 60dvh);
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 3px;
   padding: 0 20px 20px;
