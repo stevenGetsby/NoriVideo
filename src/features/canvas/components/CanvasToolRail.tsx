@@ -20,13 +20,14 @@ import {
   ListVideo,
   Type,
 } from '@/components/ui/icons'
+import NotePencil from '@/components/ui/icons/ph/note-pencil'
 import { CANVAS_ADD_NODE_ITEMS, storyAddItemKey, type CanvasNodeMenuType, type StoryAddNodeItem } from '../editor-types'
 import type { StoryInteractionKind } from '@/lib/interactive/types'
 import { STORY_NODE_HUES, STORY_NODE_ICONS } from '../story/StoryCanvasContext'
 import type { CanvasOrganizeMode } from '../actions/layout'
 import { CanvasOrganizeMenu, canvasOrganizeOption } from './CanvasOrganizeMenu'
 
-const ICONS = { text: Type, image: ImageIcon, video: Video, box3d: Box, studio3d: Clapperboard, playlist: ListVideo, video_edit: Video }
+const ICONS = { note: NotePencil, text: Type, image: ImageIcon, video: Video, box3d: Box, studio3d: Clapperboard, playlist: ListVideo, video_edit: Video }
 
 function canvasControlTitle(label: string, disabled: boolean) {
   return disabled ? `${label} · 请先创建画布` : label

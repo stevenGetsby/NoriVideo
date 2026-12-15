@@ -10,7 +10,7 @@ function MarkedText({ text, marks }: { text: string; marks?: CanvasTextMark[] })
   return <>{splitByMarks(text, marks).map((segment, index) => <span key={index} className={`nori-text-mark${segment.bold ? ' is-bold' : ''}${segment.highlight ? ` hl-${segment.highlight}` : ''}`}>{segment.text}</span>)}</>
 }
 
-export default function CanvasTextContent({ id, value, marks, readOnly }: { id: string; value: string; marks?: CanvasTextMark[]; readOnly: boolean }) {
+export default function CanvasTextContent({ id, value, marks, readOnly, isNote }: { id: string; value: string; marks?: CanvasTextMark[]; readOnly: boolean; isNote?: boolean }) {
   const editor = useCanvasEditor()
   const [draft, setDraft] = useState(value)
   const [draftMarks, setDraftMarks] = useState(() => normalizeMarks(marks, value.length))
@@ -53,6 +53,8 @@ export default function CanvasTextContent({ id, value, marks, readOnly }: { id: 
         <textarea
           ref={ref}
           className={`nodrag nowheel nori-canvas-text-editor${draftMarks.length > 0 ? ' has-marks' : ''}`}
+          aria-label={isNote ? '编辑分镜笔记' : '编辑文本'}
+          placeholder={isNote ? '记录景别、运镜、人物动作或对白…' : undefined}
           value={draft}
           onChange={(event) => { setDraftMarks(rebaseMarks(draftMarks, draft, event.target.value)); setDraft(event.target.value) }}
           onBlur={save}
@@ -74,7 +76,7 @@ export default function CanvasTextContent({ id, value, marks, readOnly }: { id: 
   }
   return (
     <button ref={previewRef} type="button" className="nori-canvas-text-preview" onDoubleClick={() => !readOnly && editor.setTextEditing(id)}>
-      {value.trim() ? <MarkedText text={value} marks={marks} /> : <span>（双击编辑文本）</span>}
+      {value.trim() ? <MarkedText text={value} marks={marks} /> : <span>{isNote ? (readOnly ? '（暂无分镜笔记）' : '（双击记录分镜笔记）') : '（双击编辑文本）'}</span>}
     </button>
   )
 }

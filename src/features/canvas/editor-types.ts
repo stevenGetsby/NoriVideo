@@ -93,6 +93,7 @@ export function normalizeCanvasConnection(connection: CanvasConnectionInput): Ca
 }
 
 export type CanvasNodeMenuType =
+  | typeof CANVAS_NODE_TYPE_NOTE
   | typeof CANVAS_NODE_TYPE_TEXT
   | typeof CANVAS_NODE_TYPE_IMAGE
   | typeof CANVAS_NODE_TYPE_VIDEO
@@ -266,11 +267,12 @@ export const CANVAS_ADD_NODE_ITEMS: Array<{
   type: CanvasNodeMenuType
   label: string
   description: string
-  icon: 'text' | 'image' | 'video' | 'box3d' | 'studio3d' | 'playlist'
+  icon: 'note' | 'text' | 'image' | 'video' | 'box3d' | 'studio3d' | 'playlist'
 }> = [
   { type: CANVAS_NODE_TYPE_TEXT, label: '文本', description: '脚本、提示词与文案', icon: 'text' },
   { type: CANVAS_NODE_TYPE_IMAGE, label: '图片', description: '生成或引用图片', icon: 'image' },
   { type: CANVAS_NODE_TYPE_VIDEO, label: '视频', description: '生成或引用视频', icon: 'video' },
+  { type: CANVAS_NODE_TYPE_NOTE, label: '分镜笔记', description: '记录镜头调度、运镜与对白', icon: 'note' },
   { type: CANVAS_NODE_TYPE_VIDEO_SUPERRESOLVE, label: '视频超分', description: '低分辨率生成，自动超分到目标清晰度', icon: 'video' },
   { type: CANVAS_NODE_TYPE_VIDEO_EDIT, label: '视频编辑', description: '裁剪片段并用提示词编辑视频', icon: 'video' },
   { type: CANVAS_NODE_TYPE_PLAYLIST, label: '播放列表', description: '顺序剪辑并提交最终审核', icon: 'playlist' },
@@ -364,6 +366,9 @@ function finite(value: unknown): value is number {
 
 export function defaultCanvasNodeData(type: CanvasNodeMenuType, interaction?: StoryInteractionKind): CanvasNodeData {
   if (isStoryNodeType(type)) return defaultStoryNodeData(type, interaction)
+  if (type === CANVAS_NODE_TYPE_NOTE) {
+    return { title: '分镜笔记', mediaType: 'text', origin: 'empty', text: '', prompt: '' }
+  }
   if (type === CANVAS_NODE_TYPE_TEXT) {
     return { title: '文本节点', mediaType: 'text', origin: 'empty', text: '', prompt: '' }
   }
