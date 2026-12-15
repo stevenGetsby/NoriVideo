@@ -478,6 +478,7 @@ async function executeToolboxGeneration(
   // ADM-030: Never drop projectId/personalOwnerId material ACLs just because canvasId is passed.
   // Collaborators on a shared canvas may only access materials from readable projects, their own
   // personal library, or materials already mounted on nodes of this authorized canvas.
+  const canvasReferenceLabels = new Map<string, string>()
   const canvasMountedMaterialIds: string[] = []
   if (canvasId && typeof prisma.canvasNode?.findMany === 'function') {
     const canvasNodes = await prisma.canvasNode.findMany({
@@ -492,6 +493,12 @@ async function executeToolboxGeneration(
       if (!nodeData) continue
       const directMaterialId = cleanText(nodeData.materialId)
       if (directMaterialId) seenCanvasMaterialIds.add(directMaterialId)
+      const title = cleanText(nodeData.title).slice(0, 40)
+      if (directMaterialId && title) {
+        canvasReferenceLabels.set(directMaterialId, title)
+        const voiceId = cleanText(record(nodeData.sourceMetadata).voiceMaterialId)
+        if (voiceId) canvasReferenceLabels.set(voiceId, `${title}的音色`)
+      }
       const generation = nodeData.generation && typeof nodeData.generation === 'object'
         ? nodeData.generation as Record<string, unknown>
         : null
@@ -775,7 +782,15 @@ async function executeToolboxGeneration(
   const byId = new Map(materials.map((material) => [material.id, material]))
   const orderedMaterials = materialIds.map((id) => byId.get(id)).filter((item): item is NonNullable<typeof item> => Boolean(item))
   if (orderedMaterials.length !== materialIds.length) {
-    throw new ApiError('INVALID_PARAMS', { message: '画布引用包含不可用素材，请检查是否属于本人个人库或当前项目，必要时请原作者共享后重新引用。' })
+    const names = cleanReferenceMentionNames(body.referenceMentionNames, materialIds)
+    const unavailable = materialIds.flatMap((id, i) => {
+      if (byId.has(id)) return []
+      const title = canvasReferenceLabels.get(id) || names.get(id)?.[0]
+      return [`第 ${i + 1} 项${title ? `「${title}」` : ''}`]
+    })
+    throw new ApiError('INVALID_PARAMS', {
+      message: `画布引用不可用：${unavailable.join('、')}。请在「管理引用」中暂停或移除这些引用，再从本人个人库或当前项目共享素材中选择。其他项目或公共库的素材需先由有权限的用户共享到当前项目。`,
+    })
   }
 
   const maskMaterial = imageEdit

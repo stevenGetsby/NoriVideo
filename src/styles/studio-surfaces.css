@@ -554,6 +554,33 @@ html[data-nori-theme] body .canvas-history-panel {
   z-index: 2400;
   pointer-events: auto;
 }
+html body .nori-canvas-workspace[data-canvas-mode] dialog.nori-canvas-help-panel.studio-shortcuts[open] {
+  position: fixed !important;
+  inset: 0 !important;
+  transform: none !important;
+  margin: auto !important;
+  padding: 0;
+  width: min(780px, 94vw) !important;
+  height: fit-content !important;
+  max-height: 92dvh !important;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 18px 56px #0004;
+}
+.studio-shortcuts::backdrop {
+  background: var(--studio-dim, #0008);
+  backdrop-filter: blur(4px);
+}
+.studio-shortcuts header { flex: none; }
+html body .nori-canvas-workspace dialog.studio-shortcuts > div {
+  height: auto;
+  min-height: 0;
+  max-height: calc(92dvh - 50px);
+  overscroll-behavior: contain;
+}
+.studio-shortcuts > div > div { min-width: 0; }
+.studio-shortcuts li kbd { white-space: normal; text-align: right; }
 html body .nori-canvas-workspace .nori-canvas-help-panel > div {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));

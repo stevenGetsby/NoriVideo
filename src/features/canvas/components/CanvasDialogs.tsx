@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { AlertTriangle, Check, Clock3, Copy, History, LoaderCircle, RefreshCw, Server, X } from '@/components/ui/icons'
 import { generationFailure } from '@/lib/errors/generation-failure'
 import { MediaImage } from '@/components/media/MediaImage'
+import { retryVideoProxy } from '@/lib/media/retry-video-proxy'
 import { toDisplayImageUrl, toPlayableAudioUrl, toPlayableVideoUrl, toVideoPosterUrl } from '@/lib/media/image-url'
 import type { CanvasFlowNode } from '../editor-types'
 import { canvasApi } from '../api/client'
@@ -78,7 +79,7 @@ function historyPreview(item: CanvasGenerationHistoryItem, mediaType: string) {
     const videoUrl = toPlayableVideoUrl(item.url)
     if (!videoUrl) return <div className="nori-canvas-history-empty"><History /></div>
     const poster = toVideoPosterUrl(item.url, 480)
-    return <video src={videoUrl} poster={poster || undefined} controls playsInline preload="metadata" />
+    return <video src={videoUrl} onError={event => { retryVideoProxy(event.currentTarget) }} poster={poster || undefined} controls playsInline preload="metadata" />
   }
   if (mediaType === 'audio') {
     const audioUrl = toPlayableAudioUrl(item.url)
@@ -334,7 +335,7 @@ export function CanvasHistoryDialog({ compare = false, node, projectId, canvasId
       </div>
       <dialog ref={previewDialog} className="canvas-history-asset-preview" aria-labelledby={previewTitleId} onClose={() => setPreview(null)} onClick={(event) => { if (event.target === event.currentTarget) previewDialog.current?.close() }}>
         {preview ? <div><header><h3 id={previewTitleId}>{preview.title}</h3><button className="canvas-history-icon" type="button" aria-label="关闭素材预览" onClick={() => previewDialog.current?.close()}><X /></button></header>
-          {preview.type === 'video' ? <video src={preview.url} controls playsInline preload="metadata" /> : preview.type === 'audio' ? <audio src={preview.url} controls /> : <MediaImage src={preview.url} alt={preview.title} width={720} height={540} />}</div> : null}
+          {preview.type === 'video' ? <video src={preview.url} onError={event => { retryVideoProxy(event.currentTarget) }} controls playsInline preload="metadata" /> : preview.type === 'audio' ? <audio src={preview.url} controls /> : <MediaImage src={preview.url} alt={preview.title} width={720} height={540} />}</div> : null}
       </dialog>
     </aside>
   )

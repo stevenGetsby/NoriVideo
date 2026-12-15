@@ -1,5 +1,6 @@
 'use client'
 
+import { useLayoutEffect, useRef } from 'react'
 import { Film, Keyboard, Mouse, Move, X, ZoomIn } from '@/components/ui/icons'
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform)
@@ -14,12 +15,29 @@ const sections = [
 ]
 
 export function CanvasHelpPanel({ onClose }: { onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const element = dialog.current!
+    element.showModal()
+    return () => element.close()
+  }, [])
   return (
-    <aside className="nori-canvas-help-panel">
+    <dialog ref={dialog} className="nori-canvas-help-panel studio-shortcuts" aria-label="快捷键"
+      onCancel={onClose} onKeyDown={event => event.stopPropagation()}
+      onWheel={event => event.stopPropagation()}
+      onClick={event => {
+        if (event.target !== event.currentTarget) return
+        const bounds = event.currentTarget.getBoundingClientRect()
+        if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) onClose()
+      }}>
       <header><span><Keyboard />快捷键</span><button type="button" title="关闭" onClick={onClose}><X /></button></header>
       <div>
-        {sections.map(({ title, icon: Icon, rows }) => <section key={title}><h3><i><Icon /></i>{title}</h3><ul>{rows.map(([label, shortcut]) => <li key={label}><span>{label}</span><kbd>{shortcut}</kbd></li>)}</ul></section>)}
+        {[[sections[0], sections[2]], [sections[1], sections[3], sections[4]]].map(column => (
+          <div key={column[0].title}>
+            {column.map(({ title, icon: Icon, rows }) => <section key={title}><h3><i><Icon /></i>{title}</h3><ul>{rows.map(([label, shortcut]) => <li key={label}><span>{label}</span><kbd>{shortcut}</kbd></li>)}</ul></section>)}
+          </div>
+        ))}
       </div>
-    </aside>
+    </dialog>
   )
 }

@@ -196,6 +196,7 @@ export function CanvasReferencePickerDialog({
     try {
       const queryParams = new URLSearchParams({
         projectId: route.projectId,
+        forCanvas: route.canvasId,
         canvasId: route.canvasId,
         limit: String(MATERIAL_PAGE_SIZE),
         pageVersion: '1',

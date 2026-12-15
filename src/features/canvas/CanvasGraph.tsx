@@ -4858,7 +4858,7 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (document.querySelector('dialog.studio-finder[open], dialog.studio-prefix[open], .studio-modal-layer')) return
-      if (document.querySelector('dialog.lm-assets-v2[open], dialog.lm-branch-dialog[open], dialog.canvas-editor-manager[open], .fos-dialog[aria-label^="设置角色音色"]') || (event.target instanceof Element && event.target.closest('.lm-branch-tools input'))) return
+      if (document.querySelector('dialog.studio-shortcuts[open], dialog.lm-assets-v2[open], dialog.lm-branch-dialog[open], dialog.canvas-editor-manager[open], .fos-dialog[aria-label^="设置角色音色"]') || (event.target instanceof Element && event.target.closest('.lm-branch-tools input'))) return
       const dismissTransientUi = () => {
         setContextMenu(null)
         setWireMenu(null)

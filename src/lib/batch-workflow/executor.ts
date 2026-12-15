@@ -28,6 +28,8 @@ import { DEFAULT_ANALYSIS_WORKFLOW_CONCURRENCY } from '@/lib/workflow-concurrenc
 import { withUserConcurrencyGate } from '@/lib/workers/user-concurrency-gate'
 import { BillingOperationError, InsufficientBalanceError } from '@/lib/billing/errors'
 import { withTextBilling } from '@/lib/billing/service'
+import { resolveModelDisplayNameMapForKeys } from './model-display-names'
+import { workflowErrorText } from './workflow-error-text'
 import { resolveModelSelection } from '@/lib/api-config'
 import { getCompletionContent } from '@/lib/llm-client'
 import { runModelGatewayTextCompletion } from '@/lib/model-gateway/llm'
@@ -345,7 +347,7 @@ async function resolveValidatedModelForStage(params: {
   requestedModelKey?: string | null
   explicitRequested?: boolean
   type: 'llm' | 'image' | 'video'
-}): Promise<{ modelKey: string; runtimeModelKey: string; actualModelKey: string }> {
+}): Promise<{ modelKey: string; displayName: string; runtimeModelKey: string; actualModelKey: string }> {
   const platformConfig = getPlatformServiceConfigResponse()
   const viewer: ModelViewerContext = {
     userId: params.actorId,
@@ -376,17 +378,21 @@ async function resolveValidatedModelForStage(params: {
     chosenRuntimeKey = selectable[0].runtimeModelKey
   }
 
+  const names = resolveModelDisplayNameMapForKeys(platformConfig, [chosenModelKey], {
+    viewer, runWorkspaceOwnerId: params.workspaceOwnerId, runCreatedById: params.actorId,
+  })
+  const displayName = names[chosenModelKey] || `所选${typeLabel}模型`
   try {
     const selection = await resolveModelSelection(params.workspaceOwnerId, chosenModelKey, params.type, viewer)
     return {
+      displayName,
       modelKey: chosenModelKey,
       runtimeModelKey: chosenRuntimeKey || selection.modelKey,
       actualModelKey: selection.modelKey,
     }
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error)
+  } catch {
     throw new ApiError('MODEL_UNAVAILABLE', {
-      message: `无法解析${typeLabel}模型（${chosenModelKey}），请检查后台模型路由与 API Key 配置：${detail}`,
+      message: `无法解析${typeLabel}模型（${displayName}），请检查模型配置。`,
     })
   }
 }
@@ -612,7 +618,7 @@ export function resolveShotVideoInputMode(params: {
 function modelUnavailableError(modelKey: string, error: unknown): ApiError {
   const detail = error instanceof Error ? error.message : String(error)
   return new ApiError('MODEL_UNAVAILABLE', {
-    message: `调用文本大模型失败（${modelKey}）：${detail}。系统不会自动切换模型。`,
+    message: workflowErrorText(`调用文本大模型失败（${modelKey}）：${detail}。系统不会自动切换模型。`),
   })
 }
 
@@ -850,15 +856,15 @@ export async function callWorkflowLlmJson(params: {
       if (isBillingPassthroughError(error)) {
         throw error
       }
-      throw modelUnavailableError(resolved.modelKey, error)
+      throw modelUnavailableError(resolved.displayName, error)
     }
   }
 
   if (!content) {
     throw new ApiError('EXTERNAL_ERROR', {
       message: hadReasoningOnly
-        ? `文本大模型（${resolved.modelKey}）因思考过程过长导致正文为空，请重试或切换更轻量的文本模型（如 DeepSeek v4.1 / Gemini Flash）。`
-        : `文本大模型（${resolved.modelKey}）返回为空，请重试或切换模型/Skill。`,
+        ? `文本大模型（${resolved.displayName}）因思考过程过长导致正文为空，请重试或切换更轻量的文本模型（如 DeepSeek v4.1 / Gemini Flash）。`
+        : `文本大模型（${resolved.displayName}）返回为空，请重试或切换模型/Skill。`,
     })
   }
 
@@ -4273,8 +4279,6 @@ async function executeStage4StoryboardCore(params: {
     actorId: params.actorId,
     requestedModelKey: params.modelConfig.videoModelKey,
     type: 'video',
-  }).catch((error) => {
-    throw modelUnavailableError(params.modelConfig.videoModelKey, error)
   })
   const effectiveRuntimeVideoKey = resolveEffectiveRuntimeVideoModelKey(videoResolved, {
     userId: params.actorId,
@@ -8729,7 +8733,7 @@ export async function reviewBatchItemStage(params: {
       resolvedVideoModelKey = videoResolved.modelKey
     } catch (error) {
       if (params.action !== 'save_draft') {
-        throw modelUnavailableError(run.modelConfig.videoModelKey, error)
+        throw error
       }
       const existingRange = (normalizedEditedOutput as { allowedDurationRange?: { min?: number; max?: number } }).allowedDurationRange
         || item.stageOutputs.storyboard?.allowedDurationRange
