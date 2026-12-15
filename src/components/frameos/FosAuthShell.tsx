@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { useLocale } from 'next-intl'
 import { ArrowUpRight, Clapperboard, Layers3, PenLine, Sparkles } from '@/components/ui/icons'
 import { Link } from '@/i18n/navigation'
+import { NoriThemeToggle } from '@/components/theme/NoriThemeToggle'
 import { AuthHelpButton } from './auth/AuthHelpButton'
 import { AuthCreativeScene } from './auth/AuthCreativeScene'
 import { NoriBrandMark } from '@/components/brand/NoriBrandMark'
@@ -35,6 +36,7 @@ export function FosAuthShell({
         </Link>
         <span className="nori-auth-header-label">{english ? 'A SPACE FOR YOUR NEXT STORY' : '为每一个好故事而生'}</span>
         <div className="nori-auth-header-actions">
+          <NoriThemeToggle />
           <AuthHelpButton label={english ? 'Getting started' : '使用指南'} />
           <a href="#workspace-signin" className="nori-auth-header-enter" onClick={(event) => {
             event.preventDefault()

@@ -320,7 +320,7 @@ export function CanvasHistoryDialog({ node, projectId, canvasId, onDemand = fals
           <button type="button" className="canvas-history-restore" disabled={!canUse || current || item.status !== 'ready' || !canvasHistoryHasRestorableValue(item, mediaType)} title={canUse ? undefined : '当前账号只有查看权限'} onClick={() => void fullItem(item).then(onUse).catch((useError: unknown) => setError(useError instanceof Error ? useError.message : '历史条目加载失败'))}>
             {current ? <><Check />当前版本</> : '设为当前版本'}
           </button>
-          {canUse && mediaType === 'video' ? <p className="canvas-history-muted">切换版本会保留编辑中的提示词和引用。</p> : null}
+          {canUse && mediaType === 'video' ? <p className="canvas-history-muted">切换版本将同时恢复已记录的提示词，保留当前引用。</p> : null}
         </article> : !loading ? <p className="canvas-history-muted">暂无历史生成结果</p> : null}
         {loading ? <p className="canvas-history-feedback" role="status"><LoaderCircle className="animate-spin" />正在加载历史…</p> : null}
         {nextCursor ? <button className="canvas-history-more" type="button" disabled={loading} onClick={() => void loadMore()}>加载更早版本</button> : null}

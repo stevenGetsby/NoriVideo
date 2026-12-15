@@ -129,6 +129,14 @@ function ReferenceShelf({ projectId, canvasId, assetRevision, lastCategory, prep
     [refresh, reload] = useState(0),
     [status, setStatus] = useState('')
   const assets=useMemo(()=>library.filter(a=>scope==='all'||(scope==='here'?mounted.has(a.materialId||''):scope==='mine'?a.material?.personal:!a.material?.personal)).map(a=>({...a,name:mounted.get(a.materialId||'')||a.name})).sort((a,b)=>Number(mounted.has(b.materialId||''))-Number(mounted.has(a.materialId||''))),[library,scope,mounted])
+  useEffect(() => {
+    const update = (event:Event) => {
+      const { key, enabled } = (event as CustomEvent).detail
+      if (key === 'lm-quick-open') setOpen(enabled)
+    }
+    window.addEventListener('studio-preference', update)
+    return () => window.removeEventListener('studio-preference', update)
+  }, [])
   useEffect(()=>{if(lastCategory){chooseCategory(lastCategory);search('');setScope('all');more(20)}},[assetRevision,lastCategory])
   useEffect(() => {
     if (!open) return

@@ -82,6 +82,7 @@ import { CANVAS_UPLOAD_MAX_ATTEMPTS, canvasUploadRetryDelay } from './upload-ret
 import { CanvasChrome } from './components/CanvasChrome'
 import { canvasOrganizeOption } from './components/CanvasOrganizeMenu'
 import { CanvasConflictDialog, CanvasHistoryDialog, CanvasOfflineRecoveryDialog, CanvasRevisionDialog, CanvasTaskIdDialog } from './components/CanvasDialogs'
+import { studioFlag, type StudioResult } from '@/components/frameos/StudioControls'
 import { CanvasHelpPanel } from './components/CanvasHelpPanel'
 import { CanvasImageOperationDialog, type CanvasImageOperationInput, type CanvasImageOperationMode } from './components/CanvasImageOperationDialog'
 import { CanvasImageEditDialog } from './components/CanvasImageEditDialog'
@@ -542,6 +543,21 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
   useEffect(() => { assetsOpenRef.current = assetsOpen }, [assetsOpen])
   useEffect(() => { helpOpenRef.current = helpOpen }, [helpOpen])
   const [minimapVisible, setMinimapVisible] = useState(false)
+  const [studioGrid, showGrid] = useState(true)
+  const [studioFlow, showFlow] = useState(true)
+  useEffect(() => {
+    setMinimapVisible(studioFlag('map', false))
+    showGrid(studioFlag('grid', true))
+    showFlow(studioFlag('motion', true))
+    const update = (event: Event) => {
+      const { key, enabled } = (event as CustomEvent).detail
+      if (key === 'grid') showGrid(enabled)
+      if (key === 'motion') showFlow(enabled)
+      if (key === 'map') setMinimapVisible(enabled)
+    }
+    window.addEventListener('studio-preference', update)
+    return () => window.removeEventListener('studio-preference', update)
+  }, [])
   const [organizeMode, setOrganizeMode] = useState<CanvasOrganizeMode>('horizontal')
   const [organizeOpen, setOrganizeOpen] = useState(false)
   const [layoutAnimating, setLayoutAnimating] = useState(false)
@@ -4808,6 +4824,7 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
 
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
+      if (document.querySelector('dialog.studio-finder[open], .studio-modal-layer')) return
       if (document.querySelector('dialog.lm-assets-v2[open], dialog.lm-branch-dialog[open], dialog.canvas-editor-manager[open], .fos-dialog[aria-label^="设置角色音色"]') || (event.target instanceof Element && event.target.closest('.lm-branch-tools input'))) return
       const dismissTransientUi = () => {
         setContextMenu(null)
@@ -5338,6 +5355,23 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
   }, [])
   const handleOpenLibrary = useCallback(() => setPickerOpen(true), [])
   const handleToolbarUpload = useCallback(() => mode==='canvas'?requestAsset({toolbar:true}):openUploadPicker(), [mode,openUploadPicker])
+  useEffect(() => {
+    const search = (event: Event) => {
+      const names: Record<string,string> = {image:'图片', video:'视频', audio:'音频', note:'分镜笔记', text:'文本',group:'分组',playlist:'播放列表'}
+      const detail = (event as CustomEvent<{items:StudioResult[]}>).detail
+      detail.items = nodesRef.current.map(({id,type,data})=>({
+        id, name:data.title || names[type || ''] || '未命名节点',kind:names[type || ''] || '其他',
+        text:[data.text,data.prompt].filter(Boolean).join(' '),
+        select:()=>{
+          if(!nodesRef.current.some(n=>n.id===id))return
+          setNodes(current=>current.map(n=>({...n,selected:n.id===id})))
+          fitCanvasView([id],{padding:0.6,maxZoom:1,duration:220})
+        },
+      }))
+    }
+    window.addEventListener('studio-node-search', search)
+    return ()=>window.removeEventListener('studio-node-search', search)
+  },[fitCanvasView,setNodes])
   const handleToggleMinimap = useCallback(() => setMinimapVisible((value) => !value), [])
   const handleZoomIn = useCallback(() => { void flow?.zoomIn({ duration: 120 }) }, [flow])
   const handleZoomOut = useCallback(() => { void flow?.zoomOut({ duration: 120 }) }, [flow])
@@ -5370,6 +5404,7 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
         data-canvas-hand={handTool ? "true" : undefined}
         data-canvas-mode={mode}
         data-canvas-history-open={historyNode ? 'true' : undefined}
+        data-studio-motion={studioFlow ? undefined : 'off'}
         data-canvas-minimap-open={minimapVisible ? 'true' : undefined}
         className={`nori-canvas-workspace${readOnly ? ' is-readonly' : ''}${productionSyncing ? ' is-syncing' : ''}${layoutAnimating ? ' is-layout-animating' : ''}${nodeDragging ? ' is-node-dragging' : ''}${agentOpen && !readOnly && mode === 'canvas' ? ' has-agent-panel' : ''}`}
         ref={wrapperRef}
@@ -5662,7 +5697,7 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
             {alignmentGuide || dragGuides.length ? <ViewportPortal>{(alignmentGuide ? [alignmentGuide] : dragGuides).map((guide) => <div key={guide.axis} aria-hidden="true" className={`nori-canvas-alignment-guide is-${guide.axis}`} style={guide.axis === 'x'
               ? { left: guide.coordinate, top: guide.start, height: guide.length }
               : { top: guide.coordinate, left: guide.start, width: guide.length }} />)}</ViewportPortal> : null}
-            <Background id="minor-grid" color="var(--workspace-grid-dot)" gap={21} size={2} />
+            {studioGrid && <Background id="minor-grid" color="var(--workspace-grid-dot)" gap={24} size={1.15} />}
             {mode === 'canvas' && !readOnly && <CanvasAgentGhostSlot feedback={agentFeedback} />}
             {projectionActive ? (
               <CanvasOverviewLayer

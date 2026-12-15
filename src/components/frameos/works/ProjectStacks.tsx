@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from '@/i18n/navigation'
+import { AppIcon } from '@/components/ui/icons'
 import { projectEntryHref } from '@/lib/projects/navigation'
 import { rememberProjectCreationMode } from '../FosShell'
 import type { WorkSummary, WorkProject } from './types'
@@ -113,6 +114,9 @@ export default function ProjectStacks({
     const item = byId.get(id)
     return item && !arch.includes(item.w.id) ? [item.p] : []
   })
+  const resume = recentList[0] ?? Array.from(byId.values()).filter(({ w }) => !arch.includes(w.id))
+    .reduce<WorkProject | undefined>((latest, { p }) => !latest || p.updatedAt > latest.updatedAt ? p : latest, undefined)
+  const parentWork = resume && byId.get(resume.id)?.w
   const archivedCount = items.filter((w) => arch.includes(w.id)).length
   const scroller = () => root.current?.closest('.fos-scroll')
   useEffect(() => {
@@ -276,6 +280,16 @@ export default function ProjectStacks({
           </>
         ) : (
           <>
+            {tab === 0 && resume && parentWork && <section className="studio-resume" aria-label="继续创作">
+              <img key={resume.id} alt="" src={resume.coverImageUrl || currentCover(parentWork)?.upload || '/images/workflow-styles/chinese-3d-anime.webp'} onError={event => { event.currentTarget.hidden = true }} />
+              <div>
+                <small><AppIcon name="history" />继续创作</small>
+                <h2>{parentWork.name}</h2>
+                <p>{resume.name}　/　{resume.creationMode === 'canvas' ? '无限画布' : resume.creationMode === 'batch_workflow' ? '视频工作流' : '作品工作台'}</p>
+                <Link className="studio-continue" href={{ pathname: projectEntryHref(resume.id, resume.creationMode) }} onClick={() => { record(resume.id); rememberProjectCreationMode(resume.id, resume.creationMode || 'workflow') }}><AppIcon name="play" />{resume.creationMode === 'canvas' ? '进入画布' : resume.creationMode === 'batch_workflow' ? '进入工作流' : '进入工作台'}</Link>
+                <button type="button" onClick={() => open(parentWork.id)}>查看项目 <AppIcon name="chevronRight" /></button>
+              </div>
+            </section>}
             <div className="ps-toolbar">
               <div className="ps-tabs">
                 {['全部项目', '最近访问', '已归档'].map((s, i) => (

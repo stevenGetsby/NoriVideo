@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 
-export type NoriThemePreference = 'dark' | 'light' | 'system'
+export type NoriThemePreference = 'dark' | 'orange' | 'light' | 'system'
 export type NoriResolvedTheme = 'dark' | 'light'
 
 type ThemeSwitchOrigin = { clientX: number; clientY: number; currentTarget: HTMLElement }
@@ -15,11 +15,11 @@ export function systemTheme(): NoriResolvedTheme {
 
 export function applyNoriTheme(preference: NoriThemePreference) {
   const root = document.documentElement
-  const resolved = preference === 'system' ? systemTheme() : preference
+  const resolved = preference === 'system' ? systemTheme() : preference === 'orange' ? 'dark' : preference
   if (root.dataset.noriThemePref !== preference) root.dataset.noriThemePref = preference
   if (root.dataset.noriTheme !== resolved) root.dataset.noriTheme = resolved
   document.cookie = `nori-theme=${preference}; Path=/; Max-Age=31536000; SameSite=Lax`
-  document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((meta) => { meta.content = resolved === 'light' ? '#f5f6fa' : '#0d0d0d' })
+  document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((meta) => { meta.content = resolved === 'light' ? '#f3f6fa' : preference === 'orange' ? '#151413' : '#11161e' })
 }
 
 export function useNoriTheme() {
@@ -29,7 +29,7 @@ export function useNoriTheme() {
     const root = document.documentElement
     const sync = () => {
       const pref = root.dataset.noriThemePref
-      setPreferenceState(pref === 'light' || pref === 'system' ? pref : 'dark')
+      setPreferenceState(pref === 'light' || pref === 'system' || pref === 'orange' ? pref : 'dark')
       setResolved(root.dataset.noriTheme === 'light' ? 'light' : 'dark')
     }
     const observer = new MutationObserver(sync)
@@ -43,7 +43,7 @@ export function useNoriTheme() {
   const setPreference = useCallback((next: NoriThemePreference, origin?: ThemeSwitchOrigin) => {
     const root = document.documentElement
     const sequence = ++themeSwitchSequence
-    const nextTheme = next === 'system' ? systemTheme() : next
+    const nextTheme = next === 'system' ? systemTheme() : next === 'orange' ? 'dark' : next
     const update = () => {
       if (sequence !== themeSwitchSequence) return
       applyNoriTheme(next)

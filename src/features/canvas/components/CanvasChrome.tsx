@@ -9,23 +9,6 @@ import type { Canvas, CanvasProjectOption, CanvasStoryNavigation } from '../type
 import { projectHref, projectLinkProps, toNavigationLinkHref } from '@/lib/projects/navigation'
 import { chapterHref } from '@/lib/interactive/routes'
 import { ViewportPopover } from '@/components/ui/viewport-popover'
-import { useNoriTheme } from '@/lib/theme/useNoriTheme'
-
-const CANVAS_THEMES = [
-  { value: 'light', label: '日间' },
-  { value: 'dark', label: '深色' },
-  { value: 'system', label: '跟随系统' },
-] as const
-
-const THEME_ICONS: Record<typeof CANVAS_THEMES[number]['value'], AppIconName> = {
-  light: 'sun',
-  dark: 'moon',
-  system: 'monitor',
-}
-
-function CanvasThemeIcon({ theme }: { theme: typeof CANVAS_THEMES[number]['value'] }) {
-  return <AppIcon name={THEME_ICONS[theme]} strokeWidth={1.7} aria-hidden="true" />
-}
 
 export type CanvasSaveState = 'idle' | 'pending' | 'saving' | 'saved' | 'conflict' | 'error' | 'offline' | 'recovery'
 
@@ -109,7 +92,6 @@ export const CanvasChrome = React.memo(function CanvasChrome({
   onSyncProduction: () => void
 }) {
   const canvasShell = useFosCanvasShell()
-  const { preference, setPreference } = useNoriTheme()
   const [menu, setMenu] = useState<'work' | 'project' | 'canvas' | null>(null)
   const [keyword, setKeyword] = useState('')
   const rootRef = useRef<HTMLDivElement>(null)
@@ -352,12 +334,6 @@ export const CanvasChrome = React.memo(function CanvasChrome({
               </button>
               <button type="button" className="nori-canvas-history-button" title="历史版本" onClick={() => { onOpenRevisions(); setMenu(null) }}><AppIcon name="history" /><span>历史</span></button>
               {readOnly ? <span className="nori-canvas-readonly-state" title="当前账号只有查看权限"><AppIcon name="lock" /><span>只读</span></span> : <SaveStatus state={saveState} onRetry={onRetrySave} />}
-            </div>
-            <div className="nori-canvas-theme-setting">
-              <span>外观</span>
-              <div className="nori-canvas-theme-switch" role="group" aria-label="画布外观">
-                {CANVAS_THEMES.map(({ value, label }) => <button type="button" key={value} title={label} aria-label={label} aria-pressed={preference === value} onClick={(event) => setPreference(value, event)}><CanvasThemeIcon theme={value} /></button>)}
-              </div>
             </div>
           </ViewportPopover>
         ) : null}

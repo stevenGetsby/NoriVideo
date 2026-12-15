@@ -24,6 +24,9 @@ import { useAccountBalance, type DailyBalanceUsage } from '@/hooks/common/useAcc
 import { SupportGroupQrCard, type SupportGroupQrInfo } from '@/components/billing/SupportGroupQrCard'
 import type { PointMode } from '@/lib/billing/point-mode'
 import { FeedbackModal, AccountModal, UpdatesToast } from './FosShellModals'
+import Gear from '@/components/ui/icons/ph/gear-six'
+import Bolt from '@/components/ui/icons/ph/lightning'
+import { StudioAvatar, StudioSearchTrigger } from './StudioControls'
 import { NoriThemeToggle } from '@/components/theme/NoriThemeToggle'
 import { FosCanvasShellContext } from './FosCanvasShellContext'
 import { FosSidebarResizer } from './FosSidebarResizer'
@@ -186,7 +189,7 @@ function BalancePill({ points, dailyUsage, isMember, pointMode, creditAvailable 
   return (
     <div ref={rootRef} className="relative">
       <button type="button" className="fos-credits" aria-label={`${unlimitedMember ? '我的积分（无限）' : '我的积分'} ${display(points)}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-        <span className="fos-cr-badge blue">◆</span>
+        <span className="fos-cr-badge blue"><Bolt /></span>
         <span className="fos-cr-label">{unlimitedMember ? '我的积分（无限）' : '我的积分'}</span>
         <span className={short ? 'text-[var(--fos-danger-text)]' : ''}>{display(points)}</span>
       </button>
@@ -222,7 +225,8 @@ function BalancePill({ points, dailyUsage, isMember, pointMode, creditAvailable 
             </div>
           ) : null}
           <div className="fos-bp-actions flex gap-2">
-            <Link href={{ pathname: '/service-records' }} role="menuitem" className="fos-btn fos-btn-ghost fos-btn-sm flex-1" onClick={() => setOpen(false)}>查看明细</Link>
+            <Link href={{ pathname: '/compute-ledger' }} role="menuitem" className="fos-btn fos-btn-ghost fos-btn-sm flex-1" onClick={() => setOpen(false)}>算力消耗账单</Link>
+            <Link href={{ pathname: '/service-records' }} role="menuitem" className="fos-btn fos-btn-ghost fos-btn-sm flex-1" onClick={() => setOpen(false)}>服务记录</Link>
             <Link href={{ pathname: '/billing' }} role="menuitem" className="fos-btn fos-btn-primary fos-btn-sm flex-1" onClick={() => setOpen(false)}>
               算力充值
             </Link>
@@ -275,7 +279,7 @@ function WorkspaceNavHeader({ collapsed, onToggle, projectNavigation }: {
   )
 }
 
-export function FosHeader({ canvasMode = false, navigation }: { canvasMode?: boolean; navigation?: ReactNode }) {
+export function FosHeader({ canvasMode = false, navigation, studio = false }: { canvasMode?: boolean; navigation?: ReactNode; studio?: boolean }) {
   const { data: session } = useSession()
   const { points, dailyUsage, isMember, pointMode, creditAvailable, inviteIssuerEnabled } = useAccountBalance()
   const [screencastCleanMode, setScreencastCleanMode] = useScreencastCleanMode()
@@ -351,7 +355,7 @@ export function FosHeader({ canvasMode = false, navigation }: { canvasMode?: boo
             ) : null}
           </>
         ) : null}
-        <NoriThemeToggle />
+        {studio && <StudioSearchTrigger canvas={canvasMode} />}
         <BalancePill
           points={points}
           dailyUsage={dailyUsage}
@@ -359,6 +363,8 @@ export function FosHeader({ canvasMode = false, navigation }: { canvasMode?: boo
           pointMode={pointMode}
           creditAvailable={creditAvailable}
         />
+        <NoriThemeToggle />
+        {studio && <button type="button" className="studio-gear" aria-label="个人设置" title="个人设置" onClick={() => window.dispatchEvent(new Event('studio-account'))}><Gear /></button>}
       </div>
     </div>
   )
@@ -523,6 +529,11 @@ function Sidebar({
     const p = params?.get('panel')
     return p === 'feedback' || p === 'account' ? p : null
   })()
+  useEffect(() => {
+    const showAccount = () => setModal('account')
+    window.addEventListener('studio-account',showAccount)
+    return () => window.removeEventListener('studio-account',showAccount)
+  }, [])
   const [modal, setModal] = useState<'feedback' | 'account' | null>(initialPanel)
   const [toast, setToast] = useState(false)
 
@@ -701,7 +712,7 @@ function Sidebar({
           ))}
           <div className="fos-user-card">
             <button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 text-left" onClick={() => setModal('account')}>
-              <span className="fos-user-avatar"><AppIcon name="user" className="h-4 w-4" /></span>
+              <span className="fos-user-avatar"><StudioAvatar /></span>
               <span className="fos-user-meta">
                 <span className="fos-user-name">{account}</span>
                 <span className="fos-user-role">{roleLabel}</span>
@@ -715,7 +726,7 @@ function Sidebar({
       </div>
 
       {!collapsed && modal === 'feedback' ? <FeedbackModal onClose={() => setModal(null)} /> : null}
-      {!collapsed && modal === 'account' ? (
+      {modal === 'account' ? (
         <AccountModal
           account={account}
           membershipTier={membershipTier}
@@ -885,7 +896,7 @@ export function FosShell({
         style={{ '--fos-sidebar-width': `${sidebarWidth}px` } as CSSProperties}
       >
         <FosTitlebar title={titlebarTitle} />
-        <FosHeader canvasMode={canvasShell} navigation={hideSidebar || canvasShell ? undefined : (
+        <FosHeader studio={!hideSidebar} canvasMode={canvasShell} navigation={hideSidebar || canvasShell ? undefined : (
           <WorkspaceNavHeader collapsed={sidebarCollapsed} onToggle={toggleSidebar} projectNavigation={projectNavigation} />
         )} />
         <div className="fos-content">
