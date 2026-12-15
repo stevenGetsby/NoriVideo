@@ -4,6 +4,7 @@ import type { CanvasGenerateRequest as Request } from './CanvasGenerator'
 import { apiFetch } from '@/lib/api-fetch'
 import { useAccountBalance } from '@/hooks/common/useAccountBalance'
 import { fetchAllFrameosMaterials } from '@/components/frameos/materials/fetch-all-materials'
+import { frameosAssetAliasesFromMetadata } from '@/lib/frameos/material-category'
 import { buildCanvasLibraryMentionAssets, type CanvasMentionAsset } from './canvas-mention-references'
 import { toCanvasDisplayImageUrl, toDisplayImageUrl } from '@/lib/media/image-url'
 import { buildQuoteParams, type CanvasGenerationModelOption as Model } from '../generation/generate-request-core'
@@ -130,6 +131,16 @@ function ReferenceShelf({ shelfOpen:open, setShelfOpen:setOpen, projectId, canva
     [refresh, reload] = useState(0),
     [status, setStatus] = useState('')
   const assets=useMemo(()=>library.filter(a=>scope==='all'||(scope==='here'?mounted.has(a.materialId||''):scope==='mine'?a.material?.personal:!a.material?.personal)).map(a=>({...a,name:mounted.get(a.materialId||'')||a.name})).sort((a,b)=>Number(mounted.has(b.materialId||''))-Number(mounted.has(a.materialId||''))),[library,scope,mounted])
+  const matches = useMemo(() => {
+    const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
+    const term = normalize(filter)
+    if (!term) return assets
+    const matchingNodes = new Set(nodes.filter(n => normalize(n.data.title || '').includes(term)).map(n => n.data.materialId))
+    return assets.filter(({ name, material }) => material && (matchingNodes.has(material.id) || [
+      name, material.title, material.voice?.title, material.metadata?.originalName,
+      ...frameosAssetAliasesFromMetadata(material.metadata),
+    ].some(value => typeof value === 'string' && normalize(value).includes(term))))
+  }, [assets, filter, nodes])
   useEffect(()=>{if(lastCategory){chooseCategory(lastCategory);search('');setScope('all');more(20)}},[assetRevision,lastCategory])
   useEffect(() => {
     if (!open) return
@@ -142,9 +153,9 @@ function ReferenceShelf({ shelfOpen:open, setShelfOpen:setOpen, projectId, canva
       .then((list) => {
         if (controller.signal.aborted) return
         setAssets(
-          buildCanvasLibraryMentionAssets(list, ['image']).filter(
-            (a) => !!a.category && Object.hasOwn(assetTypes,a.category),
-          ),
+          buildCanvasLibraryMentionAssets(list, ['image'])
+            .map(a => a.category === 'shot' ? { ...a, category: 'other' as const } : a)
+            .filter(a => !!a.category && Object.hasOwn(assetTypes, a.category)),
         )
         setStatus('')
       })
@@ -288,9 +299,7 @@ function ReferenceShelf({ shelfOpen:open, setShelfOpen:setOpen, projectId, canva
             ) : (
               (filter.trim() ? Object.keys(assetTypes) : [category]).map((k) => {
                 const query = filter.trim().toLowerCase()
-                const pool = assets.filter(a => a.category === k && (
-                  a.name.toLowerCase().includes(query) || a.material?.title?.toLowerCase().includes(query) || a.material?.voice?.title?.toLowerCase().includes(query)
-                ))
+                const pool = matches.filter(a => a.category === k)
                 const looks=new Map<string,typeof pool>()
                 const idsInScope=new Set(pool.map(a=>a.materialId))
                 const items=pool.filter(a=>{
@@ -298,7 +307,8 @@ function ReferenceShelf({ shelfOpen:open, setShelfOpen:setOpen, projectId, canva
                   if(query||!parent||!idsInScope.has(parent))return true
                   looks.set(parent,[...(looks.get(parent)||[]),a]);return false
                 }).slice(0,limit).flatMap(a=>expanded.includes(a.materialId||'')?[a,...(looks.get(a.materialId||'')||[])]:[a])
-                if(query&&!pool.length)return k==='character'&&!assets.some(a=>[a.name,a.material?.title,a.material?.voice?.title].some(t=>t?.toLowerCase().includes(query)))?<small key="none">暂无匹配素材</small>:null
+                if (query && !pool.length) return k === 'character' && !matches.length
+                  ? <small key="none">当前范围没有匹配素材。请检查来源筛选，或请原作者将图片和音色共享到当前项目。</small> : null
                 return (
                   <section key={k} data-category={k}>
                     {filter.trim() && (

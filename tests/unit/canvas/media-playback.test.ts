@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import {
   attachMediaPlayer,
   handOffMediaPlayback,
+  pauseOtherMedia,
   recallPlayback,
   rememberPlayback,
   syncMediaPlayers,
@@ -26,6 +27,18 @@ const SRC = 'https://assets.test/clip.mp4'
 describe('media playback handoff between the card and the enlarged preview', () => {
   beforeEach(() => {
     rememberPlayback(SRC, 0, false)
+  })
+
+  it('pauses every canvas player when the chapter player takes over', () => {
+    const a = fakeVideo({ time: 3, paused: false })
+    const b = fakeVideo({ time: 5, paused: false })
+    const detach = [attachMediaPlayer(SRC, a), attachMediaPlayer('/m/m_second', b)]
+    try {
+      pauseOtherMedia()
+      expect([a.paused, b.paused, a.currentTime, b.currentTime]).toEqual([true, true, 3, 5])
+    } finally {
+      detach.forEach(remove => remove())
+    }
   })
 
   it('remembers one position per media url and ignores invalid times', () => {

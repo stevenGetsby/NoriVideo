@@ -6,7 +6,8 @@ import { MediaImage } from '@/components/media/MediaImage'
 import { ArrowRight, Clapperboard, RotateCcw, X } from '@/components/ui/icons'
 import type { ResolvedSequenceSegment } from '@/lib/interactive/sequence'
 import type { StoryAspectRatio } from '@/lib/interactive/types'
-import { toDisplayImageUrl } from '@/lib/media/image-url'
+import { toDisplayImageUrl, toPlayableVideoUrl } from '@/lib/media/image-url'
+import { retryVideoProxy } from '@/lib/media/retry-video-proxy'
 
 const display = (url: string | null | undefined) => (url ? toDisplayImageUrl(url) || url : null)
 const IMAGE_HOLD_MS = 3_200
@@ -78,7 +79,8 @@ export function SequencePreview({ items, title, aspectRatio, onClose }: {
               <video
                 key={`${current?.segment.id}:${media.url}`}
                 className="nori-player-media"
-                src={display(media.url) ?? undefined}
+                src={toPlayableVideoUrl(media.url) ?? undefined}
+                onError={event => { retryVideoProxy(event.currentTarget) }}
                 poster={poster ?? undefined}
                 autoPlay
                 controls
