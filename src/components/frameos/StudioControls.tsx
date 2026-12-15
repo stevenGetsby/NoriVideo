@@ -2,6 +2,7 @@
 
 import { useSession } from 'next-auth/react'
 import { useEffect, useRef, useState } from 'react'
+import { AppIcon } from '@/components/ui/icons'
 import Search from '@/components/ui/icons/ph/magnifying-glass'
 import Close from '@/components/ui/icons/ph/x'
 import { useNoriTheme } from '@/lib/theme/useNoriTheme'
@@ -119,12 +120,13 @@ export function StudioSearchTrigger({ canvas }: { canvas: boolean }) {
         detail.items ??
           Array.from(
             document.querySelectorAll<HTMLElement>(
-              '.fos-sidebar .fos-nav-item[href],.ps-grid .ps-open,.works-project-main[href]',
+              '.fos-sidebar .fos-nav-item[href],.ps-grid .ps-open,.works-project-main[href],.sg-card',
             ),
           ).map((el, i) => ({
             id: String(i),
             name: el.querySelector('strong,h3')?.textContent || el.textContent?.trim() || '',
-            kind: el.closest('.fos-sidebar') ? '页面' : '项目',
+            kind: el.closest('.fos-sidebar') ? '工作空间' : el.closest<HTMLElement>('.studio-gallery')?.dataset.kind || '项目',
+            text: el.dataset.search,
             select: () => el.click(),
           })),
       )
@@ -170,13 +172,10 @@ function Finder({ items, canvas, close }: { items: StudioResult[]; canvas: boole
     [content, byContent] = useState(false),
     [index, move] = useState(0),
     [kind, filter] = useState('')
-  const needle = query.trim().toLowerCase()
-  const results = items
-    .filter(
-      (x) =>
-        (!kind || x.kind === kind) && (!needle || (content ? x.text : x.name)?.toLowerCase().includes(needle)),
-    )
-    .slice(0, 100)
+  const normalize = (value: string) => value.normalize('NFKC').replace(/\s/g,'').toLowerCase()
+  const needle = normalize(query)
+  const results = items.filter(x => (!kind || x.kind === kind) && (!needle || normalize(canvas ? (content ? x.text || '' : x.name) : [x.name,x.text].join(' ')).includes(needle)))
+  if (!canvas) results.sort((a,b) => Number(a.kind==='工作空间') - Number(b.kind==='工作空间') || a.kind.localeCompare(b.kind))
   useEffect(() => {
     const el = dialog.current!
     el.showModal()
@@ -193,7 +192,7 @@ function Finder({ items, canvas, close }: { items: StudioResult[]; canvas: boole
   }
   return (
     <dialog
-      className="studio-finder"
+      className={`studio-finder${canvas ? '' : ' sg-finder'}`}
       ref={dialog}
       aria-label="搜索"
       onCancel={close}
@@ -212,6 +211,7 @@ function Finder({ items, canvas, close }: { items: StudioResult[]; canvas: boole
         }
       }}
     >
+      {!canvas && <header><strong>搜索页面与项目</strong><button type="button" aria-label="关闭搜索" onClick={close}><Close /></button></header>}
       <header>
         <Search />
         <input
@@ -222,9 +222,7 @@ function Finder({ items, canvas, close }: { items: StudioResult[]; canvas: boole
             move(0)
           }}
         />
-        <button type="button" aria-label="关闭搜索" onClick={close}>
-          <Close />
-        </button>
+        {canvas ? <button type="button" aria-label="关闭搜索" onClick={close}><Close /></button> : <kbd>Esc</kbd>}
       </header>
       <nav>
         {canvas &&
@@ -256,7 +254,7 @@ function Finder({ items, canvas, close }: { items: StudioResult[]; canvas: boole
         </select>
       </nav>
       <section>
-        {results.map((x, i) => (
+        {results.map((x, i) => canvas ? (
           <button type="button" key={x.id} aria-current={index === i} onClick={() => pick(x)}>
             <small>{x.kind}</small>
             <span>
@@ -264,7 +262,12 @@ function Finder({ items, canvas, close }: { items: StudioResult[]; canvas: boole
               {content && <small>{x.text?.slice(0, 125)}</small>}
             </span>
           </button>
-        ))}
+        ) : [
+          results[i-1]?.kind !== x.kind && <h3 key={`group-${x.kind}`}>{x.kind}</h3>,
+          <button type="button" key={x.id} title={[x.text,x.name].filter(Boolean).join(' / ')} aria-current={index===i} onClick={()=>pick(x)}>
+            <AppIcon name={x.kind==='工作空间'?'arrowRight':x.kind==='工作流'?'clapperboard':'folderOpen'}/><span>{x.name}</span>
+          </button>,
+        ])}
         {!results.length && <p>没有匹配结果</p>}
       </section>
       <footer>↑ ↓ 选择　 Enter 定位　 Esc 关闭</footer>
