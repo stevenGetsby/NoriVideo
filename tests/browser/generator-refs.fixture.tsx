@@ -4,6 +4,7 @@ import { ReactFlow, ReactFlowProvider } from '@xyflow/react'
 import { CanvasGenerator } from '../../src/features/canvas/components/CanvasGenerator'
 import { CanvasNodeVideo } from '../../src/features/canvas/nodes/CanvasNodeVideo'
 import type { CanvasFlowNode } from '../../src/features/canvas/editor-types'
+import type { ShotVoices } from '../../src/features/canvas/shot-voices'
 import '@xyflow/react/dist/style.css'
 import '../../src/features/canvas/canvas.css'
 
@@ -52,6 +53,7 @@ function Fixture() {
   const [added, setAdded] = useState<string>('none')
   const [refreshed, setRefreshed] = useState(false)
   const [voiceDetached, setVoiceDetached] = useState(false)
+  const [shotVoices, setShotVoices] = useState<ShotVoices | undefined>(undefined)
   const [toggleCalls, setToggleCalls] = useState<string[]>([])
   const referenceImage = node('img-1', 'image', {
     title: '苏晚卿',
@@ -71,6 +73,7 @@ function Fixture() {
     mediaType,
     prompt: params.get('refresh') ? '正在编辑的草稿' : '',
     progress: refreshed ? 68 : 45,
+    shotVoices,
     generation: {
       inputMode,
       parameters: superresolve ? { superresolveTarget: superresolve } : undefined,
@@ -102,7 +105,7 @@ function Fixture() {
             onFocus={() => undefined}
             onAddReferences={(request) => setAdded(JSON.stringify(request))}
             onSelectLibraryMaterial={() => null}
-            onToggleReferenceVoice={withVoiceToggle ? (nodeId) => { setToggleCalls((current) => [...current, nodeId]); setVoiceDetached((current) => !current) } : undefined}
+            onToggleReferenceVoice={withVoiceToggle ? (nextVoices) => { setToggleCalls((current) => [...current, ...Object.keys(nextVoices.overrides || {})]); setShotVoices(nextVoices); setVoiceDetached((current) => !current) } : undefined}
             injectedReferenceNodeIds={[]}
             panelWidth={420}
             onPanelWidthChange={() => undefined}

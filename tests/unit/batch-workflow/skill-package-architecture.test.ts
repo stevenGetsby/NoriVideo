@@ -228,7 +228,7 @@ describe('Standard Agent Skill package architecture (SKILL.md + scripts + refere
     const invokeMock = vi.fn(async (messages, tools) => {
       callNum += 1
       if (callNum === 1) {
-        expect(tools?.map((t) => t.function.name)).toEqual([
+        expect(tools?.map((t: { function: { name: string } }) => t.function.name)).toEqual([
           'list_skill_files',
           'read_skill_file',
           'run_skill_script',
