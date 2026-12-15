@@ -199,54 +199,52 @@ html body .fos-app .fos-balance-pop {
 .fos-app .fos-bp-actions {
   flex-wrap: wrap;
 }
+@container wfstudio (max-width: 1100px) {
+  .wf-studio .wf-topbar.is-simple { gap: 10px; padding-inline: 12px; }
+  .wf-studio .wf-ribbon.is-compact .wf-stage-connector { flex-basis: 10px; min-width: 10px; margin-inline: 2px; }
+}
+@container wfstudio (max-width: 930px) {
+  .wf-studio .wf-topbar.is-simple { flex-wrap: wrap; height: auto; padding-block: 7px; row-gap: 4px; }
+  .wf-studio .wf-topbar.is-simple .wf-ribbon.is-compact { order: 3; flex: 1 0 100%; }
+  .wf-studio .wf-topbar.is-simple .wf-topbar-actions { margin-left: auto; max-width: 100%; flex-wrap: wrap; }
+}
 .fos-app .fos-bp-actions a {
   white-space: nowrap;
 }
-html body .studio-palette.nori-theme-toggle {
-  display: inline-flex !important;
-  align-items: center;
+.lanmiao-wordmark {
+  display: inline-block;
+  width: 106px;
+  aspect-ratio: 191 / 36;
+  flex: 0 1 auto;
+  min-width: 0;
+  background: currentColor;
+  mask: url('../components/brand/lanmiao-wordmark.svg') center / contain no-repeat;
+}
+.fos-sidebar-header .fos-logo {
+  flex: 1 1 auto;
   justify-content: center;
-  gap: 2px;
-  width: auto;
-  height: 24px;
-  padding: 0 7px;
-  flex: none;
-  border-radius: 0;
-  border: solid var(--workspace-border);
-  border-width: 0 1px;
-  background: none;
-  box-shadow: none;
+  color: var(--workspace-text);
 }
-html body .studio-palette.nori-theme-toggle button.nori-theme-toggle-btn {
-  display: grid !important;
-  place-items: center;
-  border: 0 !important;
-  background: transparent !important;
-  min-width: 23px;
-  width: 23px;
-  height: 27px;
-  padding: 0;
-  box-shadow: none !important;
+.canvas-workspace-brand .lanmiao-wordmark { width: 85px; }
+html body .studio-day-night.nori-theme-toggle {
+  border-radius: 999px;
+  padding: 3px;
   flex: none;
 }
-.studio-palette button > span {
-  display: block;
-  width: 14px;
-  height: 14px;
-  background: #559aff;
-  border-radius: 50%;
-  border: 1px solid #0001;
+html body .studio-day-night .nori-theme-toggle-btn {
+  border-radius: 999px;
+  min-width: 28px;
 }
-.studio-palette button[data-theme-mode='orange'] > span {
-  background: #ff7629;
+@media (max-width: 900px) {
+  .studio-day-night .nori-theme-toggle-label { display: none; }
 }
-.studio-palette button[data-theme-mode='light'] > span {
-  background: #fff;
-  border-color: #c6cfde;
-}
-.studio-palette button[aria-pressed='true'] > span {
-  outline: 1px solid var(--workspace-muted);
-  outline-offset: 3px;
+@media (min-width: 901px) {
+  .fos-app[data-workspace-page='batchWorkflow'] .fos-content > .fos-main {
+    margin: 6px 15px 15px;
+    border: 1px solid var(--workspace-border);
+    border-radius: 18px;
+    overflow: hidden;
+  }
 }
 .studio-gear,
 .studio-search-trigger {
@@ -440,7 +438,7 @@ dialog.canvas-editor-manager::backdrop {
   }
   html body .fos-workspace-shell:not(.is-canvas-shell) .fos-sidebar-header {
     padding: 0 12px;
-    min-width: 160px;
+    min-width: 176px;
     border-radius: 16px;
     border: 1px solid var(--workspace-border);
     background: var(--workspace-surface);
@@ -487,7 +485,7 @@ dialog.canvas-editor-manager::backdrop {
     text-overflow: ellipsis;
     overflow: hidden;
   }
-  .fos-workspace-shell .studio-palette.nori-theme-toggle {
+  .fos-workspace-shell .studio-day-night.nori-theme-toggle {
     padding-inline: 2px;
   }
   html body .fos-app .fos-balance-pop {

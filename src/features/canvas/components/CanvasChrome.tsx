@@ -179,7 +179,7 @@ export const CanvasChrome = React.memo(function CanvasChrome({
           title={story ? '返回影游总览' : activeWorkId ? `返回项目：${activeWorkName}` : '返回我的项目'}
           data-testid="canvas-parent-back"
         ><AppIcon name="chevronLeft" /></Link>
-        {!story ? <span className="canvas-workspace-brand"><NoriBrandMark size={23} alt="" /><b>LanmiaoTV</b></span> : null}
+        {!story ? <span className="canvas-workspace-brand"><NoriBrandMark size={23} alt="" /><b className="lanmiao-wordmark" role="img" aria-label="LanMiaoTV" /></span> : null}
         {canvasShell.enabled && !canvasShell.sidebarCollapsed ? (
             <button
               type="button"
