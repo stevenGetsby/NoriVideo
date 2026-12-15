@@ -51,7 +51,7 @@ import SendArrow from '@/components/ui/icons/ph/arrow-up-right'
 import Sound from '@/components/ui/icons/ph/speaker-high'
 import Muted from '@/components/ui/icons/ph/speaker-x'
 import Magnify from '@/components/ui/icons/ph/magnifying-glass-plus'
-import { PrefixButton, VoiceMenu, type CommandSlot } from './StudioEditorTools'
+import { PrefixButton, PrefixPreview, VoiceMenu, type CommandSlot } from './StudioEditorTools'
 import { apiFetch } from '@/lib/api-fetch'
 import { readApiErrorMessage } from '@/lib/api/read-error-message'
 import { toDisplayImageUrl, toPlayableVideoUrl, toVideoPosterUrl } from '@/lib/media/image-url'
@@ -604,6 +604,7 @@ export const CanvasGenerator = memo(function CanvasGenerator({
   onGlobalStylePromptChange,
   onToggleVideoPrefix,
   videoPrefixNodeId,
+  videoPrefixLoading,
   videoPrefixSourceTitle,
   videoPrefixPrompt,
   onVideoPrefixPromptChange,
@@ -640,6 +641,7 @@ export const CanvasGenerator = memo(function CanvasGenerator({
   onGlobalStylePromptChange?: (value: string) => void
   onToggleVideoPrefix?: (id: string, enabled: boolean) => void
   videoPrefixNodeId?: string | null
+  videoPrefixLoading?: boolean
   videoPrefixSourceTitle?: string
   videoPrefixPrompt?: string
   onVideoPrefixPromptChange?: (value: string) => void
@@ -2045,7 +2047,7 @@ export const CanvasGenerator = memo(function CanvasGenerator({
       .filter(Boolean)
       .join('\n\n')
     const cleanPrompt = type === 'video' ? videoText.prompt : prompt.trim() || upstreamText
-    if (!cleanPrompt) { setError('请输入提示词，或连接一个文本节点。'); return }
+    if (!cleanPrompt) { setError(type === 'video' && videoPrefixPrompt?.trim() ? '前置词已设置，请填写本镜正文或连接正文文本节点。' : '请输入提示词，或连接一个文本节点。'); return }
     if (!modelKey) { setError('暂无可用生成模型，请先在服务配置中接入。'); return }
     if (currentModel?.raw?.available === false) { setError(currentModel.raw.unavailableReason || '3D 模型服务尚未配置。'); return }
     if (superresolveResolutionError) { setError(superresolveResolutionError); return }
@@ -2345,7 +2347,7 @@ export const CanvasGenerator = memo(function CanvasGenerator({
             <button type="button" className="studio-command" title={`本次发送 ${referenceNodeIds.length} 项 · 已暂停 ${editorRows.filter(row=>!editorActiveIds.has(row.id)).length} 项`} onClick={()=>openReferenceDialog('manage')}><Chain/>管理引用 {editorRows.length + videoText.text.length}</button>
             <button type="button" className="studio-command" onClick={()=>openReferenceDialog('payload')}><Inspect/>查看传参</button>
           </>}
-          {type==='video' && onToggleVideoPrefix && onVideoPrefixPromptChange && <PrefixButton key={node.id+':'+videoPrefixNodeId} value={videoPrefixPrompt||''} source={videoPrefixNodeId ? videoPrefixSourceTitle : undefined} save={onVideoPrefixPromptChange}/>}
+          {type==='video' && !videoPrefixLoading && onToggleVideoPrefix && onVideoPrefixPromptChange && <PrefixButton key={node.id+':'+videoPrefixNodeId} value={videoPrefixPrompt||''} source={videoPrefixNodeId ? videoPrefixSourceTitle : undefined} save={onVideoPrefixPromptChange}/>}
           {fullscreen ? <button type="button" className="nori-canvas-generator-back" title="返回画布" onClick={() => { persistDraft(); setFullscreen(false) }}><ArrowLeft /><span>返回画布</span></button> : null}
           {type !== 'text' && !slot ? <button type="button" aria-label="替换当前节点内容" title="替换当前节点内容" onClick={() => { persistDraft(); onReplace() }}><Upload /></button> : null}
           <button type="button" aria-label={fullscreen ? '返回画布' : '展开大编辑器'} title={fullscreen ? '返回画布' : '展开大编辑器'} onClick={() => { persistDraft(); setFullscreen((value) => !value) }}>{fullscreen ? <Shrink /> : <Expand />}</button>
@@ -2354,6 +2356,10 @@ export const CanvasGenerator = memo(function CanvasGenerator({
       </div>
 
       <div className="nori-canvas-generator-content">
+      {type === 'video' && onToggleVideoPrefix && (
+        videoPrefixLoading ? <small role="status">正在读取统一前置词…</small> :
+        <PrefixPreview value={videoPrefixPrompt} hasBody={Boolean(videoText.prompt)} inspect={() => openReferenceDialog('payload')} />
+      )}
       {textReferences}
       {type === 'image' || type === 'video' || type === 'audio' ? (
         <div className="nori-canvas-generator-refs">
