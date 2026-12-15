@@ -6,6 +6,9 @@ import { useSearchParams } from 'next/navigation'
 import { Link, useRouter } from '@/i18n/navigation'
 import { AppIcon } from '@/components/ui/icons'
 import { StudioGallery, type GalleryEntry } from './StudioGallery'
+import { apiFetch } from '@/lib/api-fetch'
+import { readApiErrorMessage } from '@/lib/api/read-error-message'
+import { notifyProjectChanged } from '@/lib/projects/change-client'
 import { canEditInfiniteCanvas } from '@/features/canvas/permissions'
 import { CanvasWorkspace } from '@/features/canvas/CanvasWorkspace'
 import type { CanvasProjectOption, CanvasWorkOption } from '@/features/canvas/types'
@@ -88,6 +91,14 @@ function CanvasProjectChooser({
   return (
     <StudioGallery title="无限画布" noun="画布" loading={loading} entries={error ? [] : directProjects}
       onOpen={onSelect}
+      mutate={async (id, name) => {
+        const response = await apiFetch(`/api/projects/${encodeURIComponent(id)}`, name === null ? { method: 'DELETE' } : {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
+        })
+        if (!response.ok) throw new Error(await readApiErrorMessage(response, name === null ? '删除作品失败' : '重命名作品失败'))
+        notifyProjectChanged(id)
+        onRetry()
+      }}
       actions={<Link href={{pathname:'/projects'}}>管理项目</Link>}
       empty={error ? <p role="alert">{error}</p> : !works.length ? <section>
         <strong>{canCreateProjects ? '暂无可用项目' : '暂无已分配作品'}</strong>
@@ -184,6 +195,8 @@ export function FosCanvasHubClient({
             workName: work.virtual ? '未归属项目' : work.name,
             group: work.virtual ? '未归属项目' : work.name,
             createdById: project.createdById,
+            canRename: project.canManage && (project.canDelete || work.canManage),
+            canDelete: project.canDelete,
             updatedAt: project.updatedAt,
             fallbackUrl: work.sharedCoverUrl,
             coverImageUrl: project.coverImageUrl ?? null,

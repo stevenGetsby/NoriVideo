@@ -327,7 +327,7 @@ function ProjectCard({
               <button type="button" role="menuitem" className="fos-menu-item" onClick={() => actions.edit(project)}><AppIcon name="settingsHex" />编辑作品</button>
               {coverImageUrl && setMainCover ? <button type="button" role="menuitem" className="fos-menu-item" onClick={() => { setMainCover(work, project); onToggleMenu() }}><AppIcon name="image" />{work.canManage && work.sharedCoversEnabled ? '设为项目封面（成员可见）' : '设为项目封面（本机）'}</button> : null}
               {canManage ? <button type="button" role="menuitem" className="fos-menu-item" data-testid="project-card-cover-action" onClick={() => actions.cover(project)}><AppIcon name="image" />{coverImageUrl ? '更换封面' : '设置封面'}</button> : null}
-              {canManage ? <button type="button" role="menuitem" className="fos-menu-item" onClick={() => actions.rename(project)}><AppIcon name="edit" />重命名</button> : null}
+              {canManage && (project.canDelete || work.canManage) ? <button type="button" role="menuitem" className="fos-menu-item" onClick={() => actions.rename(project)}><AppIcon name="edit" />重命名</button> : null}
               {canMembers ? <button type="button" role="menuitem" className="fos-menu-item" onClick={() => actions.members(project)}><AppIcon name="usersRound" />设置协作者</button> : null}
               {canMove ? <button type="button" role="menuitem" className="fos-menu-item" onClick={() => actions.move(project, work)}><AppIcon name="arrowRight" />移动到项目</button> : null}
               {isBatchWorkflow ? (

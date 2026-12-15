@@ -3,6 +3,8 @@
 import './batch-workflow.css'
 import { workflowErrorText } from '@/lib/batch-workflow/workflow-error-text'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useSession } from 'next-auth/react'
+import { viewerEntryPermissions } from '@/lib/permissions/gallery-entry'
 import { useSearchParams } from 'next/navigation'
 import { Link, useRouter } from '@/i18n/navigation'
 import { FosShell, rememberProjectCreationMode, type FosProjectNavigation } from '@/components/frameos/FosShell'
@@ -535,13 +537,16 @@ export function BatchWorkflowClient({
 }) {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const bootstrapCacheKey = `${canManageSkills ? 'admin' : 'user'}:${projectId || '__standalone__'}`
+  const { data: viewerSession } = useSession()
+  const viewer = viewerSession?.user
+  const bootstrapCacheKey = `${viewer?.id || 'loading'}:${canManageSkills ? 'admin' : 'user'}:${projectId || '__standalone__'}`
   const initialBootstrap = WORKFLOW_BOOTSTRAP_CACHE.get(bootstrapCacheKey) ?? null
 
   const [projectName, setProjectName] = useState(initialBootstrap?.projectName ?? '')
   const [parentWorkId, setParentWorkId] = useState<string | null>(initialBootstrap?.parentWorkId ?? null)
   const [parentWorkName, setParentWorkName] = useState(initialBootstrap?.parentWorkName ?? '')
   const [canDeleteProject, setCanDeleteProject] = useState(initialBootstrap?.canDeleteProject ?? false)
+  const canRenameProject = canDeleteProject || viewer?.projectLeader === true
   const [projectLoadError, setProjectLoadError] = useState<string | null>(null)
   const [deletingProject, setDeletingProject] = useState(false)
   const [renamingProject, setRenamingProject] = useState(false)
@@ -2874,9 +2879,10 @@ export function BatchWorkflowClient({
     }
   }, [flushDirtyDraftBeforeSwitch, loadRunDetail, notify])
 
-  const handleDeleteRun = useCallback(async (run: BatchRunDTO) => {
+  const handleDeleteRun = useCallback(async (run: BatchRunDTO, confirmed = false) => {
+    if (!viewerEntryPermissions(viewer, run.createdById).canDelete) throw new Error('当前账号无权删除此批次。')
     const isLastRunInProject = Boolean(projectId && runs.length <= 1)
-    const ok = await confirmAction({
+    const ok = confirmed || await confirmAction({
       title: `删除工作流批次「${run.title}」？`,
       message: isLastRunInProject
         ? '将移除此批次下的全部中间产出记录（作品本身仍保留在项目中；已同步到资产库和画布的素材不受影响）。'
@@ -2887,10 +2893,6 @@ export function BatchWorkflowClient({
     if (!ok) return
     try {
       const deletingActiveRun = run.id === activeRunRef.current?.id || run.id === selectedRunId
-      // Do NOT flush dirty draft into the run being deleted (could fail on revision conflict and block deletion).
-      if (deletingActiveRun) {
-        activeStageDirtyRef.current = false
-      }
       const response = await apiFetch(`/api/batch-workflow/runs/${encodeURIComponent(run.id)}`, {
         method: 'DELETE',
       })
@@ -2907,17 +2909,34 @@ export function BatchWorkflowClient({
         setSelectedRunId(nextId)
         setTrialState(null)
         setTrialViewMode('original')
-        if (nextId) await loadRunDetail(nextId)
-        else {
-          setActiveRun(null)
-          setSelectedItemId(null)
-        }
+        setActiveRun(null)
+        setSelectedItemId(null)
+        if (nextId) await loadRunDetail(nextId).catch(() => notify('批次已删除，请刷新加载其他批次。', 'info'))
       }
       notify(`已删除批次「${run.title}」`, 'info')
     } catch (err) {
+      if (confirmed) throw err
       notify(err instanceof Error ? err.message : '删除批次失败', 'error')
     }
-  }, [loadRunDetail, notify, projectId, runs, selectedRunId])
+  }, [loadRunDetail, notify, projectId, runs, selectedRunId, viewer])
+
+  async function manageGalleryRun(id: string, name: string | null) {
+    const run = runs.find((item) => item.id === id)
+    if (!run) throw new Error('该批次已不存在，请刷新。')
+    if (name === null) return handleDeleteRun(run, true)
+    const response = await apiFetch(`/api/batch-workflow/runs/${encodeURIComponent(id)}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: name }),
+    })
+    if (!response.ok) throw await readWorkflowMutationError(response, '重命名批次失败')
+    const { run: updated } = await response.json() as { run: BatchRunDTO }
+    mutationSeqRef.current += 1
+    const patch = { title: updated.title, updatedAt: updated.updatedAt }
+    setRuns(prev => prev.map(item => item.id === id ? { ...item, ...patch } : item))
+    if (activeRunRef.current?.id === id) {
+      activeRunRef.current = { ...activeRunRef.current, ...patch }
+      setActiveRun(activeRunRef.current)
+    }
+  }
 
   const handleRenameProject = useCallback(async () => {
     if (!projectId || renamingProject) return
@@ -4156,7 +4175,7 @@ export function BatchWorkflowClient({
     if (activeRun) push({ kind: 'item', id: 'refresh', label: '刷新', disabled: loadingRun, onSelect: () => { void loadRunDetail(activeRun.id) } })
     const accountEntries: WorkflowMoreMenuEntry[] = []
     if (projectId && !projectLoadError) {
-      accountEntries.push({ kind: 'item', id: 'rename', label: '重命名', disabled: renamingProject, onSelect: () => { void handleRenameProject() } })
+      if (canRenameProject) accountEntries.push({ kind: 'item', id: 'rename', label: '重命名', disabled: renamingProject, onSelect: () => { void handleRenameProject() } })
       accountEntries.push({ kind: 'item', id: 'work', label: parentWorkName ? `返回「${parentWorkName}」` : '返回我的项目', href: returnToProjectHref })
       if (canDeleteProject) accountEntries.push({ kind: 'item', id: 'delete', label: '删除作品', danger: true, disabled: deletingProject, onSelect: () => { void handleDeleteProject() } })
     } else if (!projectId && activeRun?.projectId) {
@@ -4189,9 +4208,11 @@ export function BatchWorkflowClient({
       projectNavigation={projectNavigation}
     >
       {galleryVisible && <StudioGallery title="视频工作流" noun="工作流" loading={loadingInitial}
+        mutate={manageGalleryRun}
         entries={runs.map(run => {
           const project = projectOptionById.get(run.projectId)
           return {
+            ...viewerEntryPermissions(viewer, run.createdById),
             id: run.id, name: run.title || project?.name || '未命名工作流',
             group: [project?.workName, project?.name].filter(Boolean).join(' / '),
             updatedAt: run.updatedAt, createdById: run.createdById, coverImageUrl: project?.coverImageUrl,
@@ -5260,7 +5281,7 @@ export function BatchWorkflowClient({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="wf-popover-item-title truncate">
-                        {meta ? meta.name : run.title}
+                        {run.title || meta?.name}
                       </div>
                       <div className="wf-popover-item-desc wf-num truncate">
                         {meta?.workName ? `${meta.workName} · ` : ''}
@@ -5282,7 +5303,7 @@ export function BatchWorkflowClient({
                         <AppIcon name="arrowRight" className="h-3.5 w-3.5" />
                       </Link>
                     ) : null}
-                    <button
+                    {viewerEntryPermissions(viewer, run.createdById).canDelete && <button
                       type="button"
                       className="wf-btn wf-btn-ghost wf-btn-icon wf-btn-sm shrink-0"
                       aria-label={`删除批次 ${run.title}`}
@@ -5293,7 +5314,7 @@ export function BatchWorkflowClient({
                       }}
                     >
                       <AppIcon name="trash" className="h-3.5 w-3.5" />
-                    </button>
+                    </button>}
                   </div>
                 )
               })
@@ -5316,7 +5337,7 @@ export function BatchWorkflowClient({
             <span className="truncate">{projectName || '当前作品'}</span>
           </div>
           <div className="wf-popover-body">
-            <button
+            {canRenameProject && <button
               type="button"
               className="wf-popover-item"
               disabled={renamingProject}
@@ -5324,7 +5345,7 @@ export function BatchWorkflowClient({
             >
               <AppIcon name="edit" className="h-3.5 w-3.5 shrink-0" />
               <span className="wf-popover-item-title">重命名作品</span>
-            </button>
+            </button>}
             <Link
               href={{ pathname: projectCanvasHref(projectId) }}
               className="wf-popover-item"
