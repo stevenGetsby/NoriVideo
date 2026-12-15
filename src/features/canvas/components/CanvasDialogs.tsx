@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useId, useRef, useState } from 'react'
-import { AlertTriangle, Check, Clock3, Copy, History, LoaderCircle, RefreshCw, Server, X } from '@/components/ui/icons'
+import { apiFetch } from '@/lib/api-fetch'
+import { AlertTriangle, Check, ChevronDown, Clock3, Copy, History, LoaderCircle, RefreshCw, Server, X } from '@/components/ui/icons'
 import { generationFailure } from '@/lib/errors/generation-failure'
 import { MediaImage } from '@/components/media/MediaImage'
 import { retryVideoProxy } from '@/lib/media/retry-video-proxy'
@@ -102,6 +103,34 @@ export function canvasHistorySourceLabel(item: CanvasGenerationHistoryItem) {
   return '画布版本'
 }
 
+function useHistoryModelName(projectId: string | undefined, key?: string | null) {
+  const [names, setNames] = useState<Record<string, string>>({})
+  const enabled = Boolean(key && projectId)
+  useEffect(() => {
+    if (!enabled || !projectId) return
+    const controller = new AbortController()
+    void apiFetch(`/api/frameos/generation-config?projectId=${encodeURIComponent(projectId)}`, { signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) return
+        const config = await response.json()
+        const labels: Record<string, string> = {}
+        for (const list of [config.videoModels, config.imageModels, config.textModels, config.audioModels, config.model3dModels]) {
+          for (const model of list || []) labels[model.modelKey] = model.name
+        }
+        Object.assign(labels, config.modelDisplayNames)
+        for (const [alias, target] of Object.entries(config.modelAliases || {})) {
+          if (typeof target === 'string' && labels[target]) labels[alias] ||= labels[target]
+        }
+        if (!controller.signal.aborted) setNames(labels)
+      }).catch(() => { /* History is still usable when model configuration is unavailable. */ })
+    return () => controller.abort()
+  }, [enabled, projectId])
+  if (!key) return null
+  const label = names[key]
+  if (typeof label === 'string' && label.trim() && !label.includes('::')) return label
+  return key.startsWith('team::') ? '团队模型' : key.includes('::') ? '历史模型' : key
+}
+
 function historyParameterSummary(item: CanvasGenerationHistoryItem) {
   const parameters = item.parameters || {}
   const labels: Record<string, string> = {
@@ -182,6 +211,8 @@ export function CanvasHistoryDialog({ compare = false, node, projectId, canvasId
   const peers = history.filter(entry=>entry.id!==item?.id && entry.status==='ready')
   const peer = compare ? peers.find(entry=>entry.id===peerId) || peers[0] : undefined
   const itemId = item?.id
+  const modelName = useHistoryModelName(projectId, item?.modelKey)
+  const [expandedId, setExpandedId] = useState<string | null>(null)
   const needsDetail = fetchHistory && item?.references === undefined && Boolean(itemId)
   const detailsLoaded = useRef(new Set<string>())
   const current = item && isCanvasHistoryItemCurrent(item, node.data, mediaType)
@@ -279,12 +310,15 @@ export function CanvasHistoryDialog({ compare = false, node, projectId, canvasId
     }}>
       <header className="canvas-history-header">
         <div><h2 id={titleId}>{compare ? '版本对比' : '生成历史'}</h2><p><span>{node.data.title || '未命名节点'}</span><span>{count} 个版本</span></p></div>
+        {item && <button type="button" className="canvas-history-restore" disabled={!canUse || current || item.status !== 'ready' || !canvasHistoryHasRestorableValue(item, mediaType)} title={!canUse ? '当前账号只有查看权限' : `版本 V${versionNumber(history.indexOf(item))}`} onClick={() => void fullItem(item).then(onUse).catch((useError: unknown) => setError(useError instanceof Error ? useError.message : '历史条目加载失败'))}>
+          <Check />{current ? '当前版本' : '设为当前版本'}
+        </button>}
         <button ref={closeButton} type="button" className="canvas-history-icon" aria-label="关闭生成历史" onClick={onClose}><X /></button>
       </header>
       <div className="canvas-history-body nowheel">
         {error ? <p className="canvas-history-feedback" role="alert">{error}</p> : null}
         {history.length ? <div className="canvas-history-versions" aria-label="选择生成版本">
-          {history.map((entry, index) => <button key={entry.id} type="button" aria-pressed={entry.id === itemId} onClick={() => { setSelectedId(entry.id); setError(null) }}>
+          {history.map((entry, index) => <button key={entry.id} type="button" aria-pressed={entry.id === itemId} onClick={() => { setSelectedId(entry.id); setExpandedId(null); setError(null) }}>
             V{versionNumber(index)}{isCanvasHistoryItemCurrent(entry, node.data, mediaType) ? ' · 当前' : ''}
           </button>)}
         </div> : null}
@@ -314,8 +348,8 @@ export function CanvasHistoryDialog({ compare = false, node, projectId, canvasId
             })}</div> : <p className="canvas-history-muted">{needsDetail && !detailsLoaded.current.has(item.id) ? historyReferenceSummary(item) || '正在加载引用…' : '无引用素材'}</p>}
           </section>
           <section className="canvas-history-section">
-            <div className="canvas-history-section-heading"><h3>本次提示词</h3><button type="button" aria-label={`复制版本 ${versionNumber(history.indexOf(item))} 提示词`} disabled={!item.prompt} onClick={() => void copyPrompt(item)}>{copyState?.id === item.id && copyState.status === 'copied' ? <Check /> : <Copy />}{copyState?.id === item.id ? copyState.status === 'copied' ? '已复制' : '复制失败' : '复制'}</button></div>
-            <p className="canvas-history-prompt">{item.prompt || '（未记录提示词）'}</p>
+            <div className="canvas-history-section-heading"><button type="button" className="history-prompt-toggle" aria-expanded={expandedId === item.id} onClick={() => setExpandedId(expandedId === item.id ? null : item.id)}><ChevronDown />本次提示词<span>{expandedId === item.id ? '收起' : '展开'}</span></button><button type="button" aria-label={`复制版本 ${versionNumber(history.indexOf(item))} 提示词`} disabled={!item.prompt} onClick={() => void copyPrompt(item)}>{copyState?.id === item.id && copyState.status === 'copied' ? <Check /> : <Copy />}{copyState?.id === item.id ? copyState.status === 'copied' ? '已复制' : '复制失败' : '复制'}</button></div>
+            {expandedId === item.id && <p className="canvas-history-prompt">{item.prompt || '（未记录提示词）'}</p>}
           </section>
           {item.status==='failed' && item.errorMessage && <section className="canvas-history-section" role="alert">
             <h3>失败原因</h3><p style={{overflowWrap:'anywhere'}}>{generationFailure(item.errorMessage)}</p>
@@ -323,11 +357,8 @@ export function CanvasHistoryDialog({ compare = false, node, projectId, canvasId
           </section>}
           {item.modelKey || parameters || cost !== null ? <details className="canvas-history-parameters">
             <summary>生成详情</summary>
-            <p>{[canvasHistorySourceLabel(item), item.modelKey, parameters, cost === null ? null : `${actualCost !== null ? '实际' : '预计'} ${cost.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} 积分`, item.status==='failed'?null:item.errorMessage].filter(Boolean).join(' · ')}</p>
+            <p>{[canvasHistorySourceLabel(item), modelName, parameters, cost === null ? null : `${actualCost !== null ? '实际' : '预计'} ${cost.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} 积分`, item.status==='failed'?null:item.errorMessage].filter(Boolean).join(' · ')}</p>
           </details> : null}
-          <button type="button" className="canvas-history-restore" disabled={!canUse || current || item.status !== 'ready' || !canvasHistoryHasRestorableValue(item, mediaType)} title={canUse ? undefined : '当前账号只有查看权限'} onClick={() => void fullItem(item).then(onUse).catch((useError: unknown) => setError(useError instanceof Error ? useError.message : '历史条目加载失败'))}>
-            {current ? <><Check />当前版本</> : '设为当前版本'}
-          </button>
           {canUse && mediaType === 'video' ? <p className="canvas-history-muted">切换版本将同时恢复已记录的提示词，保留当前引用。</p> : null}
         </article> : !loading ? <p className="canvas-history-muted">暂无历史生成结果</p> : null}
         {loading ? <p className="canvas-history-feedback" role="status"><LoaderCircle className="animate-spin" />正在加载历史…</p> : null}

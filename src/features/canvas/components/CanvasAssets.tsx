@@ -22,13 +22,14 @@ type Props = {
   nodes: CanvasFlowNode[]
   request: AssetRequest
   close: () => void
-  regular: () => void
+  regular: (files: File[]) => void
   complete: (materials: Material[], changes: Change[], category: string) => void
 }
 export function CanvasAssets({ projectId, canvasId, nodes, request, close, regular, complete }: Props) {
   const {data:session}=useSession()
   const editable=hasAccountPermissions({role:session?.user?.role,permissions:session?.user?.permissions},['assetWrite'])
   const box = useRef<HTMLDialogElement>(null),
+    regularInput = useRef<HTMLInputElement>(null),
     imageInput = useRef<HTMLInputElement>(null),
     audioInput = useRef<HTMLInputElement>(null)
   const [step, go] = useState(request.toolbar ? 'upload' : request.ids ? 'edit' : 'source'),
@@ -265,6 +266,7 @@ export function CanvasAssets({ projectId, canvasId, nodes, request, close, regul
         ref={box}
         className="lm-assets-v2"
         onCancel={(e) => {
+          if (e.target !== e.currentTarget) return
           e.preventDefault()
           if (!busy) close()
         }}
@@ -286,6 +288,13 @@ export function CanvasAssets({ projectId, canvasId, nodes, request, close, regul
             <X />
           </button>
         </header>
+        <input hidden ref={regularInput} type="file" multiple accept="image/*,video/*,audio/*,.glb,model/gltf-binary"
+          onChange={event => {
+            const files = Array.from(event.currentTarget.files || [])
+            event.currentTarget.value = ''
+            if (files.length) regular(files)
+          }}
+        />
         <input
           hidden
           ref={imageInput}
@@ -311,7 +320,7 @@ export function CanvasAssets({ projectId, canvasId, nodes, request, close, regul
         <fieldset disabled={busy || (waiting && step!=='upload')}>
           {step === 'upload' ? (
             <div className="av-menu">
-              <button onClick={regular}>
+              <button onClick={() => regularInput.current?.click()}>
                 <Upload />
                 普通素材 · 图片、视频、音频、3D
               </button>
