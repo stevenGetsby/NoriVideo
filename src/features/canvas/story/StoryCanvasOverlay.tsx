@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useReactFlow, useStore } from '@xyflow/react'
+import { pauseOtherMedia } from '../media-playback'
 import { boardClips } from '@/lib/interactive/board-clips'
 import { SequencePreview } from '@/features/interactive/SequencePreview'
 import { AlertTriangle, ArrowUpRight, CheckCircle2, LayoutGrid, Play, SlidersHorizontal, Sparkles, X } from '@/components/ui/icons'
@@ -58,6 +59,11 @@ function Overlay({ story, onFocusNode }: { story: StoryCanvasContextValue; onFoc
   const [trialled, setTrialled] = useState(false)
   const { getNodes } = useReactFlow()
   const [clips, setClips] = useState<ReturnType<typeof boardClips>>([])
+  const playingOverlay = clips.length > 0 || story.trialEntryId !== undefined
+  useEffect(() => {
+    // Overlay players are separate from the canvas media registry.
+    if (playingOverlay) pauseOtherMedia()
+  }, [playingOverlay])
   const clipOnly = useStore(state => !state.nodes.some(n => isStoryNodeType(n.type)) && state.nodes.some(n =>
     (n.type === 'video' || n.type === 'production_video') && !!(n.data.videoUrl || n.data.contentUrl)))
   const nextSteps = isFreshStoryChapter(chapter) && !trialled
