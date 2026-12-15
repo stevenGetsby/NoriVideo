@@ -202,6 +202,27 @@ html[data-nori-theme='light'] .lm-gray-cover {
   height: 34%;
   background: currentColor;
 }
+.lm-cover-px {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.lm-cover-px[data-blend='screen'] {
+  mix-blend-mode: screen;
+}
+.cv-tile > :is(.cv-ratio, .ps-count, .cv-name, .cv-track),
+.cv-scrub:after {
+  z-index: 2;
+}
+@media (prefers-reduced-motion: reduce) {
+  .lm-cover-px {
+    display: none;
+  }
+}
 .studio-resume > .lm-gray-cover { z-index: -3; padding-left: 53%; }
 .studio-resume:has(> img:not([hidden])) > .lm-gray-cover { display: none; }
 .studio-gallery:has(.sg-empty) { display: flex; flex-direction: column; }

@@ -1,4 +1,5 @@
 import { createContext, useState, useRef, useEffect, useMemo } from 'react'
+import { CoverPixels } from './CoverPixels'
 import { GrayCover } from './GrayCover'
 import type { WorkSummary, WorkProject } from './types'
 import { projectAspectRatio } from './project-metadata'
@@ -51,6 +52,7 @@ export function ShotCover({ shot }: { shot: WorkProject }) {
   return (
     <span className="work-cover cv-shot" aria-hidden="true">
       <Picture src={shot.coverImageUrl} name={shot.name} />
+      <CoverPixels />
     </span>
   )
 }
@@ -151,6 +153,7 @@ export function CoverTile({ work: w, cover, mini = false }: { work: WorkSummary;
           </span>
         ))
       )}
+      <CoverPixels />
       {frames[selected]?.vertical && <span className="cv-ratio">9:16</span>}
       <span className="ps-count">{hovering ? `${selected + 1} / ${frames.length}` : `${w.projectCount} 个作品`}</span>
       {hovering && (
