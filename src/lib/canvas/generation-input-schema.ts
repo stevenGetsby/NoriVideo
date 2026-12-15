@@ -132,7 +132,7 @@ export function validateCanvasReferenceMedia(
     if (count > limit.max) {
       errors.push(limit.max === 0
         ? `当前模型不支持${MEDIA_LABELS[type]}。`
-        : `${MEDIA_LABELS[type]}最多支持 ${limit.max} 个。`)
+        : `${MEDIA_LABELS[type]}最多支持 ${limit.max} 个，当前 ${count} 个，请移除 ${count-limit.max} 个。`)
     }
   }
 

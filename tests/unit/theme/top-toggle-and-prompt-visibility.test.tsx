@@ -59,6 +59,16 @@ describe('Top header theme switcher & light-mode MentionPromptEditor visibility'
     expect(darkBtn?.getAttribute('aria-pressed')).toBe('true')
   })
 
+  it('retains the dark rendering contract when selecting the orange palette', () => {
+    act(() => root.render(<NoriThemeToggle />))
+    const orange = host.querySelector<HTMLButtonElement>('[data-testid="nori-theme-toggle-orange"]')
+    act(() => orange?.click())
+    expect(document.documentElement.dataset.noriTheme).toBe('dark')
+    expect(document.documentElement.dataset.noriThemePref).toBe('orange')
+    expect(orange?.getAttribute('aria-pressed')).toBe('true')
+    expect(host.querySelectorAll('[aria-pressed=true]')).toHaveLength(1)
+  })
+
   it('mounts NoriThemeToggle in both FosHeader and PlatformAdminShell top bars', () => {
     const fosShell = readRepo('src/components/frameos/FosShell.tsx')
     const fosHeaderBlock = fosShell.slice(fosShell.indexOf('export function FosHeader'), fosShell.indexOf('function NavLink'))
@@ -66,7 +76,8 @@ describe('Top header theme switcher & light-mode MentionPromptEditor visibility'
     const togglePos = fosHeaderBlock.indexOf('<NoriThemeToggle')
     const balancePos = fosHeaderBlock.indexOf('<BalancePill')
     expect(togglePos).toBeGreaterThan(-1)
-    expect(balancePos).toBeGreaterThan(togglePos)
+    expect(balancePos).toBeGreaterThan(-1)
+    expect(togglePos).toBeGreaterThan(balancePos)
 
     const adminShell = readRepo('src/components/admin/PlatformAdminShell.tsx')
     const adminHeaderBlock = adminShell.slice(adminShell.indexOf('<header className="nori-admin-header">'), adminShell.indexOf('</header>'))

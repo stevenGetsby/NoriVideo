@@ -464,7 +464,7 @@ describe('Unified catalogRoutes v2.0 (migration, displayName, switching, credent
       sampleUpstreamCny: 5.5,
       videoBillingUnit: 'request',
       upstreamPriceText: '480P ¥5.50 / 720P ¥10 / 1080P ¥16.7 (按条)',
-      costOriginText: 'BopBop 官网直连价',
+      costOriginText: '本地成本表（未同步）',
     })
     expect(formatRetailPriceFromSummary(fixedSummary ?? undefined, 1.5)).toMatchObject({
       retailCnyText: '480P ¥8.25 / 720P ¥15 / 1080P ¥25.05 (按条)',

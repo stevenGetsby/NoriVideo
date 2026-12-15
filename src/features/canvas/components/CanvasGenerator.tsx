@@ -1,5 +1,7 @@
 'use client'
 
+import { checkMedia, mediaRules } from '@/lib/canvas/media-rules'
+
 import {
   memo,
   useEffect,
@@ -495,8 +497,10 @@ function CanvasGeneratorViewportAnchor({
           }
         }
       }
+      // Leave room for the reference actions above the fixed generation controls.
+      const editorFloor = Math.min(264, Math.max(160, (bottomLimit - 102) / scale))
       const nextLift = top < window.innerHeight && top >= 0
-        ? Math.max(0, 160 - (bottomLimit - top) / scale) : 0
+        ? Math.max(0, editorFloor - (bottomLimit - top) / scale) : 0
       if (Math.abs(nextLift - lift) > 0.5) {
         lift = nextLift
         panel.style.setProperty('--canvas-editor-lift', `${lift}px`)
@@ -965,6 +969,12 @@ export const CanvasGenerator = memo(function CanvasGenerator({
     // sync effect so adding or removing wires cannot overwrite an in-progress draft.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [node.id])
+
+  // History restoration and undo can replace the prompt on the same node.
+  // Keep uncommitted typing intact during unrelated server refreshes.
+  useEffect(() => {
+    if (!draftUserEditRef.current) setPrompt(node.data.prompt ?? '')
+  }, [node.data.prompt])
 
   const pausedReferenceSignature = (node.data.generation?.pausedReferenceNodeIds || []).join('|')
   useEffect(() => {
@@ -1590,6 +1600,11 @@ export const CanvasGenerator = memo(function CanvasGenerator({
       const summary = selected ? referenceSummary(selected) : createdById.get(id) || null
       return summary ? [summary] : []
     })
+    if (type === 'video' && strict) {
+      const checked = summaries.map(s=>({...s,metadata:referenceNodes.find(n=>n.id===s.id)?.data.sourceMetadata}))
+      const errors=checkMedia(selectedVideoModel?.mediaRules ?? mediaRules(effectiveRawModelKey || ''),checked,prompt)
+      if(errors.length)return errors
+    }
     const bopbopVideoErrors: string[] = []
     if (type === 'video' && strict && isBopbopSeedanceVideoModelKey(effectiveRawModelKey)) {
       const imageCount = summaries.filter((item) => item.type === 'image').length
@@ -2305,11 +2320,7 @@ export const CanvasGenerator = memo(function CanvasGenerator({
       <div className="nori-canvas-generator-scroll">
       <div className="nori-canvas-generator-head">
         {type === 'video' ? (
-          <div className="nori-canvas-generator-mode-tabs" role="group" aria-label="视频生成方式">
-            {([['text', '全能参考', true], ['image', '图生视频', supportsImageToVideo], ['firstlastframe', '首尾帧', Boolean(currentModel?.raw?.firstLastFrame)]] as const).map(([value, label, enabled]) => (
-              <button type="button" key={value} className={inputMode === value ? 'is-active' : ''} aria-pressed={inputMode === value} disabled={!enabled} onClick={() => { setInputMode(changeGenerationSetting(value)) }}>{label}</button>
-            ))}
-          </div>
+          onMatchPromptMaterials && shouldBindCanvasMentionReference(type) ? <button type="button" className="nori-canvas-generator-entry studio-match" title="按提示词匹配素材并自动连线" aria-label="一键匹配引用" disabled={autoMatching} onClick={() => { void autoMatchReferences() }}><Sparkles /><span>{autoMatching ? '匹配中…' : '一键匹配'}</span></button> : <span>视频生成</span>
         ) : <span><TypeIcon />{type === 'text' ? '文本生成' : type === 'audio' ? '音频生成' : type === 'model3d' ? '3D 模型生成' : isPanorama ? '720 全景生成' : '图像生成'}</span>}
         <div className="nori-canvas-generator-head-actions">
           {fullscreen ? <button type="button" className="nori-canvas-generator-back" title="返回画布" onClick={() => { persistDraft(); setFullscreen(false) }}><ArrowLeft /><span>返回画布</span></button> : null}
@@ -2335,7 +2346,7 @@ export const CanvasGenerator = memo(function CanvasGenerator({
             </button>
           ) : null}
           {referencePickerType ? <button ref={referenceAddRef} type="button" className={`nori-canvas-generator-ref-add${referenceMenuOpen ? ' is-active' : ''}`} title="添加引用素材（无需连线）" aria-label="添加引用素材" aria-haspopup="menu" aria-expanded={referenceMenuOpen} onClick={() => setReferenceMenuOpen((open) => !open)}><Plus /><span aria-hidden="true">参考</span></button> : null}
-          {onMatchPromptMaterials && shouldBindCanvasMentionReference(type) ? <button type="button" className="nori-canvas-generator-entry" title="按提示词中出现的资产名/别名，一键引用当前画布已有资产并自动连线（不影响已有引用）" aria-label="一键匹配引用" disabled={autoMatching} onClick={() => { void autoMatchReferences() }}><Sparkles /><span>{autoMatching ? '匹配中…' : '一键匹配'}</span></button> : null}
+          {type !== 'video' && onMatchPromptMaterials && shouldBindCanvasMentionReference(type) ? <button type="button" className="nori-canvas-generator-entry" title="按提示词中出现的资产名/别名，一键引用当前画布已有资产并自动连线（不影响已有引用）" aria-label="一键匹配引用" disabled={autoMatching} onClick={() => { void autoMatchReferences() }}><Sparkles /><span>{autoMatching ? '匹配中…' : '一键匹配'}</span></button> : null}
           {displayedReferenceNodes.length > 0 ? <label className="nori-canvas-generator-sound nori-canvas-reference-preview-toggle">
             <input type="checkbox" role="switch" checked={referencePreviewEnabled} onChange={(event) => setReferencePreviewEnabled(event.target.checked)} />
             <span>放大模式</span>
@@ -2635,7 +2646,7 @@ export const CanvasGenerator = memo(function CanvasGenerator({
         {(type === 'image' || type === 'video') ? <button ref={parameterTriggerRef} type="button" className={`nori-canvas-parameter-trigger${moreOpen ? ' is-active' : ''}`} aria-label="生成参数" aria-haspopup="dialog" aria-expanded={moreOpen} onClick={() => { setEditorModelOpen(false); setMoreOpen((value) => !value) }}><SlidersHorizontal /><span><b>生成参数</b><small>{parameterSummary}</small></span><ChevronDown /></button> : null}
         </div>
         <div className="nori-canvas-generator-submit-row">
-        {type === 'video' && onOpenHistory && Boolean(node.data.history?.length || node.data.historyCount) ? <button type="button" className="nori-canvas-compare-button" onClick={onOpenHistory}>生成历史</button> : null}
+        {type === 'video' && onOpenHistory && Boolean(node.data.history?.length || node.data.historyCount) ? <button type="button" className="nori-canvas-compare-button" onClick={() => { persistDraft(); onOpenHistory() }}>生成历史</button> : null}
         {type==='video' && providerControlsSound ? <span className="nori-canvas-generator-sound">{soundPolicy === 'default-on' ? '声音默认开启' : '声音由模型决定'}</span> : type === 'video' ? <label className="nori-canvas-generator-sound" title={currentModel?.raw?.supportGenerateAudio ? '默认生成有声视频，可按需关闭' : '当前模型不支持生成声音'}><input type="checkbox" checked={Boolean(currentModel?.raw?.supportGenerateAudio && generateAudio)} disabled={!currentModel?.raw?.supportGenerateAudio} onChange={(event) => {
           const next = event.target.checked
           if (currentModel?.raw?.supportGenerateAudio === true) {
@@ -2661,6 +2672,14 @@ export const CanvasGenerator = memo(function CanvasGenerator({
       {moreOpen && (type === 'image' || type === 'video') ? (
         <ViewportPopover anchorRef={parameterTriggerRef} onClose={() => setMoreOpen(false)} preferredSide="above" width={420} maxHeight={420} lockAnchorWhileOpen role="dialog" aria-label="生成参数设置" className="nori-canvas-generator-more nori-canvas-parameter-popover canvas-editor-generation-popover fos-viewport-theme">
           <div className="nori-canvas-generator-parameter-grid">
+            {type === 'video' && <div className="nori-canvas-parameter-field is-full">
+              <span className="nori-canvas-parameter-label">生成模式</span>
+              <div className="studio-video-modes" role="group" aria-label="视频生成方式">
+                {([['text', '全能参考', true], ['image', '图生视频', supportsImageToVideo], ['firstlastframe', '首尾帧', Boolean(currentModel?.raw?.firstLastFrame)]] as const).map(([value, label, enabled]) => (
+                  <button type="button" key={value} className={inputMode === value ? 'is-active' : ''} aria-pressed={inputMode === value} disabled={!enabled} onClick={() => { setInputMode(changeGenerationSetting(value)) }}>{label}</button>
+                ))}
+              </div>
+            </div>}
             <div className="nori-canvas-parameter-field is-full">
               <span className="nori-canvas-parameter-label" id="nori-canvas-parameter-aspect-label">画面比例{isOmniVideoEditMode ? <small style={{ marginLeft: 6, opacity: 0.75 }}>（编辑模式跟随参考视频）</small> : null}</span>
               <div className="nori-canvas-parameter-aspects" role="group" aria-labelledby="nori-canvas-parameter-aspect-label" style={isOmniVideoEditMode ? { opacity: 0.55 } : undefined}>

@@ -10,6 +10,7 @@ export type CanvasGenerationModelOption = {
   tier?: 'mini' | 'fast' | 'standard' | 'pro'
   options: Record<string, Array<string | number | boolean>>
   firstLastFrame?: boolean
+  mediaRules?: import('@/lib/canvas/media-rules').MediaRules
   soundPolicy?: 'default-on' | 'provider' | null
   supportGenerateAudio?: boolean
   supportsInpaint?: boolean

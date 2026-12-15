@@ -336,7 +336,7 @@ describe('bopbop capability catalog, pricing calibration, and billing separation
     // Route pricing summaries show non-token duration tiers and flat image prices cleanly
     const seedance2Summary = buildRuntimeModelSummary({ provider: 'bopbop', modelId: 'seedance2.0', type: 'video' })
     expect(seedance2Summary?.isTokenMetered).toBeUndefined()
-    expect(seedance2Summary?.costOriginText).toBe('BopBop 官网直连价')
+    expect(seedance2Summary?.costOriginText).toBe('本地成本表（未同步）')
     expect(seedance2Summary?.upstreamPriceText).toBe('480P ¥1.00 / 720P ¥1.40 / 1080P ¥3.65 / 4K ¥7.85 (5s)')
     expect(formatRetailPriceFromSummary(seedance2Summary ?? undefined, 2).retailCnyText).toBe(
       '480P ¥2.00 / 720P ¥2.80 / 1080P ¥7.30 / 4K ¥15.7 (5s)',
@@ -344,7 +344,7 @@ describe('bopbop capability catalog, pricing calibration, and billing separation
 
     const imgSummary = buildRuntimeModelSummary({ provider: 'bopbop', modelId: 'gpt-image-2.5', type: 'image' })
     expect(imgSummary?.upstreamPriceText).toBe('¥0.03/张')
-    expect(imgSummary?.costOriginText).toBe('BopBop 官网直连价')
+    expect(imgSummary?.costOriginText).toBe('本地成本表（未同步）')
     expect(formatRetailPriceFromSummary(imgSummary ?? undefined, 1, 'fixed', { flatCny: 0.01 })).toMatchObject({
       health: 'danger',
       healthLabel: '倒挂保护中',
@@ -630,7 +630,7 @@ describe('bopbop capability catalog, pricing calibration, and billing separation
     expect(hwFixedSummary?.sampleUnit).toBe('条')
     expect(hwFixedSummary?.sampleUpstreamCny).toBeCloseTo(5.5, 8)
     expect(hwFixedSummary?.videoBillingUnit).toBe('request')
-    expect(hwFixedSummary?.costOriginText).toBe('BopBop 官网直连价')
+    expect(hwFixedSummary?.costOriginText).toBe('本地成本表（未同步）')
     expect(hwFixedSummary?.upstreamPriceText).toBe('480P ¥5.50 / 720P ¥10 / 1080P ¥16.7 (按条)')
     expect(formatRetailPriceFromSummary(hwFixedSummary ?? undefined, 1.5)).toMatchObject({
       retailCnyText: '480P ¥8.25 / 720P ¥15 / 1080P ¥25.05 (按条)',

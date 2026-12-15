@@ -27,7 +27,7 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
     return {
         title: t('title'),
         description: t('description'),
-        themeColor: theme === 'light' || theme === 'system' ? '#f5f6fa' : '#0d0d0d',
+        themeColor: theme === 'light' || theme === 'system' ? '#f3f6fa' : theme === 'dark' ? '#11161e' : '#151413',
         icons: {
             icon: [{ url: BRAND_ASSETS.icon, type: 'image/png', sizes: '128x128' }],
             shortcut: BRAND_ASSETS.icon,
@@ -57,7 +57,7 @@ export default async function LocaleLayout({
     // 获取翻译消息
     const messages = await getMessages();
     const preference = (await cookies()).get('nori-theme')?.value
-    const themePreference = preference === 'light' || preference === 'system' ? preference : 'dark'
+    const themePreference = preference === 'light' || preference === 'system' || preference === 'dark' ? preference : 'orange'
     const appSurface = resolveAppSurface()
 
     return (

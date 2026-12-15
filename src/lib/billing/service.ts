@@ -36,6 +36,7 @@ import {
 import { parseTeamModelKey } from '@/lib/platform-services/team-model-mappings-contract'
 import { readTeamModelMappingsStore } from '@/lib/platform-services/team-model-mappings-store'
 import { getProviderOfficialDiscountRate } from '@/lib/model-pricing/official-video-base'
+import { bopPrices } from '@/lib/providers/bopbop/pricing-sync'
 import { readOpenLuxLiveModelPrice } from '@/lib/providers/openlux/pricing-sync'
 import {
   confirmChargeWithRecord,
@@ -97,6 +98,10 @@ type ResolvedActual = {
 function captureUpstreamOverride(runtimeModelKey: string): PricingSnapshotUpstreamOverride | undefined {
   const parsed = parseModelKeyStrict(runtimeModelKey)
   if (!parsed) return undefined
+  if (parsed.provider === 'bopbop') {
+    const bopRates=bopPrices(parsed.modelId)
+    return bopRates ? {bopRates} : undefined
+  }
   if (parsed.provider === 'openlux') {
     const live = readOpenLuxLiveModelPrice(parsed.modelId)
     if (live && !live.delisted && live.available !== false) {

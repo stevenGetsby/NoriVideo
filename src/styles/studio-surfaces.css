@@ -1,0 +1,633 @@
+/* Surfaces outside the board share the same palette without replacing editor layouts. */
+html
+  .fos-workspace-shell
+  :is(.fos-btn, .fos-input, .fos-textarea, .fos-material-search, .fos-seg-opt, .fa-tab, .fal-tree-row) {
+  border-radius: 10px;
+}
+html
+  .fos-workspace-shell
+  :is(
+    .fos-stat-tile,
+    .fos-dialog,
+    .workspace-account-table,
+    .fos-accounts-card,
+    .workspace-panel,
+    .works-panel,
+    .works-project-card,
+    .fos-card,
+    .fos-panel,
+    .fos-toolbox-results,
+    .fal-card,
+    .fml-card,
+    .fos-material-card
+  ) {
+  border-radius: 16px;
+  border-color: var(--workspace-border);
+  box-shadow: var(--studio-shadow);
+}
+html .fos-workspace-shell :is(.fos-seg, .fa-tabs, .team-management-tabs) {
+  padding: 4px;
+  gap: 3px;
+  border-radius: 13px;
+  border: 1px solid var(--workspace-border);
+  background: var(--workspace-surface);
+}
+html
+  .fos-workspace-shell
+  :is(
+    .fos-seg-opt[aria-pressed='true'],
+    .fos-seg-opt.is-active,
+    .fa-tab.is-active,
+    [role='tab'][aria-selected='true']
+  ) {
+  background: var(--workspace-selected);
+  color: var(--workspace-accent);
+  border-radius: 9px;
+}
+html .fos-workspace-shell :is(.fos-dialog, .works-dialog, .fos-menu, .fos-popover) {
+  background: var(--workspace-surface);
+  border: 1px solid var(--workspace-border);
+  border-radius: 16px;
+  box-shadow: var(--fos-shadow-pop);
+}
+html .fos-workspace-shell .fos-toolbox-layout {
+  gap: 16px;
+  padding: 15px;
+  box-sizing: border-box;
+}
+html .fos-workspace-shell .fos-toolbox-layout > :is(div, aside, section) {
+  background: var(--workspace-surface);
+  border: 1px solid var(--workspace-border);
+  border-radius: 17px;
+  min-width: 0;
+}
+html .fos-workspace-shell :is(.fos-toolbox-header, .fml-header, .fal-toolbar, .fml-filters) {
+  border-color: var(--workspace-border);
+  background: var(--workspace-surface);
+}
+html
+  body
+  .fos-workspace-shell
+  :is(.fos-accounts-card, .fos-stat-tile, .workspace-account-table, .works-panel, .fos-card, .fos-panel) {
+  background: var(--workspace-surface);
+}
+html .nori-admin,
+html .nori-admin-login {
+  --adm-surface-0: var(--workspace-bg);
+  --adm-surface-1: var(--workspace-surface);
+  --adm-surface-2: var(--workspace-control);
+  --adm-surface-3: var(--workspace-selected);
+  --adm-hairline: var(--workspace-border);
+  --adm-border: var(--workspace-border);
+  --adm-card-shadow: var(--studio-shadow);
+  --adm-radius-lg: 18px;
+  --adm-radius-md: 13px;
+}
+html body .nori-admin :is(.nori-admin-header, .nori-admin-content) {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+html
+  body
+  .nori-admin
+  :is(.nori-admin-header-end, .nori-admin-sidebar, .nori-admin-card, .nori-admin-panel, .nori-admin-table-wrap),
+html body .nori-admin-login .nori-admin-login-card {
+  background: var(--workspace-surface);
+  border: 1px solid var(--workspace-border);
+  border-radius: 18px;
+  box-shadow: var(--studio-shadow);
+}
+html body .nori-admin .nori-admin-header-end {
+  padding: 5px 10px;
+  gap: 10px;
+}
+html body .nori-admin .nori-admin-nav-item {
+  border-radius: 10px;
+}
+html body .nori-admin .nori-admin-nav-item.is-active {
+  background: var(--workspace-selected);
+  color: var(--workspace-accent);
+}
+@media (min-width: 1024px) {
+  html body .nori-admin .nori-admin-sidebar {
+    margin: 10px 0 16px 16px;
+    max-height: calc(100dvh - 100px);
+  }
+}
+html body .nori-auth {
+  background: var(--workspace-bg);
+  color: var(--workspace-text);
+}
+html body .nori-auth .nori-auth-card {
+  background: var(--workspace-surface);
+  border: 1px solid var(--workspace-border);
+  border-radius: 21px;
+  box-shadow: var(--studio-shadow);
+}
+html body .nori-auth .nori-auth-header-actions {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+html body .nori-auth .nori-auth-header {
+  min-height: 76px;
+}
+@media (min-width: 940px) {
+  html .nori-auth .nori-auth-layout {
+    padding-inline: 22px 6vw;
+    gap: 6vw;
+    grid-template-columns: minmax(0, 1.25fr) minmax(365px, 0.85fr);
+  }
+  html .nori-auth .nori-auth-story {
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    padding: clamp(20px, 3.6vw, 63px);
+    border-radius: 24px;
+    isolation: isolate;
+    overflow: hidden;
+    background:
+      linear-gradient(0deg, #08131fe0, transparent 84%),
+      url('/auth/cinematic-landscape.webp') center/cover;
+    color: white;
+    --workspace-text: #fff;
+    --workspace-muted: #e7ecf4;
+    --workspace-accent: #fff;
+    --fos-text-1: #fff;
+    --fos-text-2: #e7ecf4;
+  }
+  html .nori-auth .nori-auth-story::before,
+  html .nori-auth .nori-auth-story-orbit {
+    display: none;
+  }
+  html .nori-auth .nori-auth-story h1 {
+    font-size: clamp(30px, 3.2vw, 58px);
+  }
+  html .nori-auth .nori-auth-creative-scene {
+    opacity: 0.08;
+  }
+}
+@media (max-width: 660px) {
+  html body .fos-workspace-shell .fos-toolbox-layout {
+    padding: 6px;
+    gap: 8px;
+  }
+  html body .nori-auth .nori-auth-header {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding-block: 10px;
+  }
+}
+/* Keep measured editor coordinates and the floating controls in the same CSS pixels. */
+html:has(.fos-app.fos-workspace-shell) {
+  --nori-interface-scale: 1;
+  --nori-interface-viewport-width: 100vw;
+  --nori-interface-viewport-height: 100dvh;
+}
+html body .fos-app.fos-workspace-shell { min-height: 0; max-height: 100dvh; }
+@media (min-width: 930px) {
+  html .nori-canvas-workspace[data-canvas-mode=canvas] .canvas-workspace-footer .canvas-workspace-footer-buttons {
+    justify-content: center;
+  }
+  html .nori-canvas-workspace[data-canvas-mode=canvas] .canvas-workspace-footer-buttons > .canvas-canvas-key-tools {
+    position: absolute;
+    left: 0;
+    margin: 0;
+  }
+}
+html body .nori-canvas-workspace .nori-canvas-generator .canvas-editor-reference-header {
+  scroll-margin-block: 10px;
+}
+html body .nori-canvas-workspace .nori-canvas-generator .nori-canvas-generator-content {
+  scroll-padding-block: 10px;
+  scrollbar-width: thin;
+}
+/* Canvas controls remain in the measured toolbar/footer containers. */
+html .fos-app.is-canvas-shell:has(.nori-canvas-workspace) {
+  --fos-titlebar-height: 0px;
+}
+html .fos-app.is-canvas-shell:has(.nori-canvas-workspace) > .fos-titlebar {
+  display: none;
+}
+html body .fos-app.is-canvas-shell:has(.nori-canvas-workspace[data-canvas-mode]) > .fos-header {
+  height: 72px;
+  top: 0;
+  background: transparent;
+  padding-inline: 16px;
+  pointer-events: none;
+}
+html body .fos-app.is-canvas-shell .fos-header-actions {
+  pointer-events: auto;
+  gap: 4px;
+}
+html .nori-canvas-workspace[data-canvas-mode] {
+  --workspace-bar-height: 72px;
+  --dm-hover: var(--workspace-control);
+  --dm-cta: var(--studio-action);
+  --canvas-chrome-safe-top: 82px;
+  --dm-glass: var(--workspace-surface);
+  background-color: var(--workspace-bg);
+}
+html body .nori-canvas-workspace[data-canvas-mode] .nori-canvas-chrome {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  pointer-events: none;
+  gap: 6px;
+}
+html body .nori-canvas-workspace[data-canvas-mode] .nori-canvas-chrome > * {
+  pointer-events: auto;
+}
+html
+  body
+  .nori-canvas-workspace[data-canvas-mode]
+  :is(
+    .nori-canvas-breadcrumbs,
+    .nori-canvas-chrome-actions,
+    .canvas-workspace-footer-buttons > .nori-canvas-viewport-controls,
+    .canvas-workspace-footer-buttons > .canvas-canvas-key-tools,
+    .canvas-workspace-footer-buttons > .nori-canvas-agent-launcher,
+    .canvas-workspace-tools > .nori-canvas-tool-rail,
+    .canvas-workspace-tools > .nori-canvas-selection-toolbar,
+    .nori-canvas-node-toolbar,
+    .nori-canvas-add-panel,
+    .nori-canvas-project-assets,
+    .lm-branch-bar,
+    .nori-canvas-generator
+  ) {
+  background: var(--workspace-surface);
+  color: var(--workspace-text);
+  border: 1px solid var(--workspace-border);
+  box-shadow: var(--studio-shadow);
+  border-radius: 16px;
+}
+html .nori-canvas-workspace[data-canvas-mode] :is(.nori-canvas-breadcrumbs, .nori-canvas-chrome-actions) {
+  min-height: 46px;
+  padding: 5px 8px;
+  gap: 5px;
+}
+html .nori-canvas-workspace[data-canvas-mode] :is(.nori-canvas-tools-trigger, .nori-canvas-undo-redo) {
+  border: 0;
+  background: transparent;
+}
+html .nori-canvas-workspace[data-canvas-mode] :is(.canvas-workspace-brand b, .canvas-workspace-tool-label) {
+  display: none;
+}
+html .nori-canvas-workspace[data-canvas-mode] .nori-canvas-breadcrumbs {
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+html .nori-canvas-workspace[data-canvas-mode] .nori-canvas-chrome-actions {
+  flex: none;
+}
+html
+  body
+  .nori-canvas-workspace[data-canvas-mode]
+  .canvas-workspace-footer-buttons
+  > :is(.nori-canvas-viewport-controls, .canvas-canvas-key-tools, .nori-canvas-agent-launcher) {
+  height: 43px;
+  padding: 5px 9px;
+  border-radius: 24px;
+  gap: 5px;
+}
+html
+  .nori-canvas-workspace[data-canvas-mode]
+  .canvas-workspace-footer-buttons
+  :is(.nori-canvas-viewport-controls, .canvas-canvas-key-tools)
+  button {
+  min-width: 29px;
+  min-height: 29px;
+  border-radius: 9px;
+}
+html
+  .nori-canvas-workspace[data-canvas-mode]
+  .canvas-workspace-footer-buttons
+  button:is(:hover, .is-active, [aria-pressed='true']) {
+  background: var(--workspace-selected);
+  color: var(--workspace-accent);
+}
+html .nori-canvas-workspace[data-canvas-mode] .canvas-workspace-tools > .nori-canvas-tool-rail > button {
+  height: 34px;
+  width: 34px;
+  padding: 0;
+  justify-content: center;
+  align-items: center;
+  border-radius: 50%;
+  background: transparent;
+  border: none;
+  color: var(--workspace-text);
+}
+html .nori-canvas-workspace[data-canvas-mode] .canvas-workspace-tools > .nori-canvas-tool-rail > button svg {
+  width: 19px;
+  height: 19px;
+  color: inherit;
+}
+html
+  .nori-canvas-workspace[data-canvas-mode]
+  .canvas-workspace-tools
+  > .nori-canvas-tool-rail
+  > button:is(.is-open, :hover) {
+  background: var(--workspace-selected);
+  color: var(--workspace-accent);
+}
+html
+  .nori-canvas-workspace[data-canvas-mode]
+  .canvas-workspace-tools
+  > .nori-canvas-tool-rail
+  > button.is-primary {
+  background: var(--studio-action);
+  color: white;
+}
+@media (min-width: 930px) and (min-height: 590px) {
+  html .nori-canvas-workspace[data-canvas-mode='canvas'] .canvas-workspace-tools {
+    inset: var(--canvas-chrome-safe-top) var(--workspace-gutter) auto 78px;
+    justify-content: center;
+  }
+  html
+    body
+    .nori-canvas-workspace[data-canvas-mode='canvas']
+    .canvas-workspace-tools
+    > .nori-canvas-tool-rail:not(:empty) {
+    position: absolute;
+    inset: calc(50dvh - var(--canvas-chrome-safe-top)) auto auto -62px;
+    transform: translateY(-50%);
+    flex-flow: column nowrap;
+    padding: 7px;
+    gap: 6px;
+    border-radius: 26px;
+    overflow: visible;
+    width: 50px;
+    max-height: none;
+    height: auto;
+  }
+  html .nori-canvas-workspace[data-canvas-mode='canvas'] .nori-canvas-tool-rail > i {
+    height: 1px;
+    width: 24px;
+  }
+  html .nori-canvas-workspace[data-canvas-mode='canvas'] .lm-branch-tools aside.lm-shelf {
+    left: 78px;
+    top: var(--lm-tools-end, 92px);
+  }
+  html .nori-canvas-workspace[data-canvas-mode='canvas'] .lm-branch-tools aside.lm-shelf:not(.compact) {
+    width: clamp(246px, 22vw, 300px);
+  }
+  html .nori-canvas-workspace[data-canvas-mode='canvas'] :is(.nori-canvas-add-panel, .nori-canvas-project-assets) {
+    left: 77px;
+    top: var(--canvas-chrome-safe-top);
+    max-height: calc(100% - 2 * var(--canvas-chrome-safe-top));
+    overflow: auto;
+    z-index: 46;
+  }
+  html .nori-canvas-workspace[data-canvas-mode='canvas'] .nori-canvas-add-panel {
+    width: 240px;
+  }
+}
+html body .nori-canvas-workspace[data-canvas-mode] .lm-branch-tools aside.lm-shelf {
+  --shelf-card: var(--workspace-control);
+  --shelf-text: var(--workspace-text);
+  --shelf-line: var(--workspace-border);
+  --shelf-muted: var(--workspace-muted);
+  --shelf-icon: var(--workspace-accent);
+  --shelf-focus: var(--workspace-selected);
+  --shelf-active: var(--workspace-accent);
+  background: var(--workspace-surface);
+  border-color: var(--workspace-border);
+  border-radius: 18px;
+  padding: 11px;
+  box-shadow: var(--studio-shadow);
+}
+html .nori-canvas-workspace .lm-branch-tools aside.lm-shelf.compact {
+  padding: 5px 9px;
+}
+html .nori-canvas-workspace .lm-shelf .lm-shelf-head button:first-child {
+  font-size: 15px;
+  color: var(--workspace-text);
+}
+html .nori-canvas-workspace .lm-branch-tools aside.lm-shelf :is(select, .lm-search) {
+  background: var(--workspace-control);
+  border: 1px solid var(--workspace-border);
+  border-radius: 10px;
+  color: var(--workspace-text);
+  min-height: 34px;
+}
+html .nori-canvas-workspace .lm-branch-tools aside.lm-shelf .lm-category button[aria-pressed='true'] {
+  background: var(--workspace-selected);
+  color: var(--workspace-accent);
+  border-color: transparent;
+}
+html .nori-canvas-workspace .lm-branch-tools aside.lm-shelf .av-add {
+  background: var(--workspace-selected);
+  color: var(--workspace-accent);
+  border: 0;
+  order: 8;
+  flex: none;
+}
+html .nori-canvas-workspace .lm-branch-tools .lm-role-card {
+  border-radius: 13px;
+  background: var(--workspace-control);
+  border: 1px solid var(--workspace-border);
+}
+html .nori-canvas-workspace .lm-branch-tools .lm-role-card:has(> button[aria-pressed='true']) {
+  border-color: var(--workspace-focus);
+  background: var(--workspace-selected);
+}
+html .nori-canvas-workspace .lm-branch-tools .lm-materials .lm-role-card > button {
+  border: 0;
+  background: transparent;
+}
+html .nori-canvas-workspace .lm-role-card > button img {
+  border-radius: 9px;
+}
+html .nori-canvas-workspace .lm-branch-tools :is(.lm-branch-dialog, .lm-assets-v2)[open],
+html
+  .fos-viewport-theme:is(
+    .lm-assets-v2,
+    .canvas-editor-manager,
+    .nori-canvas-parameter-popover,
+    .nori-canvas-dropdown,
+    .nori-canvas-node-toolbar-menu
+  ) {
+  border: 1px solid var(--workspace-border);
+  border-radius: 18px;
+  background: var(--workspace-surface);
+  color: var(--workspace-text);
+  box-shadow: 0 16px 52px #0003;
+}
+html .nori-canvas-workspace .nori-canvas-node:not(.is-selected, .is-error) .nori-canvas-node-body {
+  border-color: color-mix(in srgb, var(--workspace-border) 66%, transparent);
+  box-shadow: 0 4px 13px #0002;
+}
+html .nori-canvas-workspace .nori-canvas-node .nori-canvas-node-body {
+  border-radius: 17px;
+}
+html body .nori-canvas-workspace[data-canvas-mode] .nori-canvas-generator {
+  border-radius: 20px;
+  box-shadow: 0 14px 42px #0003;
+}
+html
+  .nori-canvas-workspace
+  .nori-canvas-generator
+  :is(
+    .nori-canvas-generator-head,
+    .nori-canvas-generator-controls,
+    .nori-canvas-generator-scroll,
+    .nori-canvas-generator-content
+  ) {
+  background: var(--workspace-surface);
+  color: var(--workspace-text);
+}
+html .nori-canvas-workspace .nori-canvas-generator .nori-canvas-generator-controls {
+  flex-wrap: wrap;
+  row-gap: 6px;
+  min-width: 0;
+  height: auto;
+  flex-shrink: 0;
+}
+html .nori-canvas-workspace .nori-canvas-generator .nori-canvas-generator-head .studio-match {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--workspace-text);
+  width: auto;
+  padding: 3px 8px;
+}
+html .nori-canvas-workspace .nori-canvas-generator .nori-canvas-generate-button,
+html .fos-viewport-theme .canvas-history-restore:not(:disabled) {
+  background: var(--studio-action);
+  color: white;
+  border: 0;
+  border-radius: 22px;
+}
+html .nori-canvas-workspace .nori-canvas-generator .nori-canvas-generator-quote {
+  color: var(--workspace-accent);
+}
+.studio-video-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  padding: 4px;
+  background: var(--workspace-bg);
+  border-radius: 12px;
+}
+.studio-video-modes button {
+  color: var(--workspace-muted);
+  font-size: 13px;
+  padding: 7px 2px;
+  border-radius: 9px;
+  border: 0;
+  background: transparent;
+}
+.studio-video-modes button.is-active {
+  background: var(--workspace-selected);
+  color: var(--workspace-accent);
+}
+.studio-video-modes button:disabled {
+  opacity: 0.45;
+}
+html .nori-canvas-workspace[data-studio-motion='off'] .canvas-edge-current {
+  display: none;
+  animation: none;
+}
+html[data-nori-theme-pref='orange'] .canvas-edge-current {
+  --pulse-color: #ff8c35;
+  --pulse-tip: #ffe2ac;
+}
+html body .nori-canvas-workspace .nori-canvas-help-panel,
+html[data-nori-theme] body .canvas-history-panel {
+  position: fixed !important;
+  inset: 50% auto auto 50% !important;
+  transform: translate(-50%, -50%) !important;
+  max-height: 88dvh !important;
+  max-width: 94vw !important;
+  height: auto;
+  width: min(780px, 94vw);
+  border: 1px solid var(--workspace-border);
+  border-radius: 19px;
+  background: var(--workspace-surface);
+  color: var(--workspace-text);
+  box-shadow:
+    0 0 0 150vmax var(--studio-dim),
+    0 18px 56px #0004;
+  overflow: auto;
+  z-index: 2400;
+  pointer-events: auto;
+}
+html body .nori-canvas-workspace .nori-canvas-help-panel > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 16px;
+  max-height: 75dvh;
+  overflow: auto;
+}
+html body .canvas-history-panel {
+  --history-bg: var(--workspace-surface);
+  --history-border: var(--workspace-border);
+  --history-text: var(--workspace-text);
+  --history-muted: var(--workspace-muted);
+  --history-focus: var(--workspace-accent);
+}
+@media (min-width: 760px) {
+  html body .canvas-history-panel .canvas-history-body {
+    display: grid;
+    grid-template-columns: 128px minmax(0, 1fr);
+    gap: 15px;
+    max-height: 75dvh;
+  }
+  html body .canvas-history-panel .canvas-history-versions {
+    flex-direction: column;
+    grid-column: 1;
+    max-height: 66dvh;
+    overflow: auto;
+  }
+  html .canvas-history-body .canvas-history-version {
+    grid-column: 2;
+    min-width: 0;
+  }
+  html .canvas-history-body :is(.canvas-history-feedback, .canvas-history-more) {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 929px) {
+  html body .nori-canvas-workspace[data-canvas-mode] .canvas-workspace-tools > .nori-canvas-tool-rail {
+    flex-wrap: wrap;
+  }
+  html
+    body
+    .nori-canvas-workspace[data-canvas-mode]
+    .canvas-workspace-footer-buttons
+    > :is(.nori-canvas-viewport-controls, .canvas-canvas-key-tools, .nori-canvas-agent-launcher) {
+    gap: 2px;
+    padding: 3px;
+    height: auto;
+    min-height: 34px;
+  }
+  html .nori-canvas-workspace[data-canvas-mode] .canvas-workspace-brand {
+    display: none;
+  }
+  html body .fos-app.is-canvas-shell .fos-header-actions .studio-search-trigger span {
+    display: none;
+  }
+}
+@media (max-width: 720px) {
+  html body .fos-app.is-canvas-shell:has(.nori-canvas-workspace[data-canvas-mode]) > .fos-header {
+    height: 50px;
+    justify-content: flex-end;
+    padding-inline: 8px;
+  }
+  html body .fos-app.is-canvas-shell:has(.nori-canvas-workspace[data-canvas-mode]) .nori-canvas-chrome {
+    padding: 52px 8px 0;
+    height: 96px;
+    max-width: 100%;
+  }
+  html .nori-canvas-workspace[data-canvas-mode] {
+    --canvas-chrome-safe-top: 103px;
+    --workspace-gutter: 8px;
+  }
+  html body .nori-canvas-workspace[data-canvas-mode] :is(.nori-canvas-breadcrumbs, .nori-canvas-chrome-actions) {
+    min-height: 38px;
+    padding: 2px 4px;
+    gap: 2px;
+  }
+}
