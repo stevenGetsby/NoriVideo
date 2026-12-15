@@ -436,7 +436,7 @@ html body dialog.sg-finder {
   flex: 0 0 auto;
   min-height: 48px;
   padding: 5px;
-  margin: 0 12px 9px;
+  margin: 10px 12px 9px;
   border: 1px solid var(--workspace-border);
   border-radius: 14px;
   background: var(--workspace-surface);
@@ -484,6 +484,37 @@ html body dialog.sg-finder {
   border-radius: 11px;
   margin-block: 4px;
   padding-block: 10px;
+}
+/* Keep the stage header and notices above two independent scrollports.
+   The existing single-column layout uses the workbench scrollport. */
+@container wfscroll (width > 820px) {
+  .wf-workbench-inner:has(> .wf-stage-root > .wf-s1-split) {
+    height: 100%;
+  }
+  .wf-workbench-inner:has(> .wf-stage-root > .wf-s1-split) > :not(.wf-stage-root),
+  .wf-stage-root:has(> .wf-s1-split) > :not(.wf-s1-split) {
+    flex-shrink: 0;
+  }
+  .wf-workbench-inner > .wf-stage-root:has(> .wf-s1-split),
+  .wf-stage-root > .wf-s1-split {
+    flex: 1 0 0;
+    min-height: 220px;
+  }
+  .wf-stage-root > .wf-s1-split {
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+  }
+  .wf-s1-split > :is(.wf-s1-media-col, .wf-s1-script-col) {
+    position: static;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scrollbar-gutter: stable;
+    padding: 2px 5px 12px 2px;
+  }
+  .wf-s1-split > :is(.wf-s1-media-col, .wf-s1-script-col) > * {
+    flex-shrink: 0;
+  }
 }
 .fos-app .wf-studio .wf-rail-thumb {
   border-radius: 8px;
