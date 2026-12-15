@@ -8,6 +8,7 @@ import { coverFile, saveCoverFile } from '@/lib/projects/cover-client'
 import { ProjectCoverEditor } from './ProjectCoverEditor'
 import { CoverAction, CoverTile, ShotCover, Picture, defaultCrop, type CoverInfo } from './ProjectCovers'
 import { WorkMenu, type WorkActionHandlers } from './FosWorkPanels'
+import { GrayCover } from './GrayCover'
 import './project-stacks.css'
 const icons = {
   pile: 'M2 9l10-6 10 6-10 6z M2 13l10 6 10-6 M2 17l10 6 10-6',
@@ -281,7 +282,10 @@ export default function ProjectStacks({
         ) : (
           <>
             {tab === 0 && resume && parentWork && <section className="studio-resume" aria-label="继续创作">
-              <img key={resume.id} alt="" src={resume.coverImageUrl || currentCover(parentWork)?.upload || '/images/workflow-styles/chinese-3d-anime.webp'} onError={event => { event.currentTarget.hidden = true }} />
+              <GrayCover />
+              {(resume.coverImageUrl || currentCover(parentWork)?.upload) && (
+                <img key={resume.coverImageUrl || currentCover(parentWork)?.upload} alt="" src={resume.coverImageUrl || currentCover(parentWork)?.upload} onError={event => { event.currentTarget.hidden = true }} />
+              )}
               <div>
                 <small><AppIcon name="history" />继续创作</small>
                 <h2>{parentWork.name}</h2>
