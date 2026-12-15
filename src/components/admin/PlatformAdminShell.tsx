@@ -91,7 +91,7 @@ export function AdminBrand() {
   return (
     <div className="nori-admin-brand">
       <NoriBrandMark className="fos-logo-mark" />
-      <span className="fos-logo-text"><span className="a">LanMiao</span><span className="b">TV</span></span>
+      <span className="fos-logo-text lanmiao-wordmark" aria-hidden="true" />
       <span className="nori-admin-brand-badge">Admin</span>
     </div>
   )

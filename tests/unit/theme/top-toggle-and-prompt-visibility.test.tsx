@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NoriThemeToggle } from '@/components/theme/NoriThemeToggle'
 
 function readRepo(rel: string) {
@@ -26,6 +26,11 @@ describe('Top header theme switcher & light-mode MentionPromptEditor visibility'
         removeEventListener: () => {},
       }),
     })
+    const storage = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    })
     host = document.createElement('div')
     document.body.appendChild(host)
     root = createRoot(host)
@@ -33,6 +38,7 @@ describe('Top header theme switcher & light-mode MentionPromptEditor visibility'
 
   afterEach(() => {
     act(() => root.unmount())
+    vi.unstubAllGlobals()
     host.remove()
     delete document.documentElement.dataset.noriTheme
     delete document.documentElement.dataset.noriThemePref
@@ -59,13 +65,23 @@ describe('Top header theme switcher & light-mode MentionPromptEditor visibility'
     expect(darkBtn?.getAttribute('aria-pressed')).toBe('true')
   })
 
-  it('retains the dark rendering contract when selecting the orange palette', () => {
+  it('alternates nights across remounts and ignores repeated clicks on the active mode', () => {
+    window.localStorage.setItem('nori.lastNightPalette', 'orange')
     act(() => root.render(<NoriThemeToggle />))
-    const orange = host.querySelector<HTMLButtonElement>('[data-testid="nori-theme-toggle-orange"]')
-    act(() => orange?.click())
-    expect(document.documentElement.dataset.noriTheme).toBe('dark')
-    expect(document.documentElement.dataset.noriThemePref).toBe('orange')
-    expect(orange?.getAttribute('aria-pressed')).toBe('true')
+    const click = (mode: string) => act(() => host.querySelector<HTMLButtonElement>(`[data-theme-mode="${mode}"]`)!.click())
+    expect(host.querySelectorAll('button')).toHaveLength(2)
+    for (const night of ['dark', 'orange', 'dark']) {
+      click('light')
+      click('light')
+      expect(document.documentElement.dataset.noriTheme).toBe('light')
+      act(() => root.render(null))
+      act(() => root.render(<NoriThemeToggle />))
+      click('dark')
+      click('dark')
+      expect(document.documentElement.dataset.noriTheme).toBe('dark')
+      expect(document.documentElement.dataset.noriThemePref).toBe(night)
+      expect(window.localStorage.getItem('nori.lastNightPalette')).toBe(night)
+    }
     expect(host.querySelectorAll('[aria-pressed=true]')).toHaveLength(1)
   })
 

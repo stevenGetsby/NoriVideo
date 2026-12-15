@@ -247,8 +247,8 @@ function BalancePill({ points, dailyUsage, isMember, pointMode, creditAvailable 
 function WorkspaceLogo() {
   return (
     <Link href={{ pathname: '/projects' }} className="fos-logo" aria-label="LanMiaoTV 我的项目">
-      <NoriBrandMark size={25} className="fos-logo-mark" />
-      <span className="fos-logo-text"><span className="a">LanMiao</span><span className="b">TV</span></span>
+      <NoriBrandMark size={30} className="fos-logo-mark" alt="" />
+      <span className="fos-logo-text lanmiao-wordmark" aria-hidden="true" />
     </Link>
   )
 }
