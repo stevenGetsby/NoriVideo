@@ -65,7 +65,9 @@ export const GET = apiHandler(async (request: NextRequest) => {
   const available = params.get('available') === '1'
   const scope = ['personal', 'project', 'all'].includes(cleanText(params.get('scope'))) ? cleanText(params.get('scope')) : 'all'
   const personal = scope === 'personal' || projectId === PERSONAL_MATERIAL_PROJECT_ID
-  const shared = currentProject || scope === 'project'
+  const accountOnly = requestedScope === 'account'
+  if (accountOnly && (projectId || workId || forCanvas)) throw new ApiError('INVALID_PARAMS')
+  const shared = currentProject || scope === 'project' || accountOnly
   const type = normalizeType(params.get('type'))
   const requestedSource = cleanText(params.get('source'))
   const source = ALLOWED_SOURCES.has(requestedSource) ? requestedSource : ''
@@ -140,7 +142,7 @@ export const GET = apiHandler(async (request: NextRequest) => {
     ? [PERSONAL_MATERIAL_PROJECT_ID]
     : assetScope?.projectIds
     || (projectId
-    ? (available
+    ? (available && !shared
       ? Array.from(new Set([...readableProjects.map((project) => project.id), ...ACCOUNT_MATERIAL_PROJECT_IDS]))
       : [projectId])
     : [...readableProjects.map((project) => project.id), ...ACCOUNT_MATERIAL_PROJECT_IDS]))
@@ -150,22 +152,22 @@ export const GET = apiHandler(async (request: NextRequest) => {
     const id=cleanText((n.data as Record<string,unknown>|null)?.materialId);return id?[id]:[]
   }) : []
   const canvasAccess = forCanvas ? canvasMaterialWhere(workspaceUserIds,actor.actorId,projectIds,forCanvas,'all',mounted) : null
+  // Keep exact work queries strict. Aggregate reads must authorize each branch
+  // independently, since the virtual personal library is never a readable work.
+  const sharedIds = accountOnly ? [...ACCOUNT_MATERIAL_PROJECT_IDS]
+    : scope === 'project' && !projectId ? projectIds.filter(id => !ACCOUNT_MATERIAL_PROJECT_IDS.some(key => key === id))
+    : projectIds
+  const privateRows = { projectId: PERSONAL_MATERIAL_PROJECT_ID, personalOwnerId: actor.actorId }
+  const sharedRows = { projectId: { in: sharedIds }, personalOwnerId: null }
+  const exactWork = Boolean(projectId || workId) && requestedScope !== 'all' && !available
   const scopeWhere: Prisma.FrameosMaterialWhereInput = forCanvas ? {
-    ...canvasMaterialWhere(workspaceUserIds,actor.actorId,projectIds,forCanvas,scope,mounted),
+    ...canvasMaterialWhere(workspaceUserIds,actor.actorId,projectIds,forCanvas,currentProject ? 'project' : scope,mounted),
     ...(onlyWork ? {projectId:onlyWork} : {}),
     deletedAt: deleted ? { not: null } : null,
     status: 'ready',
   } : {
     userId: { in: workspaceUserIds },
-    projectId: personal ? PERSONAL_MATERIAL_PROJECT_ID : { in: projectIds },
-    ...(personal
-      ? { personalOwnerId: actor.actorId }
-      : shared
-        ? { personalOwnerId: null }
-        : { OR: [
-            { personalOwnerId: null },
-            { personalOwnerId: actor.actorId, projectId: PERSONAL_MATERIAL_PROJECT_ID },
-          ] }),
+    ...(personal ? privateRows : shared || exactWork ? sharedRows : { OR: [sharedRows, privateRows] }),
     deletedAt: deleted ? { not: null } : null,
   }
   const baseWhere: Prisma.FrameosMaterialWhereInput = {
