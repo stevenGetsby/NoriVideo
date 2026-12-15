@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import Image from 'next/image'
+import { CoverPixels } from './CoverPixels'
 import { GrayCover } from './GrayCover'
 import type { WorkProject } from './types'
 
@@ -19,6 +20,7 @@ export function WorkCover({ project, fallbackUrl, compact = false }: {
         <Image className="work-cover-image works-project-cover-image" key={imageUrl} src={imageUrl}
           onError={() => setFailed(list => [...list, imageUrl])} alt="" fill unoptimized sizes="320px" />
       ) : <GrayCover />}
+      {!compact && <CoverPixels />}
     </span>
   )
 }
