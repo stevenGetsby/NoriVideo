@@ -1,6 +1,7 @@
 'use client'
 
 import './batch-workflow.css'
+import { workflowErrorText } from '@/lib/batch-workflow/workflow-error-text'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { Link, useRouter } from '@/i18n/navigation'
@@ -1256,7 +1257,17 @@ export function BatchWorkflowClient({
   }, [createAdvancedOpen])
 
   // Derived active item, modelConfig, stage state, and skills
-  const items = useMemo(() => activeRun?.items || [], [activeRun?.items])
+  const items = useMemo(() => {
+    const names = { ...genConfig.modelDisplayNames, ...activeRun?.modelDisplayNames }
+    return (activeRun?.items || []).map(item => {
+      const stageStates = { ...item.stageStates }
+      for (const stage of Object.keys(stageStates) as WorkflowStage[]) {
+        const state = stageStates[stage]
+        if (state?.error) stageStates[stage] = { ...state, error: workflowErrorText(state.error, names) }
+      }
+      return { ...item, stageStates, errorMessage: item.errorMessage && workflowErrorText(item.errorMessage, names) }
+    })
+  }, [activeRun?.items, activeRun?.modelDisplayNames, genConfig.modelDisplayNames])
   const activeItem = useMemo(
     () => items.find((i) => i.id === selectedItemId) || items[0] || null,
     [items, selectedItemId],
@@ -6529,7 +6540,7 @@ export function BatchWorkflowClient({
                 key={toast.id}
                 className={`wf-toast${toast.tone === 'success' ? ' is-success' : toast.tone === 'error' ? ' is-error' : ''}`}
               >
-                <span>{toast.text}</span>
+                <span>{toast.tone === 'error' ? workflowErrorText(toast.text, mergedModelDisplayNames) : toast.text}</span>
                 <button
                   type="button"
                   className="wf-btn wf-btn-ghost wf-btn-icon wf-btn-sm"

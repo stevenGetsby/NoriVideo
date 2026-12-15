@@ -1,8 +1,12 @@
 'use client'
 
-import { sanitizePublicError } from '@/lib/errors/sanitize-public-error'
+import { generationFailure } from '@/lib/errors/generation-failure'
 
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { NodeCommands } from '../components/StudioEditorTools'
+import Preview from '@/components/ui/icons/ph/arrows-out'
+import DownloadSimple from '@/components/ui/icons/ph/download-simple'
+import HistoryClock from '@/components/ui/icons/ph/clock-counter-clockwise'
 import { createPortal } from 'react-dom'
 import {
   AlertTriangle,
@@ -38,6 +42,7 @@ import { toCanvasDisplayImageUrl, toDisplayImageUrl, toPlayableVideoUrl, toVideo
 import { useCanvasEditor, useCanvasMultiSelection, type CanvasNodeAction } from '../CanvasEditorContext'
 import { areCanvasNodePropsEqual } from '../drag-perf'
 import { selectZoomBucket } from '../zoom-bucket'
+import NotePencil from '@/components/ui/icons/ph/note-pencil'
 import type { CanvasFlowNode } from '../editor-types'
 import { CanvasModel3DViewer } from '../components/CanvasModel3D'
 import { CanvasMediaPreviewDialog } from '../components/CanvasMediaPreviewDialog'
@@ -165,7 +170,7 @@ export const CreativeNode = memo(function CreativeNode(props: NodeProps<CanvasFl
   const multiSelected = useCanvasMultiSelection()
   const chromeVisible = selected && !multiSelected
   const mediaType = displayType(props as unknown as CanvasFlowNode)
-  const Icon = ICONS[mediaType as keyof typeof ICONS] || ImageIcon
+  const Icon = props.type === 'note' ? NotePencil : ICONS[mediaType as keyof typeof ICONS] || ImageIcon
   const status = data.__server?.status || 'IDLE'
   const imageSource = mediaType === 'image'
     ? data.contentUrl || data.imageUrl || data.posterUrl || null
@@ -241,12 +246,10 @@ export const CreativeNode = memo(function CreativeNode(props: NodeProps<CanvasFl
       videoPlayingRef.current = false
     }
   }, [id, mediaType, videoActive, videoUrl])
-  const inlineActions = mediaType === 'image'
-    ? actions
+  const inlineActions = mediaType === 'image' || mediaType === 'video'
+    ? ['preview','history','download'].flatMap(kind => actions.filter(item=>item.action===kind))
     : actions.filter(({ action }) => action === 'preview' || action === 'download')
-  const overflowActions = mediaType === 'image'
-    ? []
-    : actions.filter(({ action }) => action !== 'preview' && action !== 'download')
+  const overflowActions = actions.filter(item=>!inlineActions.includes(item))
   const references = mediaType === 'video' ? data.generation?.referenceSummary || [] : []
   const hiddenReferenceCount = references.length - COLLAPSED_REFERENCE_COUNT
   const visibleReferences = references.slice(0, COLLAPSED_REFERENCE_COUNT)
@@ -466,7 +469,7 @@ export const CreativeNode = memo(function CreativeNode(props: NodeProps<CanvasFl
             className={action === 'favorite' && data.isFavorited ? 'is-active' : ''}
             onClick={() => editor.runNodeAction(id, action)}
           >
-            <ActionIcon />
+            {action==='preview' ? <><Preview/>预览</> : action==='history' ? <><HistoryClock/>生成历史</> : action==='download' ? <DownloadSimple/> : <ActionIcon />}
           </button>
         ))}
         {overflowActions.length > 0 ? (
@@ -502,6 +505,7 @@ export const CreativeNode = memo(function CreativeNode(props: NodeProps<CanvasFl
             ) : null}
           </div>
         ) : null}
+        {chromeVisible && (mediaType==='image'||mediaType==='video') && <NodeCommands id={id}/>}
       </NodeToolbar>
 
       <header className="nori-canvas-node-label">
@@ -530,7 +534,7 @@ export const CreativeNode = memo(function CreativeNode(props: NodeProps<CanvasFl
 
       <div ref={imageContainerRef} className="nori-canvas-node-body">
         {mediaType !== 'text' ? <span className="nori-canvas-node-drag-frame" title="拖动节点" aria-hidden="true" /> : null}
-        {mediaType === 'text' ? <CanvasTextContent id={id} value={data.text || ''} marks={data.textMarks} readOnly={editor.readOnly} /> : null}
+        {mediaType === 'text' ? <CanvasTextContent id={id} isNote={props.type === 'note'} value={data.text || ''} marks={data.textMarks} readOnly={editor.readOnly} /> : null}
         {mediaType === 'image' && imageUrl ? <CanvasPreviewImage src={imageUrl} alt={title} fill sizes="480px" style={{ objectFit: 'contain' }} onError={() => { if (originalImageUrl) setImageUrl(originalImageUrl) }} /> : null}
         {canPreviewPanorama ? (
           <button
@@ -598,7 +602,7 @@ export const CreativeNode = memo(function CreativeNode(props: NodeProps<CanvasFl
         ) : null}
         {status === 'FAILED' ? (
           // Display-only on purpose: a one-click retry here was mis-triggered and re-submitted paid generations.
-          <div className="nodrag nori-canvas-node-error" role="alert"><AlertTriangle />{sanitizePublicError(data.errorMessage || '生成失败')}</div>
+          <div className="nodrag nowheel nori-canvas-node-error" role="alert" style={{maxHeight:'75%',overflow:'auto',overflowWrap:'anywhere'}}><AlertTriangle /><div>{generationFailure(data.errorMessage || '生成失败')}{data.errorMessage && <details onPointerDown={e=>e.stopPropagation()} onClick={e=>e.stopPropagation()}><summary style={{cursor:'pointer'}}>查看原始报错</summary>{generationFailure(data.errorMessage,true)}</details>}</div></div>
         ) : null}
         {status === 'FAILED' && data.cgtid ? <div className="nodrag nori-canvas-node-error">cgtid：{data.cgtid}（向上游反馈时提供）</div> : null}
       </div>

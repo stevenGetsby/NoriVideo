@@ -2,7 +2,9 @@
 
 import { useEffect, useId, useRef, useState } from 'react'
 import { AlertTriangle, Check, Clock3, Copy, History, LoaderCircle, RefreshCw, Server, X } from '@/components/ui/icons'
+import { generationFailure } from '@/lib/errors/generation-failure'
 import { MediaImage } from '@/components/media/MediaImage'
+import { retryVideoProxy } from '@/lib/media/retry-video-proxy'
 import { toDisplayImageUrl, toPlayableAudioUrl, toPlayableVideoUrl, toVideoPosterUrl } from '@/lib/media/image-url'
 import type { CanvasFlowNode } from '../editor-types'
 import { canvasApi } from '../api/client'
@@ -77,7 +79,7 @@ function historyPreview(item: CanvasGenerationHistoryItem, mediaType: string) {
     const videoUrl = toPlayableVideoUrl(item.url)
     if (!videoUrl) return <div className="nori-canvas-history-empty"><History /></div>
     const poster = toVideoPosterUrl(item.url, 480)
-    return <video src={videoUrl} poster={poster || undefined} controls playsInline preload="metadata" />
+    return <video src={videoUrl} onError={event => { retryVideoProxy(event.currentTarget) }} poster={poster || undefined} controls playsInline preload="metadata" />
   }
   if (mediaType === 'audio') {
     const audioUrl = toPlayableAudioUrl(item.url)
@@ -158,7 +160,7 @@ async function copyText(value: string) {
   if (!copied) throw new Error('复制失败')
 }
 
-export function CanvasHistoryDialog({ node, projectId, canvasId, onDemand = false, canUse = true, onUse, onClose }: { node: CanvasFlowNode; projectId?: string; canvasId?: string; onDemand?: boolean; canUse?: boolean; onUse: (item: CanvasGenerationHistoryItem) => void; onClose: () => void }) {
+export function CanvasHistoryDialog({ compare = false, node, projectId, canvasId, onDemand = false, canUse = true, onUse, onClose }: { compare?: boolean; node: CanvasFlowNode; projectId?: string; canvasId?: string; onDemand?: boolean; canUse?: boolean; onUse: (item: CanvasGenerationHistoryItem) => void; onClose: () => void }) {
   const mediaType = node.data.mediaType || node.type || 'image'
   const fetchHistory = onDemand || (mediaType === 'video' && Boolean(projectId && canvasId))
   const [history, setHistory] = useState<CanvasGenerationHistoryItem[]>(node.data.history || [])
@@ -176,6 +178,9 @@ export function CanvasHistoryDialog({ node, projectId, canvasId, onDemand = fals
   const previewTitleId = useId()
   const item = history.find((entry) => entry.id === selectedId)
     || history.find((entry) => isCanvasHistoryItemCurrent(entry, node.data, mediaType)) || history[0]
+  const [peerId, setPeerId] = useState('')
+  const peers = history.filter(entry=>entry.id!==item?.id && entry.status==='ready')
+  const peer = compare ? peers.find(entry=>entry.id===peerId) || peers[0] : undefined
   const itemId = item?.id
   const needsDetail = fetchHistory && item?.references === undefined && Boolean(itemId)
   const detailsLoaded = useRef(new Set<string>())
@@ -273,7 +278,7 @@ export function CanvasHistoryDialog({ node, projectId, canvasId, onDemand = fals
       else onClose()
     }}>
       <header className="canvas-history-header">
-        <div><h2 id={titleId}>生成历史</h2><p><span>{node.data.title || '未命名节点'}</span><span>{count} 个版本</span></p></div>
+        <div><h2 id={titleId}>{compare ? '版本对比' : '生成历史'}</h2><p><span>{node.data.title || '未命名节点'}</span><span>{count} 个版本</span></p></div>
         <button ref={closeButton} type="button" className="canvas-history-icon" aria-label="关闭生成历史" onClick={onClose}><X /></button>
       </header>
       <div className="canvas-history-body nowheel">
@@ -285,7 +290,11 @@ export function CanvasHistoryDialog({ node, projectId, canvasId, onDemand = fals
         </div> : null}
         {item ? <article key={item.id} className="canvas-history-version">
           <div className="canvas-history-version-header"><h3>版本 V{versionNumber(history.indexOf(item))}</h3><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString('zh-CN')}</time></div>
+          {compare && !peer && !loading && <p>请选择或加载另一个已完成版本进行对比。</p>}
+          <div className={peer?'studio-history-pair':undefined}>
           <div className="nori-canvas-history-preview">{historyPreview(item, mediaType)}<span className={`is-${item.status}`}>{item.status === 'ready' ? '完成' : item.status === 'failed' ? '失败' : item.status === 'processing' ? '生成中' : '排队中'}</span></div>
+          {peer && <div><div className="nori-canvas-history-preview">{historyPreview(peer,mediaType)}</div><label>对比版本 <select value={peer.id} aria-label="对比版本" onChange={event=>setPeerId(event.target.value)}>{peers.map(entry=><option key={entry.id} value={entry.id}>V{versionNumber(history.indexOf(entry))}</option>)}</select></label></div>}
+          </div>
           <section className="canvas-history-section">
             <h3>本次引用{item.references ? ` · ${item.references.length} 项` : ''}</h3>
             {item.references?.length ? <div className="canvas-history-assets">{item.references.map((reference) => {
@@ -308,21 +317,25 @@ export function CanvasHistoryDialog({ node, projectId, canvasId, onDemand = fals
             <div className="canvas-history-section-heading"><h3>本次提示词</h3><button type="button" aria-label={`复制版本 ${versionNumber(history.indexOf(item))} 提示词`} disabled={!item.prompt} onClick={() => void copyPrompt(item)}>{copyState?.id === item.id && copyState.status === 'copied' ? <Check /> : <Copy />}{copyState?.id === item.id ? copyState.status === 'copied' ? '已复制' : '复制失败' : '复制'}</button></div>
             <p className="canvas-history-prompt">{item.prompt || '（未记录提示词）'}</p>
           </section>
-          {item.modelKey || parameters || cost !== null || item.errorMessage ? <details className="canvas-history-parameters">
+          {item.status==='failed' && item.errorMessage && <section className="canvas-history-section" role="alert">
+            <h3>失败原因</h3><p style={{overflowWrap:'anywhere'}}>{generationFailure(item.errorMessage)}</p>
+            <details><summary>查看原始报错</summary><p style={{overflowWrap:'anywhere'}}>{generationFailure(item.errorMessage,true)}</p></details>
+          </section>}
+          {item.modelKey || parameters || cost !== null ? <details className="canvas-history-parameters">
             <summary>生成详情</summary>
-            <p>{[canvasHistorySourceLabel(item), item.modelKey, parameters, cost === null ? null : `${actualCost !== null ? '实际' : '预计'} ${cost.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} 积分`, item.errorMessage].filter(Boolean).join(' · ')}</p>
+            <p>{[canvasHistorySourceLabel(item), item.modelKey, parameters, cost === null ? null : `${actualCost !== null ? '实际' : '预计'} ${cost.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} 积分`, item.status==='failed'?null:item.errorMessage].filter(Boolean).join(' · ')}</p>
           </details> : null}
           <button type="button" className="canvas-history-restore" disabled={!canUse || current || item.status !== 'ready' || !canvasHistoryHasRestorableValue(item, mediaType)} title={canUse ? undefined : '当前账号只有查看权限'} onClick={() => void fullItem(item).then(onUse).catch((useError: unknown) => setError(useError instanceof Error ? useError.message : '历史条目加载失败'))}>
             {current ? <><Check />当前版本</> : '设为当前版本'}
           </button>
-          {canUse && mediaType === 'video' ? <p className="canvas-history-muted">切换版本会保留编辑中的提示词和引用。</p> : null}
+          {canUse && mediaType === 'video' ? <p className="canvas-history-muted">切换版本将同时恢复已记录的提示词，保留当前引用。</p> : null}
         </article> : !loading ? <p className="canvas-history-muted">暂无历史生成结果</p> : null}
         {loading ? <p className="canvas-history-feedback" role="status"><LoaderCircle className="animate-spin" />正在加载历史…</p> : null}
         {nextCursor ? <button className="canvas-history-more" type="button" disabled={loading} onClick={() => void loadMore()}>加载更早版本</button> : null}
       </div>
       <dialog ref={previewDialog} className="canvas-history-asset-preview" aria-labelledby={previewTitleId} onClose={() => setPreview(null)} onClick={(event) => { if (event.target === event.currentTarget) previewDialog.current?.close() }}>
         {preview ? <div><header><h3 id={previewTitleId}>{preview.title}</h3><button className="canvas-history-icon" type="button" aria-label="关闭素材预览" onClick={() => previewDialog.current?.close()}><X /></button></header>
-          {preview.type === 'video' ? <video src={preview.url} controls playsInline preload="metadata" /> : preview.type === 'audio' ? <audio src={preview.url} controls /> : <MediaImage src={preview.url} alt={preview.title} width={720} height={540} />}</div> : null}
+          {preview.type === 'video' ? <video src={preview.url} onError={event => { retryVideoProxy(event.currentTarget) }} controls playsInline preload="metadata" /> : preview.type === 'audio' ? <audio src={preview.url} controls /> : <MediaImage src={preview.url} alt={preview.title} width={720} height={540} />}</div> : null}
       </dialog>
     </aside>
   )

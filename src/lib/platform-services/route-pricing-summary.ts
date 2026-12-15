@@ -7,6 +7,7 @@ import {
   resolveOfficialVideoFamily,
 } from '@/lib/model-pricing/official-video-base'
 import { isTokenTierPricingEntry } from '@/lib/model-pricing/lookup'
+import { bopPrices } from '@/lib/providers/bopbop/pricing-sync'
 import { readOpenLuxLiveModelPrice } from '@/lib/providers/openlux/pricing-sync'
 import {
   calcUpstreamImage,
@@ -28,6 +29,8 @@ export interface RuntimeModelCapabilityAndPriceSummary {
   costOriginText?: string
   /** Numeric sample upstream cost in CNY (for instant retail = sample * multiplier display) */
   sampleUnit: string
+  retailBaseCny?: number
+  retailTiers?: Record<string,number>
   sampleUpstreamCny: number | null
   /** LLM-specific input/output per 1M tokens upstream cost (CNY) */
   sampleInputCny?: number | null
@@ -73,6 +76,7 @@ export function formatRetailPriceFromSummary(
   }
 
   const upstream = summary.sampleUpstreamCny
+  const saleBase = summary.retailBaseCny ?? upstream
   let retailCny: number
   let antiInversion = false
   const isParityMode = pricingMode !== 'fixed' && Math.abs((Number.isFinite(multiplier) ? multiplier : 1) - 1) < 1e-6
@@ -95,12 +99,12 @@ export function formatRetailPriceFromSummary(
         ...health,
       }
     }
-    const fixedFlat = fixedRetailPrice.flatCny ?? upstream
-    antiInversion = fixedFlat + 1e-9 < upstream
-    retailCny = Math.max(fixedFlat, upstream)
+    const fixedFlat = fixedRetailPrice.flatCny ?? saleBase
+    antiInversion = fixedFlat + 1e-9 < saleBase
+    retailCny = Math.max(fixedFlat, saleBase)
   } else {
     const safeMult = Number.isFinite(multiplier) && multiplier >= 1 ? multiplier : 1
-    retailCny = Math.round(upstream * safeMult * 10_000) / 10_000
+    retailCny = Math.round(saleBase * safeMult * 10_000) / 10_000
     if (summary.type === 'llm' && typeof summary.sampleInputCny === 'number' && typeof summary.sampleOutputCny === 'number') {
       const effIn = Math.round(summary.sampleInputCny * safeMult * 10_000) / 10_000
       const effOut = Math.round(summary.sampleOutputCny * safeMult * 10_000) / 10_000
@@ -123,12 +127,12 @@ export function formatRetailPriceFromSummary(
     const isPerRequest = summary.videoBillingUnit === 'request'
     const tierPriceText = summary.videoTierSamples
       .map((tier) => {
-        const tierRetail = Math.round(tier.upstream5sCny * safeMult * 10_000) / 10_000
+        const tierRetail = Math.round((summary.retailTiers?.[tier.resolution.toLowerCase()] ?? tier.upstream5sCny) * safeMult * 10_000) / 10_000
         return `${tier.resolution.toUpperCase()} ${prefix}${fmtCnyCompact(tierRetail)}`
       })
       .join(' / ')
     const tierPtsText = summary.videoTierSamples
-      .map((tier) => Math.round(tier.upstream5sCny * safeMult * POINTS_PER_CNY))
+      .map((tier) => Math.round((summary.retailTiers?.[tier.resolution.toLowerCase()] ?? tier.upstream5sCny) * safeMult * POINTS_PER_CNY))
       .join(' / ')
     return {
       retailCnyText: `${tierPriceText} (${isPerRequest ? '按条' : '5s'})`,
@@ -203,6 +207,7 @@ export function buildRuntimeModelSummary(
   let upstreamPriceText = '未定价'
   let costOriginText: string | undefined
   let sampleUnit = '次'
+  const sale:Pick<RuntimeModelCapabilityAndPriceSummary,'retailBaseCny'|'retailTiers'>={}
   let sampleUpstreamCny: number | null = null
   let sampleInputCny: number | null = null
   let sampleOutputCny: number | null = null
@@ -260,7 +265,8 @@ export function buildRuntimeModelSummary(
       sampleUnit = '张'
       sampleUpstreamCny = baseCost
       if (parsed.provider === 'bopbop') {
-        costOriginText = 'BopBop 官网直连价'
+        sale.retailBaseCny=entry?.pricing.flatAmount
+        costOriginText = bopPrices(parsed.modelId)?.image != null ? 'BOPBOP 令牌报价' : '本地成本表（未同步）'
       }
     } else if (model.type === 'video') {
       const entry = findBuiltinPricingCatalogEntry('video' as PricingApiType, parsed.provider, parsed.modelId)
@@ -309,7 +315,9 @@ export function buildRuntimeModelSummary(
       if (discountRate !== null && officialBase !== null) {
         costOriginText = `官方 × ${discountRate}`
       } else if (parsed.provider === 'bopbop') {
-        costOriginText = 'BopBop 官网直连价'
+        sale.retailTiers=Object.fromEntries((entry?.pricing.tiers||[]).map(t=>[String(t.when.resolution).toLowerCase(),t.amount]))
+        sale.retailBaseCny=sale.retailTiers[defaultRes.toLowerCase()]
+        costOriginText = bopPrices(parsed.modelId) ? 'BOPBOP 令牌报价' : '本地成本表（未同步）'
       } else if (parsed.provider === 'bytestream') {
         costOriginText = 'ByteStream 网关基准价'
       } else if (parsed.provider === 'topenrouter') {
@@ -368,6 +376,7 @@ export function buildRuntimeModelSummary(
     upstreamPriceText,
     ...(costOriginText ? { costOriginText } : {}),
     sampleUnit,
+    ...sale,
     sampleUpstreamCny,
     ...(sampleInputCny !== null ? { sampleInputCny } : {}),
     ...(sampleOutputCny !== null ? { sampleOutputCny } : {}),

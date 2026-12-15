@@ -15,9 +15,7 @@ import { apiFetch } from '@/lib/api-fetch'
 import { readApiErrorMessage } from '@/lib/api/read-error-message'
 import { APP_VERSION } from '@/lib/app-meta'
 import { notify } from '@/lib/ui/feedback'
-import { useNoriTheme } from '@/lib/theme/useNoriTheme'
-
-const THEME_OPTIONS = [['dark', '深色'], ['light', '日间'], ['system', '跟随系统']] as const
+import { StudioPreferences } from './StudioControls'
 
 const FEEDBACK_TYPES = [
   ['bug', '页面问题'],
@@ -31,7 +29,7 @@ function ModalShell({ title, subtitle, width = 1000, dirty = false, busy = false
   const { requestClose, onBackdropMouseDown } = useDismissableDialog({ onClose, dirty, busy })
   return (
     <ViewportDialogLayer>
-      <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-black/55 p-6 pt-[8vh]" onMouseDown={onBackdropMouseDown}>
+      <div className="studio-modal-layer fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-black/55 p-6 pt-[8vh]" onMouseDown={onBackdropMouseDown}>
         <div className="w-full rounded-[12px] border border-[var(--fos-border-mid)] bg-[var(--fos-bg-3)] p-6 shadow-2xl" style={{ maxWidth: width }} role="dialog" aria-modal="true" aria-label={title}>
           <div className="mb-5 flex items-start justify-between">
             <div>
@@ -214,7 +212,6 @@ export function AccountModal({
   onLogout: () => void
   onClose: () => void
 }) {
-  const { preference, setPreference } = useNoriTheme()
   const [displayAccount, setDisplayAccount] = useState(account)
   const spaceLabel = workspaceMode === 'personal' ? '个人版空间' : '团队版空间'
 
@@ -244,7 +241,7 @@ export function AccountModal({
   }
 
   return (
-    <ModalShell title="个人中心" width={620} onClose={onClose}>
+    <ModalShell title="个人设置" width={620} onClose={onClose}>
       <div className="space-y-4">
         <div className="rounded-[12px] border border-[var(--fos-border-soft)] bg-[var(--fos-bg-1)] p-5">
           <div className="mb-4 flex items-center justify-between gap-3">
@@ -343,11 +340,7 @@ export function AccountModal({
           </div>
         </div>
         <div className="rounded-[12px] border border-[var(--fos-border-soft)] bg-[var(--fos-bg-1)] p-5">
-          <div className="mb-4 text-[15px] font-bold text-[var(--fos-text-1)]">外观</div>
-          <div className="flex gap-2 border-t border-[var(--fos-border-soft)] pt-4" role="radiogroup" aria-label="外观">
-            {THEME_OPTIONS.map(([value, label]) => <button key={value} type="button" role="radio" aria-checked={preference === value} className={`fos-btn fos-btn-sm${preference === value ? ' is-active' : ''}`} onClick={(event) => setPreference(value, event)}>{label}</button>)}
-          </div>
-          <p className="mt-3 text-[12px] text-[var(--fos-text-4)]">只影响当前这台设备上的显示。</p>
+          <StudioPreferences />
         </div>
         {canOpsDistribution ? (
           <div className="border-t border-[var(--fos-border-soft)] pt-3">

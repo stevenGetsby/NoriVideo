@@ -1,7 +1,10 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { useStore } from '@xyflow/react'
+import { useReactFlow, useStore } from '@xyflow/react'
+import { pauseOtherMedia } from '../media-playback'
+import { boardClips } from '@/lib/interactive/board-clips'
+import { SequencePreview } from '@/features/interactive/SequencePreview'
 import { AlertTriangle, ArrowUpRight, CheckCircle2, LayoutGrid, Play, SlidersHorizontal, Sparkles, X } from '@/components/ui/icons'
 import { Link } from '@/i18n/navigation'
 import { compileChapter, isStoryNodeType } from '@/lib/interactive/compile'
@@ -54,6 +57,15 @@ function Overlay({ story, onFocusNode }: { story: StoryCanvasContextValue; onFoc
   const { errors, warnings } = countIssues(issues)
   // D5: remain neutral until the chapter has content or the user has tried it.
   const [trialled, setTrialled] = useState(false)
+  const { getNodes } = useReactFlow()
+  const [clips, setClips] = useState<ReturnType<typeof boardClips>>([])
+  const playingOverlay = clips.length > 0 || story.trialEntryId !== undefined
+  useEffect(() => {
+    // Overlay players are separate from the canvas media registry.
+    if (playingOverlay) pauseOtherMedia()
+  }, [playingOverlay])
+  const clipOnly = useStore(state => !state.nodes.some(n => isStoryNodeType(n.type)) && state.nodes.some(n =>
+    (n.type === 'video' || n.type === 'production_video') && !!(n.data.videoUrl || n.data.contentUrl)))
   const nextSteps = isFreshStoryChapter(chapter) && !trialled
   const program = useMemo<StoryProgram>(
     () => ({
@@ -84,7 +96,12 @@ function Overlay({ story, onFocusNode }: { story: StoryCanvasContextValue; onFoc
           {nextSteps ? <Sparkles /> : errors || warnings ? <AlertTriangle /> : <CheckCircle2 />}
           {nextSteps ? '下一步' : errors ? `${errors} 个问题` : warnings ? `${warnings} 个提醒` : '检查通过'}
         </button>
-        <button type="button" className="is-primary" onClick={() => { setTrialled(true); story.openTrial(null) }}><Play />试玩本章</button>
+        <button type="button" className="is-primary" onClick={() => {
+          setTrialled(true)
+          const videos = clipOnly ? boardClips(getNodes(), story.projectId, chapterName) : []
+          if (videos.length) setClips(videos)
+          else story.openTrial(null)
+        }}><Play />{clipOnly ? '连播本章视频' : '试玩本章'}</button>
         <Link href={`/interactive/${story.story.workId}`} className="nori-story-bar-link">故事总览<ArrowUpRight /></Link>
       </div>
 
@@ -132,6 +149,8 @@ function Overlay({ story, onFocusNode }: { story: StoryCanvasContextValue; onFoc
         </section>
       ) : null}
 
+      {clips.length > 0 && <SequencePreview items={clips} title={`${chapterName} · 暂无剧情节点，按画布位置连播`}
+        aspectRatio={story.story.aspectRatio} onClose={() => setClips([])} />}
       {story.trialEntryId !== undefined ? (
         <InteractivePlayer
           program={program}

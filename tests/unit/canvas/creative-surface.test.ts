@@ -10,6 +10,7 @@ import {
   defaultCanvasNodeData,
   createFlowNode,
 } from '@/features/canvas/editor-types'
+import { videoTextPlan } from '@/features/canvas/video-text'
 import { CANVAS_NODE_TYPE_AUDIO, CANVAS_NODE_TYPE_VIDEO_SUPERRESOLVE } from '@/features/canvas/types'
 
 vi.mock('next-auth/react', () => ({
@@ -36,6 +37,21 @@ function enabledButtonContaining(markup: string, labelMarker: string): string {
 }
 
 describe('infinite canvas creative surface parity', () => {
+  it('adds an editable shot note without changing standalone video prompts', () => {
+    vi.stubGlobal('crypto', { randomUUID: () => 'shot-note' })
+    const panel = renderToStaticMarkup(React.createElement(CanvasAddPanel, { onAddNode: vi.fn(), onUpload: vi.fn() }))
+    enabledButtonContaining(panel, '分镜笔记')
+    const note = createFlowNode('note', { x: 5, y: 10 })
+    expect(note.type).toBe('note')
+    expect(note.data).toMatchObject({ title: '分镜笔记', mediaType: 'text', text: '', prompt: '' })
+    expect(note.data.generation).toBeUndefined()
+    note.data.text = '镜头调度\n中景推到近景'
+    expect(videoTextPlan('', []).prompt).toBe('')
+    expect(videoTextPlan('', [note, note]).prompt).toBe(note.data.text)
+    expect(videoTextPlan('原有提示词', [note]).prompt).toBe('原有提示词')
+    expect(defaultCanvasNodeData('text').title).toBe('文本节点')
+  })
+
   it('persists video superresolve presets as ordinary video nodes', () => {
     vi.stubGlobal('crypto', { randomUUID: () => 'superresolve-node' })
     const node = createFlowNode(CANVAS_NODE_TYPE_VIDEO_SUPERRESOLVE, { x: 0, y: 0 })
@@ -108,7 +124,8 @@ describe('infinite canvas creative surface parity', () => {
     expect(creativeNode).toContain('CANVAS_REPLACE_CONTENT_EVENT')
     expect(generator).toContain('title="替换当前节点内容"')
     expect(generator).toContain('onReplace: () => void')
-    expect(graph).toContain('onReplace={() => requestContentReplacement(selectedCreativeNode.id)}')
+    expect(graph).toContain('if (selectedCreativeNode) requestContentReplacement(selectedCreativeNode.id)')
+    expect(graph).toContain('onReplace={handleGeneratorReplace}')
     expect(graph).toContain('ref={replacementUploadRef}')
   })
 
@@ -131,7 +148,8 @@ describe('infinite canvas creative surface parity', () => {
     expect(graph).toContain('const selectedCreativeNode = directlySelectedCreativeNode')
     expect(graph).not.toContain('generatorPointer')
     expect(graph).not.toContain('generatorNodeId')
-    expect(graph).toContain('onClose={() => setNodes((current) => current.map((node) => node.id === selectedCreativeNode.id ? { ...node, selected: false } : node))}')
+    expect(graph).toContain('setNodes((current) => current.map((node) => node.id === targetId ? { ...node, selected: false } : node))')
+    expect(graph).toContain('onClose={handleGeneratorClose}')
     expect(generator).toContain('className="nori-canvas-generator-scroll"')
     expect(generator).toContain('<ViewportPortal>')
     expect(styles).toContain('max-height: calc(72dvh / var(--nori-interface-scale, 1.2));')
@@ -147,7 +165,7 @@ describe('infinite canvas creative surface parity', () => {
     expect(generator).toContain('orderedReferenceSummaries(')
     expect(requestCore).toContain('previewUrl: node.data.contentUrl')
     expect(creativeNode).toContain('nori-canvas-reference-strip')
-    expect(creativeNode).toContain('@{reference.title}')
+    expect(creativeNode).toContain('<ReferencePreview reference={reference} />')
     expect(creativeNode).toContain('aria-label={`放大预览 @${reference.title}`}')
     expect(creativeNode).toContain('<CanvasMediaPreviewDialog node={previewReferenceNode}')
     expect(creativeNode).toContain('createPortal(')
@@ -186,8 +204,10 @@ describe('infinite canvas creative surface parity', () => {
     expect(generator).toContain("['text', '全能参考', true]")
     expect(generator).toContain("['image', '图生视频', supportsImageToVideo]")
     expect(generator).toContain("['firstlastframe', '首尾帧', Boolean(currentModel?.raw?.firstLastFrame)]")
-    expect(generator).toContain('<span>生成声音</span>')
-    expect(generator).toContain('nori-canvas-generator-sound')
+    expect(generator).toContain('<span className="sr-only">生成声音</span>')
+    expect(generator).toContain('className="studio-sound"')
+    expect(generator).toContain('currentModel?.raw?.supportGenerateAudio && generateAudio ? <Sound/> : <Muted/>')
+    expect(generator).toContain('setGenerateAudio(changeGenerationSetting(next))')
     expect(generator).toContain('node.data.generation?.generateAudio ?? true')
     expect(generator).toContain('id="nori-canvas-parameter-fps-label">视频帧率</span>')
     expect(generator).toContain('nori-canvas-generator-parameter-grid')

@@ -4,6 +4,7 @@ import type { CanvasGenerateRequest as Request } from './CanvasGenerator'
 import { apiFetch } from '@/lib/api-fetch'
 import { useAccountBalance } from '@/hooks/common/useAccountBalance'
 import { fetchAllFrameosMaterials } from '@/components/frameos/materials/fetch-all-materials'
+import { frameosAssetAliasesFromMetadata } from '@/lib/frameos/material-category'
 import { buildCanvasLibraryMentionAssets, type CanvasMentionAsset } from './canvas-mention-references'
 import { toCanvasDisplayImageUrl, toDisplayImageUrl } from '@/lib/media/image-url'
 import { buildQuoteParams, type CanvasGenerationModelOption as Model } from '../generation/generate-request-core'
@@ -54,6 +55,8 @@ type Batch = { source: string; items: Candidate[]; winner?: string; collapsed?: 
 type Props = {
   canvasId:string
   assetRevision:number
+  shelfOpen: boolean
+  setShelfOpen: (value:boolean)=>void
   lastCategory:string
   prepareSwap:()=>Promise<unknown>
   finishSwap:(refresh:boolean)=>Promise<void>
@@ -103,7 +106,7 @@ async function quote(req: Request, nodes: Node[]) {
   if (!Number.isFinite(data.points) || data.points < 0) throw Error('未取得有效积分报价')
   return data.points as number
 }
-function ReferenceShelf({ projectId, canvasId, assetRevision, lastCategory, prepareSwap, finishSwap, onManage, selected, nodes, onQuick, message, onVoiceSaved }: Props) {
+function ReferenceShelf({ shelfOpen:open, setShelfOpen:setOpen, projectId, canvasId, assetRevision, lastCategory, prepareSwap, finishSwap, onManage, selected, nodes, onQuick, message, onVoiceSaved }: Props) {
   const {data:session}=useSession()
   const canSwap=hasAccountPermissions({role:session?.user?.role,permissions:session?.user?.permissions},['assetWrite'])
   const [swap,setSwap]=useState<{image?:FrameosMaterialItem}|null>(null)
@@ -121,14 +124,23 @@ function ReferenceShelf({ projectId, canvasId, assetRevision, lastCategory, prep
     player.current.src=url;setPlaying(a.id)
     void player.current.play().catch(err=>{if(err.name!=='AbortError'){stop();message('音色无法播放，请检查音频素材')}})
   }
-  const [open, setOpen] = useState(() => read('lm-quick-open', true)),
-    [library, setAssets] = useState<CanvasMentionAsset[]>([]),
+  const [library, setAssets] = useState<CanvasMentionAsset[]>([]),
     [category, chooseCategory] = useState('character'),
     [limit, more] = useState(20),
     [filter, search] = useState(''),
     [refresh, reload] = useState(0),
     [status, setStatus] = useState('')
   const assets=useMemo(()=>library.filter(a=>scope==='all'||(scope==='here'?mounted.has(a.materialId||''):scope==='mine'?a.material?.personal:!a.material?.personal)).map(a=>({...a,name:mounted.get(a.materialId||'')||a.name})).sort((a,b)=>Number(mounted.has(b.materialId||''))-Number(mounted.has(a.materialId||''))),[library,scope,mounted])
+  const matches = useMemo(() => {
+    const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
+    const term = normalize(filter)
+    if (!term) return assets
+    const matchingNodes = new Set(nodes.filter(n => normalize(n.data.title || '').includes(term)).map(n => n.data.materialId))
+    return assets.filter(({ name, material }) => material && (matchingNodes.has(material.id) || [
+      name, material.title, material.voice?.title, material.metadata?.originalName,
+      ...frameosAssetAliasesFromMetadata(material.metadata),
+    ].some(value => typeof value === 'string' && normalize(value).includes(term))))
+  }, [assets, filter, nodes])
   useEffect(()=>{if(lastCategory){chooseCategory(lastCategory);search('');setScope('all');more(20)}},[assetRevision,lastCategory])
   useEffect(() => {
     if (!open) return
@@ -141,9 +153,9 @@ function ReferenceShelf({ projectId, canvasId, assetRevision, lastCategory, prep
       .then((list) => {
         if (controller.signal.aborted) return
         setAssets(
-          buildCanvasLibraryMentionAssets(list, ['image']).filter(
-            (a) => !!a.category && Object.hasOwn(assetTypes,a.category),
-          ),
+          buildCanvasLibraryMentionAssets(list, ['image'])
+            .map(a => a.category === 'shot' ? { ...a, category: 'other' as const } : a)
+            .filter(a => !!a.category && Object.hasOwn(assetTypes, a.category)),
         )
         setStatus('')
       })
@@ -196,7 +208,8 @@ function ReferenceShelf({ projectId, canvasId, assetRevision, lastCategory, prep
     <aside
       ref={shelf}
       aria-label="快捷引用"
-      className={'lm-shelf ' + (open ? '' : 'compact')}
+      hidden={!open}
+      className="lm-shelf"
       onWheel={(e) => e.stopPropagation()}
     >
       <audio ref={player} hidden onEnded={stop}/>
@@ -208,7 +221,6 @@ function ReferenceShelf({ projectId, canvasId, assetRevision, lastCategory, prep
           title={open ? '收起快捷引用' : '展开快捷引用'}
           onClick={() => {
             stop()
-            write('lm-quick-open', !open)
             setOpen(!open)
           }}
         >
@@ -235,7 +247,6 @@ function ReferenceShelf({ projectId, canvasId, assetRevision, lastCategory, prep
               aria-label="收起引用栏"
               onClick={() => {
                 stop()
-                write('lm-quick-open', false)
                 setOpen(false)
               }}
             >
@@ -288,9 +299,7 @@ function ReferenceShelf({ projectId, canvasId, assetRevision, lastCategory, prep
             ) : (
               (filter.trim() ? Object.keys(assetTypes) : [category]).map((k) => {
                 const query = filter.trim().toLowerCase()
-                const pool = assets.filter(a => a.category === k && (
-                  a.name.toLowerCase().includes(query) || a.material?.title?.toLowerCase().includes(query) || a.material?.voice?.title?.toLowerCase().includes(query)
-                ))
+                const pool = matches.filter(a => a.category === k)
                 const looks=new Map<string,typeof pool>()
                 const idsInScope=new Set(pool.map(a=>a.materialId))
                 const items=pool.filter(a=>{
@@ -298,7 +307,8 @@ function ReferenceShelf({ projectId, canvasId, assetRevision, lastCategory, prep
                   if(query||!parent||!idsInScope.has(parent))return true
                   looks.set(parent,[...(looks.get(parent)||[]),a]);return false
                 }).slice(0,limit).flatMap(a=>expanded.includes(a.materialId||'')?[a,...(looks.get(a.materialId||'')||[])]:[a])
-                if(query&&!pool.length)return k==='character'&&!assets.some(a=>[a.name,a.material?.title,a.material?.voice?.title].some(t=>t?.toLowerCase().includes(query)))?<small key="none">暂无匹配素材</small>:null
+                if (query && !pool.length) return k === 'character' && !matches.length
+                  ? <small key="none">当前范围没有匹配素材。请检查来源筛选，或请原作者将图片和音色共享到当前项目。</small> : null
                 return (
                   <section key={k} data-category={k}>
                     {filter.trim() && (

@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Maximize2, Pause, Play, Volume2, VolumeX } from '@/components/ui/icons'
 import { attachMediaPlayer, pauseOtherMedia, recallPlayback, rememberPlayback } from '../media-playback'
 
+import { retryVideoProxy } from '@/lib/media/retry-video-proxy'
+
 function formatTime(seconds: number) {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00'
   const whole = Math.floor(seconds)
@@ -167,7 +169,7 @@ export function CanvasNodeVideo({
         }}
         onDurationChange={(event) => setDuration(event.currentTarget.duration)}
         onLoadedData={onLoadedData}
-        onError={onError}
+        onError={event => { if (!retryVideoProxy(event.currentTarget)) onError?.() }}
       />
       <button
         type="button"

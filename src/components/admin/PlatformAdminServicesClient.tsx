@@ -5,6 +5,7 @@ import { useSession } from 'next-auth/react'
 import { AppIcon } from '@/components/ui/icons'
 import { AdminAlert, AdminLoading, AdminMetric, PlatformAdminShell, type AdminNavKey } from '@/components/admin/PlatformAdminShell'
 import { PlatformAdminServicesPanels } from '@/components/admin/PlatformAdminServicesPanels'
+import { BopPricingCard } from './BopPricingCard'
 import { PlatformAdminSmsCard } from '@/components/admin/PlatformAdminSmsCard'
 import { apiFetch } from '@/lib/api-fetch'
 import { readApiErrorMessage } from '@/lib/api/read-error-message'
@@ -593,6 +594,7 @@ export function PlatformAdminServicesClient({ section = 'providers' }: { section
             probe={probe}
             onSyncOpenLux={() => void syncOpenLuxPricing()}
           />
+          {['providers','models','all'].includes(section) && <BopPricingCard key={String(saving)} update={setRuntimeModelSummaries}/>}
           {section === 'providers' || section === 'all' ? <PlatformAdminSmsCard /> : null}
           {isEditableSection && dirty ? (
             <div className="nori-admin-savebar" role="region" aria-label="未保存更改操作栏">

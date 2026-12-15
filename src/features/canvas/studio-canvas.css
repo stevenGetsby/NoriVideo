@@ -1,0 +1,586 @@
+/* The editor and toolbar use the workspace palette, including the stationary part of a wire. */
+html[data-nori-theme-pref='orange'] .nori-canvas-workspace[data-canvas-mode='canvas'] {
+  --studio-wire: #a8734c;
+  --studio-tip: #ffe2ac;
+  --studio-trail: #ff8c35;
+}
+html .nori-canvas-workspace[data-canvas-mode='canvas'] .react-flow__edge .react-flow__edge-path {
+  stroke: var(--studio-wire, color-mix(in srgb, var(--workspace-accent) 60%, transparent));
+  stroke-width: 1.5;
+}
+html
+  .nori-canvas-workspace[data-canvas-mode='canvas']
+  .react-flow__edge:is(.selected, :hover)
+  .react-flow__edge-path {
+  stroke: var(--workspace-accent);
+  stroke-width: 2;
+}
+html[data-nori-theme-pref='orange'] .nori-canvas-workspace[data-canvas-mode='canvas'] .canvas-edge-current {
+  --pulse-color: var(--studio-trail);
+  --pulse-tip: var(--studio-tip);
+}
+html body .nori-canvas-workspace[data-studio-controls] .lm-shelf[hidden],
+html body .nori-canvas-workspace .lm-branch-tools aside.lm-shelf[hidden],
+html
+  body
+  .nori-canvas-workspace[data-studio-controls]
+  :is(.nori-canvas-undo-redo, .canvas-workspace-gesture-hints) {
+  display: none;
+}
+html
+  .nori-canvas-workspace[data-studio-focus]
+  :is(.canvas-workspace-footer, .nori-canvas-minimap, .lm-branch-bar, .nori-canvas-chrome),
+html .fos-app:has([data-studio-focus]) > .fos-header {
+  visibility: hidden;
+}
+html
+  body
+  .nori-canvas-workspace[data-studio-controls]
+  .studio-rail
+  button:is([aria-expanded='true'], [aria-pressed='true']):not(.is-primary) {
+  background: var(--workspace-selected);
+  color: var(--workspace-accent);
+}
+html body .nori-canvas-workspace[data-studio-controls] .canvas-workspace-tools > .nori-canvas-organize-menu {
+  position: absolute;
+  inset: 0 auto auto 0;
+  max-height: calc(100dvh - 180px);
+  overflow: auto;
+  pointer-events: auto;
+  background: var(--workspace-surface);
+  border: 1px solid var(--workspace-border);
+  border-radius: 16px;
+  z-index: 48;
+}
+html body .nori-canvas-workspace[data-studio-controls] .studio-viewport {
+  max-width: 100%;
+  flex: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+html body .nori-canvas-workspace[data-studio-controls] .studio-viewport button {
+  flex: none;
+  width: auto;
+  padding: 0 5px;
+  font-size: 12px;
+  color: var(--workspace-text);
+}
+.studio-viewport button:disabled,
+.studio-multi:disabled,
+.studio-prefix button:disabled {
+  opacity: 0.38;
+}
+.studio-viewport input {
+  width: clamp(55px, 7vw, 108px);
+  height: 16px;
+  accent-color: var(--workspace-accent);
+  cursor: pointer;
+}
+.studio-viewport i {
+  display: block;
+  width: 1px;
+  height: 16px;
+  background: var(--workspace-border);
+}
+html body .nori-canvas-workspace[data-studio-controls] .canvas-workspace-footer-buttons svg {
+  width: 17px;
+  height: 17px;
+}
+@media (min-width: 930px) {
+  html body .nori-canvas-workspace[data-studio-controls] .nori-canvas-minimap {
+    left: auto !important;
+    right: var(--workspace-gutter) !important;
+    border-radius: 16px;
+  }
+  html
+    body
+    .nori-canvas-workspace[data-studio-controls][data-canvas-minimap-open]
+    .lm-branch-tools
+    aside.lm-shelf {
+    max-height: calc(100% - var(--lm-tools-end, 120px) - var(--lm-footer-space, 90px));
+  }
+}
+@media (max-width: 929px), (max-height: 589px) {
+  html body .nori-canvas-workspace[data-studio-controls] .canvas-workspace-tools > .nori-canvas-organize-menu {
+    top: 100%;
+    max-height: calc(100dvh - 230px);
+  }
+}
+@media (max-width: 929px) {
+  html body .nori-canvas-workspace[data-studio-controls] .canvas-workspace-footer-buttons > .studio-viewport {
+    max-width: calc(100% - 156px);
+    justify-content: flex-start;
+  }
+  html
+    body
+    .nori-canvas-workspace[data-studio-controls]
+    .canvas-workspace-footer-buttons
+    > .canvas-canvas-key-tools {
+    margin: 0;
+    padding: 2px;
+  }
+}
+/* Preserve the measured anchor, resize handle and canvas zoom. */
+html body .nori-canvas-workspace[data-canvas-mode] .nori-canvas-node:not(.is-error) .nori-canvas-node-body {
+  border-radius: 17px;
+  overflow: hidden;
+  border: 1px solid var(--workspace-border);
+  box-shadow: 0 5px 15px #0002;
+}
+html
+  body
+  .nori-canvas-workspace[data-canvas-mode]
+  .nori-canvas-node.is-selected:not(.is-error)
+  .nori-canvas-node-body {
+  outline: 2px solid var(--workspace-accent);
+  outline-offset: 2px;
+  border-color: transparent;
+}
+html body .nori-canvas-workspace[data-canvas-mode] .nori-canvas-node-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  max-width: calc(100vw - 28px);
+  padding: 6px 9px;
+  height: auto;
+  min-height: 42px;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-radius: 14px;
+}
+html body .nori-canvas-workspace[data-canvas-mode] .nori-canvas-node-toolbar button,
+.studio-versions,
+.studio-multi {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--workspace-text);
+  width: auto;
+  flex: none;
+  min-height: 29px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: transparent;
+}
+html .nori-canvas-node-toolbar button[title='全屏预览'] {
+  order: -3;
+}
+html .nori-canvas-node-toolbar button[title='生成历史'] {
+  order: -2;
+}
+.studio-node-commands {
+  display: contents;
+}
+.studio-versions {
+  order: -1;
+}
+.studio-multi {
+  order: 2;
+  border-left: 1px solid var(--workspace-border);
+}
+html .nori-canvas-node-toolbar svg,
+.studio-multi svg,
+.studio-versions svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+html body .nori-canvas-workspace[data-canvas-mode] .nori-canvas-generator {
+  container-type: inline-size;
+  --studio-pad: 16px;
+  --studio-muted: color-mix(in srgb, var(--workspace-text) 72%, transparent);
+  border-radius: 20px;
+  color: var(--workspace-text);
+}
+html body .nori-canvas-workspace .nori-canvas-generator .nori-canvas-generator-head {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px var(--studio-pad) 3px;
+  gap: 2px;
+  height: auto;
+  min-height: 40px;
+  border: none;
+}
+html body .nori-canvas-workspace .nori-canvas-generator .nori-canvas-generator-head-actions {
+  display: flex;
+  flex-flow: row wrap;
+  gap: 3px;
+  justify-content: flex-end;
+  margin-left: auto;
+  min-width: 0;
+}
+html body .nori-canvas-workspace .nori-canvas-generator .nori-canvas-generator-head button,
+html body .nori-canvas-generator-refs :is(.shot-voices, .studio-magnify) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-flow: row nowrap;
+  gap: 6px;
+  width: auto;
+  min-width: 28px;
+  height: 29px;
+  padding: 0 5px;
+  white-space: nowrap;
+  line-height: 1.4;
+  font-size: 12px;
+  font-weight: 450;
+  background: transparent;
+  border: 0;
+  color: var(--studio-muted);
+  border-radius: 8px;
+}
+html body .nori-canvas-workspace .nori-canvas-generator .nori-canvas-generator-head button svg,
+html body .nori-canvas-generator-refs :is(.shot-voices, .studio-magnify) svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+html body .nori-canvas-workspace .nori-canvas-generator .nori-canvas-generator-head button:is(:hover, .has-prefix),
+html
+  body
+  .nori-canvas-generator-refs
+  :is(.shot-voices, .studio-magnify):is(:hover, [aria-pressed='true'], [aria-expanded='true']) {
+  background: var(--workspace-selected);
+  color: var(--workspace-accent);
+}
+html body .nori-canvas-workspace .nori-canvas-generator .nori-canvas-generator-refs {
+  padding: 9px var(--studio-pad) 5px;
+  gap: 9px;
+  align-items: center;
+}
+html body .nori-canvas-generator-refs .shot-voices {
+  margin-left: auto;
+  color: var(--workspace-text);
+}
+html body .nori-canvas-generator-refs .shot-voices svg {
+  color: var(--workspace-accent);
+}
+html
+  body
+  .nori-canvas-generator-refs
+  :is(.nori-canvas-generator-ref, .nori-canvas-generator-ref-item, .nori-canvas-generator-ref-add) {
+  width: 46px;
+  height: 46px;
+  border-radius: 10px;
+  flex: none;
+}
+html body .nori-canvas-generator-refs .nori-canvas-generator-ref-add {
+  background: var(--workspace-control);
+  border: 1px dashed var(--workspace-border);
+}
+html body .nori-canvas-generator-refs .nori-canvas-generator-ref-add span {
+  display: none;
+}
+html body .nori-canvas-generator-refs .nori-canvas-generator-ref-add svg {
+  width: 20px;
+  height: 20px;
+}
+html body .nori-canvas-generator-refs .nori-canvas-generator-ref.is-selected:after {
+  border: 1px solid var(--workspace-border);
+  border-radius: 10px;
+}
+@media (hover: hover) {
+  html
+    body
+    .nori-canvas-generator-ref-item:not(:hover, :focus-within)
+    :is(.nori-canvas-generator-ref-remove, .nori-canvas-generator-ref-order) {
+    opacity: 0;
+  }
+}
+html body .nori-canvas-generator .canvas-editor-reference-panel:empty {
+  display: none;
+}
+.studio-paused {
+  color: var(--workspace-muted);
+}
+html body .nori-canvas-workspace .nori-canvas-generator .nori-canvas-generator-prompt {
+  padding: 9px calc(var(--studio-pad) + 2px) 8px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+html
+  body
+  .nori-canvas-workspace
+  .nori-canvas-generator
+  .nori-canvas-generator-prompt
+  :is(.mention-prompt-editor-layer, .mention-prompt-highlight, textarea, .fos-textarea) {
+  border: 0;
+  box-shadow: none;
+  outline: none;
+  background: transparent;
+  border-radius: 0;
+  font-size: 14px;
+  line-height: 1.85;
+  letter-spacing: normal;
+}
+html
+  body
+  .nori-canvas-workspace
+  .nori-canvas-generator
+  .nori-canvas-generator-prompt
+  :is(.mention-prompt-highlight, textarea, .fos-textarea) {
+  padding: 0;
+}
+html
+  body
+  .nori-canvas-workspace
+  .nori-canvas-generator:not(.is-fullscreen, [data-canvas-editor-resized])
+  .nori-canvas-generator-prompt
+  textarea {
+  min-height: 73px;
+}
+html body .nori-canvas-workspace .nori-canvas-generator .nori-canvas-generator-controls {
+  margin: 0 14px;
+  padding: 11px 2px 12px;
+  border-top: 1px solid var(--workspace-border);
+  gap: 6px;
+  align-items: center;
+  width: auto;
+  justify-content: space-between;
+}
+html body .nori-canvas-generator .nori-canvas-generator-settings-row {
+  flex: 1 1 245px;
+  min-width: 0;
+  gap: 4px;
+}
+html body .nori-canvas-generator .nori-canvas-generator-settings-row button.nori-canvas-parameter-trigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 55%;
+  height: 32px;
+  padding: 0 6px;
+  background: transparent;
+  box-shadow: none;
+  border: none;
+  color: var(--workspace-text);
+}
+html body .nori-canvas-generator .nori-canvas-generator-settings-row button.nori-canvas-parameter-trigger:hover {
+  background: var(--workspace-control);
+}
+html .nori-canvas-generator .nori-canvas-generator-settings-row .nori-canvas-parameter-trigger small {
+  color: inherit;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-size: 12px;
+}
+html .nori-canvas-generator .nori-canvas-generator-settings-row .canvas-editor-model-trigger:after {
+  content: '';
+  display: block;
+  height: 14px;
+  width: 1px;
+  background: var(--workspace-border);
+  margin-left: 6px;
+}
+html
+  .nori-canvas-generator
+  .nori-canvas-generator-settings-row
+  .nori-canvas-parameter-trigger:not(.canvas-editor-model-trigger)
+  > svg:last-child {
+  display: none;
+}
+html body .nori-canvas-generator .nori-canvas-generator-submit-row {
+  gap: 8px;
+  align-items: center;
+  margin-left: auto;
+}
+.studio-sound {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  background: var(--workspace-control);
+  color: var(--workspace-muted);
+  border-radius: 9px;
+}
+.studio-sound svg {
+  width: 17px;
+  height: 17px;
+}
+.studio-sound input {
+  cursor: pointer;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+}
+.studio-sound:has(input:focus-visible) {
+  outline: 2px solid var(--workspace-accent);
+}
+.studio-sound:has(input:checked),
+span.studio-sound {
+  color: var(--workspace-accent);
+  background: var(--workspace-selected);
+}
+.studio-sound:has(input:disabled) {
+  opacity: 0.42;
+}
+html
+  body
+  .nori-canvas-workspace
+  .nori-canvas-generator
+  .nori-canvas-generator-controls
+  button.nori-canvas-generate-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-width: 78px;
+  width: auto;
+  height: 36px;
+  padding: 4px 5px 4px 13px;
+  background: var(--studio-action);
+  border-radius: 24px;
+  color: white;
+  font-size: 13px;
+}
+html body .nori-canvas-workspace .nori-canvas-generator button.nori-canvas-generate-button svg:not(.animate-spin) {
+  height: 26px;
+  width: 26px;
+  border-radius: 50%;
+  padding: 5px;
+  background: white;
+  color: #242322;
+}
+html body .nori-canvas-workspace .nori-canvas-generator button.nori-canvas-generate-button:disabled {
+  opacity: 0.5;
+}
+@container (max-width:470px) {
+  html body .nori-canvas-workspace .nori-canvas-generator .nori-canvas-generator-head-actions {
+    gap: 1px;
+  }
+  html body .nori-canvas-workspace .nori-canvas-generator .nori-canvas-generator-head button {
+    font-size: 11px;
+    gap: 3px;
+    padding: 0 3px;
+  }
+  html body .nori-canvas-generator .nori-canvas-generator-settings-row {
+    flex-basis: 100%;
+  }
+}
+html body :is(.studio-prefix, .studio-voice-menu, .studio-folder) {
+  color: var(--workspace-text);
+  background: var(--workspace-surface);
+  border: 1px solid var(--workspace-border);
+  border-radius: 16px;
+  box-shadow: 0 18px 58px #0004;
+  padding: 9px;
+  overflow: auto;
+}
+html body .studio-prefix {
+  margin: auto;
+  width: min(520px, 92vw);
+  max-height: 88dvh;
+  padding: 24px;
+}
+.studio-prefix::backdrop {
+  background: var(--studio-dim);
+  backdrop-filter: blur(4px);
+}
+.studio-prefix h2 {
+  font-size: 17px;
+  font-weight: 600;
+}
+.studio-prefix p {
+  font-size: 13px;
+  color: var(--workspace-muted);
+  margin: 10px 0 16px;
+}
+.studio-prefix textarea {
+  width: 100%;
+  height: 160px;
+  border-radius: 10px;
+  border: 1px solid var(--workspace-border);
+  background: var(--workspace-bg);
+  padding: 14px;
+  color: inherit;
+  resize: vertical;
+}
+.studio-prefix footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+.studio-prefix small {
+  margin-right: auto;
+  color: var(--workspace-muted);
+}
+.studio-prefix button,
+.studio-folder button,
+.studio-history-pair select {
+  padding: 8px 16px;
+  border-radius: 10px;
+  background: var(--workspace-control);
+  color: var(--workspace-text);
+}
+.studio-prefix button:last-child {
+  background: var(--studio-action);
+  color: white;
+}
+.studio-folder button {
+  display: block;
+  width: 100%;
+  background: transparent;
+  text-align: left;
+}
+.studio-folder button:hover {
+  background: var(--workspace-selected);
+}
+@media (min-width: 801px) {
+  html body .nori-canvas-workspace[data-studio-controls] .lm-branch-tools .lm-branch-bar {
+    left: auto;
+    right: 16px;
+    transform: none;
+    max-width: min(240px, 23vw);
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px;
+    justify-content: flex-end;
+  }
+  html body .nori-canvas-workspace[data-studio-controls] .lm-branch-tools .lm-branch-bar button {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+html body .nori-canvas-workspace[data-studio-controls] .nori-canvas-generator .nori-canvas-generator-quote svg {
+  color: inherit;
+}
+html body .nori-canvas-workspace[data-studio-controls] .nori-canvas-generator-head .studio-match span {
+  display: inline;
+  max-width: none;
+  overflow: visible;
+  font-size: 12px;
+}
+html body .nori-canvas-workspace[data-studio-controls] .nori-canvas-node-toolbar .nori-canvas-compare-button {
+  border: 0;
+  opacity: 1;
+}
+html body .nori-canvas-workspace[data-studio-controls] .nori-canvas-node-toolbar button:disabled {
+  opacity: 0.45;
+}
+.studio-history-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+.studio-history-pair label {
+  font-size: 12px;
+}
+.studio-history-pair .nori-canvas-history-preview {
+  max-height: 30dvh;
+}

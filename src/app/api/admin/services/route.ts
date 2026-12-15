@@ -9,6 +9,7 @@ import {
   getPlatformServiceUsageOverview,
   savePlatformServiceConfig,
 } from '@/lib/platform-services'
+import { syncBop } from '@/lib/providers/bopbop/pricing-sync'
 import { buildRuntimeModelSummariesMap } from '@/lib/platform-services/route-pricing-summary'
 import {
   ensureOpenLuxPricingFreshInBackground,
@@ -92,6 +93,7 @@ export const PUT = apiHandler(async (request: NextRequest) => {
   const body = await request.json().catch(() => null)
   try {
     const config = await savePlatformServiceConfig(body)
+    await syncBop().catch(()=>null)
     logInfo('[PlatformServices] 全局服务配置已更新', {
       audit: true,
       operatorUserId: authResult.session.user.actorId || authResult.session.user.id,

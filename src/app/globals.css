@@ -7,6 +7,8 @@
 @import "../styles/workspace-surfaces.css";
 @import "../styles/nori-auth.css";
 @import "../styles/interface-type.css";
+@import "../styles/studio.css";
+@import "../styles/studio-surfaces.css";
 
 :root {
   --fos-font-display: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", ui-serif, Georgia, serif;

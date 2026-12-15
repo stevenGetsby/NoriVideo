@@ -62,6 +62,7 @@ import { buildNovelVideoExportFileName } from '@/lib/novel-promotion/video-expor
 import { savedSoundPolicies } from './branch-inputs'
 import { CANVAS_PANORAMA_ASPECT_RATIO, isSeedance25VideoModelKey, videoSoundPolicy } from '@/lib/canvas/generator-options'
 import { isTeamModelKey } from '@/lib/platform-services/team-model-mappings-contract'
+import { historyPromptPatch } from './history-prompt'
 import { composeVideoText } from './video-text'
 import {
   composeCanvasGlobalStylePrompt,
@@ -79,8 +80,13 @@ import type { CanvasMentionAsset } from './components/canvas-mention-references'
 import { CanvasGenerator, type CanvasGenerateRequest } from './components/CanvasGenerator'
 import { CANVAS_UPLOAD_MAX_ATTEMPTS, canvasUploadRetryDelay } from './upload-retry'
 import { CanvasChrome } from './components/CanvasChrome'
-import { canvasOrganizeOption } from './components/CanvasOrganizeMenu'
+import { canvasOrganizeOption, CanvasOrganizeMenu } from './components/CanvasOrganizeMenu'
+import { StudioRail, StudioViewport } from './components/StudioNavigation'
+import { ToolbarMount, type CommandSlot } from './components/StudioEditorTools'
+import KeyboardIcon from '@/components/ui/icons/ph/keyboard'
+import './studio-canvas.css'
 import { CanvasConflictDialog, CanvasHistoryDialog, CanvasOfflineRecoveryDialog, CanvasRevisionDialog, CanvasTaskIdDialog } from './components/CanvasDialogs'
+import { studioFlag, type StudioResult } from '@/components/frameos/StudioControls'
 import { CanvasHelpPanel } from './components/CanvasHelpPanel'
 import { CanvasImageOperationDialog, type CanvasImageOperationInput, type CanvasImageOperationMode } from './components/CanvasImageOperationDialog'
 import { CanvasImageEditDialog } from './components/CanvasImageEditDialog'
@@ -541,6 +547,22 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
   useEffect(() => { assetsOpenRef.current = assetsOpen }, [assetsOpen])
   useEffect(() => { helpOpenRef.current = helpOpen }, [helpOpen])
   const [minimapVisible, setMinimapVisible] = useState(false)
+  const [studioGrid, showGrid] = useState(true)
+  const [studioFlow, showFlow] = useState(true)
+  useEffect(() => {
+    setMinimapVisible(studioFlag('map', false))
+    showGrid(studioFlag('grid', true))
+    showFlow(studioFlag('motion', true))
+    const update = (event: Event) => {
+      const { key, enabled } = (event as CustomEvent).detail
+      if (key === 'grid') showGrid(enabled)
+      if (key === 'motion') showFlow(enabled)
+      if (key === 'lm-quick-open') { setShelfOpen(enabled);setFocusMode(false) }
+      if (key === 'map') setMinimapVisible(enabled)
+    }
+    window.addEventListener('studio-preference', update)
+    return () => window.removeEventListener('studio-preference', update)
+  }, [])
   const [organizeMode, setOrganizeMode] = useState<CanvasOrganizeMode>('horizontal')
   const [organizeOpen, setOrganizeOpen] = useState(false)
   const [layoutAnimating, setLayoutAnimating] = useState(false)
@@ -572,6 +594,11 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
   const pendingMentionGeneratorRef = useRef<string | null>(null)
   const [generatorPanelWidth, setGeneratorPanelWidth] = useState(CANVAS_GENERATOR_PANEL_WIDTH_DEFAULT)
   const [canvasSurfaceSize, setCanvasSurfaceSize] = useState({ width: 1280, height: 800 })
+  const [compareVersions, setCompareVersions] = useState(false)
+  const [commandSlot, setCommandSlot] = useState<CommandSlot|null>(null)
+  const mountCommands = useCallback((id:string, element:HTMLSpanElement|null)=>{
+    setCommandSlot(current=>element ? {id,element} : current?.id===id ? null : current)
+  },[])
   const [historyNodeId, setHistoryNodeId] = useState<string | null>(null)
   const [taskIdInfo, setTaskIdInfo] = useState<{ taskId: string; title: string } | null>(null)
   const persistentPollFailuresRef = useRef(new Map<string, number>())
@@ -691,6 +718,13 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
   // A wire released on empty canvas makes the browser fire a click on the pane; it must not close the menu the release just opened.
   const wireReleaseClickRef = useRef(false)
   const edgeSelectionGestureRef = useRef<{ pointerId: number; start: { x: number; y: number }; additive: boolean } | null>(null)
+  const [shelfOpen, setShelfOpen] = useState(()=>studioFlag('lm-quick-open',true))
+  const [focusMode,setFocusMode] = useState(false)
+  const showShelf = (open:boolean)=>{
+    setShelfOpen(open)
+    if(open){setFocusMode(false);setAssetsOpen(false);setAddOpen(false);setOrganizeOpen(false)}
+    try { localStorage.setItem('lm-quick-open',String(open)) } catch { /* local preference only */ }
+  }
   const [handTool, setHandTool] = useState(false)
 
   const spacePanActiveRef = useRef(false)
@@ -2561,7 +2595,7 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
       || action === 'panorama_preview'
       || (action === 'studio_3d' && (node.type === 'model_3d' || node.type === 'studio_3d'))
     if (readOnly && !safeInReadOnly) return
-    if (action === 'history') { setAgentOpen(false); setHistoryNodeId(nodeId); return }
+    if (action === 'history') { setCompareVersions(false); setAgentOpen(false); setHistoryNodeId(nodeId); return }
     if (action === 'preview' && ['image', 'video', 'audio'].includes(getMediaType(node))) { setMediaPreviewNodeId(nodeId); return }
     if (node.type === 'group' && (action === 'arrange_grid' || action === 'arrange_horizontal' || action === 'arrange_vertical')) {
       if (readOnly) return
@@ -4400,7 +4434,23 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
     if (globalStyleNode) updateNodeData(globalStyleNode.id, { text: value })
   })
   const handleGeneratorVideoPrefixPromptChange = useStableCallback((value: string) => {
-    if (videoPrefixNode) updateNodeData(videoPrefixNode.id, { text: value })
+    if (readOnly || writeLocked) return
+    if (videoPrefixNode) {
+      updateNodeData(videoPrefixNode.id, { text: value, textMarks: undefined })
+      return
+    }
+    if (!value.trim() || !selectedCreativeNode || !ensureNodeCapacity(1)) return
+    if (nodesRef.current.some(n => getMediaType(n)==='text' && n.data.videoPrefixPrompt)) {
+      setToast('已有前置文本节点，请先检查画布中的前置设置')
+      return
+    }
+    const left = Math.min(...nodesRef.current.map(n=>n.position.x),selectedCreativeNode.position.x)
+    const prefix = createFlowNode('text', {x:left-400,y:selectedCreativeNode.position.y})
+    prefix.selected=false
+    prefix.data={...prefix.data,title:'视频统一前置提示词',text:value,videoPrefixPrompt:true}
+    record('设置视频统一前置提示词')
+    setNodes(current=>[...current,prefix])
+    markChanged('设置视频统一前置提示词')
   })
   const toggleVideoPrefix = useStableCallback((id:string, enabled:boolean) => {
     if (readOnly || writeLocked) return
@@ -4423,7 +4473,7 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
     } else apply()
   })
   const renderGenerator = () => selectedCreativeNode && wrapperRef.current
-    ? <CanvasGenerator assetRevision={assetRevision} quickAsset={quickAsset?.id===selectedCreativeNode.id ? quickAsset.asset : null} consumeQuickAsset={()=>setQuickAsset(null)} onCompareModels={mode==='canvas' && !writeLocked ? (request,models)=>setBranchChoice({request,models}) : undefined} projectId={projectId} canvasId={initialGraph.canvas.id} node={selectedCreativeNode} incomingNodes={incomingNodes} secondaryNodeIds={secondaryIncomingNodeIds} referenceNodes={stableContentNodes} viewportLayerTarget={wrapperRef.current} panelWidth={renderedGeneratorPanelWidth} onPanelWidthChange={updateGeneratorPanelWidth} onDraftChange={handleGeneratorDraftChange} onGenerate={handleGenerate} onOpenHistory={() => { setAgentOpen(false); setHistoryNodeId(selectedCreativeNode.id) }} onReplace={handleGeneratorReplace} onClose={handleGeneratorClose} onAddReferences={handleGeneratorAddReferences} onRemoveReference={handleGeneratorRemoveReference} onToggleReferenceVoice={handleGeneratorToggleReferenceVoice} onSelectLibraryMaterial={handleGeneratorSelectLibraryMaterial} onMatchPromptMaterials={writeLocked ? undefined : handleGeneratorMatchPromptMaterials} injectedReferenceNodeIds={generatorReferenceInjection.nodeId === selectedCreativeNode.id ? generatorReferenceInjection.ids : EMPTY_REFERENCE_NODE_IDS} onFocus={handleGeneratorFocus} globalStyleNodeId={globalStyleNode?.id} globalStyleSourceTitle={globalStyleNode?.data.title || '未命名文本'} globalStylePrompt={typeof globalStyleNode?.data.text === 'string' ? globalStyleNode.data.text : ''} onGlobalStylePromptChange={handleGeneratorGlobalStylePromptChange} onToggleVideoPrefix={writeLocked || readOnly ? undefined : toggleVideoPrefix} videoPrefixNodeId={videoPrefixNode?.id} videoPrefixSourceTitle={videoPrefixNode?.data.title || '未命名文本'} videoPrefixPrompt={typeof videoPrefixNode?.data.text === 'string' ? videoPrefixNode.data.text : ''} onVideoPrefixPromptChange={handleGeneratorVideoPrefixPromptChange} />
+    ? <CanvasGenerator commandSlot={commandSlot} assetRevision={assetRevision} quickAsset={quickAsset?.id===selectedCreativeNode.id ? quickAsset.asset : null} consumeQuickAsset={()=>setQuickAsset(null)} onCompareModels={mode==='canvas' && !writeLocked ? (request,models)=>setBranchChoice({request,models}) : undefined} projectId={projectId} canvasId={initialGraph.canvas.id} node={selectedCreativeNode} incomingNodes={incomingNodes} secondaryNodeIds={secondaryIncomingNodeIds} referenceNodes={stableContentNodes} viewportLayerTarget={wrapperRef.current} panelWidth={renderedGeneratorPanelWidth} onPanelWidthChange={updateGeneratorPanelWidth} onDraftChange={handleGeneratorDraftChange} onGenerate={handleGenerate} onOpenHistory={(compare=false) => { setCompareVersions(compare);setAgentOpen(false); setHistoryNodeId(selectedCreativeNode.id) }} onReplace={handleGeneratorReplace} onClose={handleGeneratorClose} onAddReferences={handleGeneratorAddReferences} onRemoveReference={handleGeneratorRemoveReference} onToggleReferenceVoice={handleGeneratorToggleReferenceVoice} onSelectLibraryMaterial={handleGeneratorSelectLibraryMaterial} onMatchPromptMaterials={writeLocked ? undefined : handleGeneratorMatchPromptMaterials} injectedReferenceNodeIds={generatorReferenceInjection.nodeId === selectedCreativeNode.id ? generatorReferenceInjection.ids : EMPTY_REFERENCE_NODE_IDS} onFocus={handleGeneratorFocus} globalStyleNodeId={globalStyleNode?.id} globalStyleSourceTitle={globalStyleNode?.data.title || '未命名文本'} globalStylePrompt={typeof globalStyleNode?.data.text === 'string' ? globalStyleNode.data.text : ''} onGlobalStylePromptChange={handleGeneratorGlobalStylePromptChange} onToggleVideoPrefix={writeLocked || readOnly ? undefined : toggleVideoPrefix} videoPrefixNodeId={videoPrefixNode?.id} videoPrefixSourceTitle={videoPrefixNode?.data.title || '未命名文本'} videoPrefixPrompt={typeof videoPrefixNode?.data.text === 'string' ? videoPrefixNode.data.text : ''} onVideoPrefixPromptChange={handleGeneratorVideoPrefixPromptChange} />
     : null
   const historyNode = historyNodeId ? stableContentNodes.find((node) => node.id === historyNodeId) || null : null
   const hydrationKey = useMemo(() => {
@@ -4807,7 +4857,8 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
 
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (document.querySelector('dialog.lm-assets-v2[open], dialog.lm-branch-dialog[open], dialog.canvas-editor-manager[open], .fos-dialog[aria-label^="设置角色音色"]') || (event.target instanceof Element && event.target.closest('.lm-branch-tools input'))) return
+      if (document.querySelector('dialog.studio-finder[open], dialog.studio-prefix[open], .studio-modal-layer')) return
+      if (document.querySelector('dialog.studio-shortcuts[open], dialog.lm-assets-v2[open], dialog.lm-branch-dialog[open], dialog.canvas-editor-manager[open], .fos-dialog[aria-label^="设置角色音色"]') || (event.target instanceof Element && event.target.closest('.lm-branch-tools input'))) return
       const dismissTransientUi = () => {
         setContextMenu(null)
         setWireMenu(null)
@@ -5337,6 +5388,23 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
   }, [])
   const handleOpenLibrary = useCallback(() => setPickerOpen(true), [])
   const handleToolbarUpload = useCallback(() => mode==='canvas'?requestAsset({toolbar:true}):openUploadPicker(), [mode,openUploadPicker])
+  useEffect(() => {
+    const search = (event: Event) => {
+      const names: Record<string,string> = {image:'图片', video:'视频', audio:'音频', note:'分镜笔记', text:'文本',group:'分组',playlist:'播放列表'}
+      const detail = (event as CustomEvent<{items:StudioResult[]}>).detail
+      detail.items = nodesRef.current.map(({id,type,data})=>({
+        id, name:data.title || names[type || ''] || '未命名节点',kind:names[type || ''] || '其他',
+        text:[data.text,data.prompt].filter(Boolean).join(' '),
+        select:()=>{
+          if(!nodesRef.current.some(n=>n.id===id))return
+          setNodes(current=>current.map(n=>({...n,selected:n.id===id})))
+          fitCanvasView([id],{padding:0.6,maxZoom:1,duration:220})
+        },
+      }))
+    }
+    window.addEventListener('studio-node-search', search)
+    return ()=>window.removeEventListener('studio-node-search', search)
+  },[fitCanvasView,setNodes])
   const handleToggleMinimap = useCallback(() => setMinimapVisible((value) => !value), [])
   const handleZoomIn = useCallback(() => { void flow?.zoomIn({ duration: 120 }) }, [flow])
   const handleZoomOut = useCallback(() => { void flow?.zoomOut({ duration: 120 }) }, [flow])
@@ -5368,7 +5436,10 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
       <div
         data-canvas-hand={handTool ? "true" : undefined}
         data-canvas-mode={mode}
+        data-studio-focus={focusMode || undefined}
+        data-studio-controls={mode==='canvas' && !readOnly && !writeLocked || undefined}
         data-canvas-history-open={historyNode ? 'true' : undefined}
+        data-studio-motion={studioFlow ? undefined : 'off'}
         data-canvas-minimap-open={minimapVisible ? 'true' : undefined}
         className={`nori-canvas-workspace${readOnly ? ' is-readonly' : ''}${productionSyncing ? ' is-syncing' : ''}${layoutAnimating ? ' is-layout-animating' : ''}${nodeDragging ? ' is-node-dragging' : ''}${agentOpen && !readOnly && mode === 'canvas' ? ' has-agent-panel' : ''}`}
         ref={wrapperRef}
@@ -5377,6 +5448,7 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
           wireReleaseClickRef.current = false
           // Close popover panels when the click lands outside them.
           const target = event.target instanceof Element ? event.target : null
+          if (organizeOpen && mode==='canvas' && target && !target.closest('.nori-canvas-organize-menu,.studio-rail')) setOrganizeOpen(false)
           if (target && !target.closest('.nori-canvas-alignment-menu')) event.currentTarget.querySelector('.nori-canvas-alignment-menu[open]')?.removeAttribute('open')
           if (target?.closest('.nori-canvas-agent-panel, .nori-canvas-agent-launcher')) return
           if (nodeTypeMenuRef.current && target && !target.closest('.nori-canvas-wire-menu')) setNodeTypeMenu(null)
@@ -5603,6 +5675,7 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
         }}
       >
         <div className="nori-canvas-surface">
+          <ToolbarMount.Provider value={mode==='canvas'?mountCommands:null}>
           <CanvasCurrentEdges.Provider value={currentEdges}>
           <ReactFlow<CanvasFlowNode, CanvasFlowEdge>
             nodes={markedFlowNodes}
@@ -5661,7 +5734,7 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
             {alignmentGuide || dragGuides.length ? <ViewportPortal>{(alignmentGuide ? [alignmentGuide] : dragGuides).map((guide) => <div key={guide.axis} aria-hidden="true" className={`nori-canvas-alignment-guide is-${guide.axis}`} style={guide.axis === 'x'
               ? { left: guide.coordinate, top: guide.start, height: guide.length }
               : { top: guide.coordinate, left: guide.start, width: guide.length }} />)}</ViewportPortal> : null}
-            <Background id="minor-grid" color="var(--workspace-grid-dot)" gap={21} size={2} />
+            {studioGrid && <Background id="minor-grid" color="var(--workspace-grid-dot)" gap={24} size={1.15} />}
             {mode === 'canvas' && !readOnly && <CanvasAgentGhostSlot feedback={agentFeedback} />}
             {projectionActive ? (
               <CanvasOverviewLayer
@@ -5703,6 +5776,7 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
             /> : null}
           </ReactFlow>
           </CanvasCurrentEdges.Provider>
+          </ToolbarMount.Provider>
           <div
             ref={marqueeRef}
             className="nori-canvas-marquee"
@@ -5715,7 +5789,9 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
         <CanvasChrome projectId={projectId} projectName={projectName} canvases={canvases} activeCanvas={activeCanvasWithCount} saveState={autosave.saveState} canUndo={canUndo} canRedo={canRedo} onSelectCanvas={onSelectCanvas} onCreateCanvas={onCreateCanvas} onRenameCanvas={onRenameCanvas} onDeleteCanvas={onDeleteCanvas} projectOptions={projectOptions} storyNavigation={storyNavigation} parentProjectId={parentProjectId} parentProjectName={parentProjectName} onSelectProject={onSelectProject} canvasHomeHref={canvasHomeHref} createProjectHref={createProjectHref} batchWorkflowHref={batchWorkflowHref} onUndo={undo} onRedo={redo} onRetrySave={autosave.retry} onOpenRevisions={openRevisions} syncingProduction={productionSyncing} canSyncProduction={!readOnly} readOnly={readOnly} onOpenProjectAssets={handleOpenProjectAssets} onSyncProduction={handleSyncProduction} />
 
         <div className="canvas-workspace-tools">
-        <CanvasToolRail editable={!readOnly} addOpen={addOpen} assetsOpen={assetsOpen} onToggleAdd={handleToggleAdd} onToggleAssets={handleToggleAssets} onOpenLibrary={handleOpenLibrary} onUpload={handleToolbarUpload} />
+        {mode==='canvas' && !readOnly && !writeLocked ? <StudioRail add={addOpen} assets={assetsOpen} shelf={shelfOpen && !focusMode && !assetsOpen && !addOpen && !organizeOpen} focus={focusMode} organize={organizeOpen} onAdd={handleToggleAdd} onShelf={()=>showShelf(!shelfOpen || focusMode || assetsOpen || addOpen || organizeOpen)} onAssets={handleToggleAssets} onLibrary={handleOpenLibrary} onUpload={handleToolbarUpload} onOrganize={handleToggleOrganize} onFocus={()=>{setFocusMode(!focusMode);setAddOpen(false);setAssetsOpen(false);setOrganizeOpen(false)}}/> :
+        <CanvasToolRail editable={!readOnly} addOpen={addOpen} assetsOpen={assetsOpen} onToggleAdd={handleToggleAdd} onToggleAssets={handleToggleAssets} onOpenLibrary={handleOpenLibrary} onUpload={handleToolbarUpload} />}
+        {mode==='canvas' && organizeOpen && !readOnly && !writeLocked && <CanvasOrganizeMenu mode={organizeMode} onOrganize={organize} onResetViewport={handleResetViewport}/> }
         {(selectedNodes.length > 1 || selectedEdges.length > 0) && !readOnly ? <div className="nori-canvas-selection-toolbar">{selectedNodes.length > 1 ? <>
           <button type="button" className="nori-canvas-batch-connect-handle is-primary" disabled={writeLocked} aria-label="拖到目标节点批量连接" title="按住拖到目标节点；也可直接拖动已选节点。Esc 取消"
             onPointerDown={(event) => {
@@ -5750,10 +5826,11 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
         {stableContentNodes.length === 0 ? <CanvasEmptyState readOnly={readOnly} onAdd={(type) => addNode(type)} onUpload={handleToolbarUpload} /> : null}
         <div className="canvas-workspace-footer" ref={footerRef}>
           <div className="canvas-workspace-footer-buttons">
-            <CanvasViewportControls minimapVisible={minimapVisible} zoom={viewport.zoom} organizeMode={organizeMode} organizeOpen={organizeOpen} canOrganize={!readOnly} storyOrganize={mode === 'story' && storyCanvas ? storyActions.organize : undefined} onToggleMinimap={handleToggleMinimap} onZoomIn={handleZoomIn} onZoomOut={handleZoomOut} onFitView={handleFitAllView} onResetViewport={handleResetViewport} onToggleOrganize={handleToggleOrganize} onOrganize={organize} />
+            {mode==='canvas' && !readOnly && !writeLocked ? <StudioViewport hand={handTool} setHand={setHandTool} zoom={viewport.zoom} setZoom={zoom=>void flow?.zoomTo(zoom)} out={handleZoomOut} inside={handleZoomIn} fit={handleFitAllView} map={minimapVisible} toggleMap={handleToggleMinimap} undo={undo} redo={redo} canUndo={canUndo} canRedo={canRedo}/> :
+            <CanvasViewportControls minimapVisible={minimapVisible} zoom={viewport.zoom} organizeMode={organizeMode} organizeOpen={organizeOpen} canOrganize={!readOnly} storyOrganize={mode === 'story' && storyCanvas ? storyActions.organize : undefined} onToggleMinimap={handleToggleMinimap} onZoomIn={handleZoomIn} onZoomOut={handleZoomOut} onFitView={handleFitAllView} onResetViewport={handleResetViewport} onToggleOrganize={handleToggleOrganize} onOrganize={organize} />}
             <div className="canvas-canvas-key-tools">
-              <button type="button" aria-pressed={handTool} title="抓手工具 (H) / 选择 (V)" onClick={() => setHandTool(!handTool)}>{handTool ? '抓手' : '选择'}</button>
-              <button type="button" aria-expanded={helpOpen} onClick={() => { setAddOpen(false); setAssetsOpen(false); setOrganizeOpen(false); setHelpOpen((open) => !open) }}>快捷键</button>
+              {(mode!=='canvas' || readOnly || writeLocked) && <button type="button" aria-pressed={handTool} title="抓手工具 (H) / 选择 (V)" onClick={() => setHandTool(!handTool)}>{handTool ? '抓手' : '选择'}</button>}
+              <button type="button" aria-label="快捷键" title="快捷键" aria-expanded={helpOpen} onClick={() => { setAddOpen(false); setAssetsOpen(false); setOrganizeOpen(false); setHelpOpen((open) => !open) }}><KeyboardIcon/></button>
             </div>
             {mode === 'canvas' && !readOnly && !agentOpen ? <CanvasAgentLauncher onOpen={() => { setHistoryNodeId(null); setAgentOpen(true) }} /> : null}
           </div>
@@ -5775,7 +5852,7 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
           if(added.length){const origin=centerPosition(),cols=Math.ceil(Math.sqrt(added.length));insertMaterials(added.map((material,i)=>({material,position:{x:origin.x+i%cols*360,y:origin.y+Math.floor(i/cols)*260}})))}
           setToast('资产已保存，快捷引用已更新')
         }}/>}
-        {mode==='canvas' && !writeLocked ? <BranchTools canvasId={initialGraph.canvas.id} prepareSwap={prepareGenerationSubmission} finishSwap={async refresh=>{
+        {mode==='canvas' && !writeLocked ? <BranchTools shelfOpen={shelfOpen && !focusMode && !addOpen && !assetsOpen && !organizeOpen} setShelfOpen={showShelf} canvasId={initialGraph.canvas.id} prepareSwap={prepareGenerationSubmission} finishSwap={async refresh=>{
           setLastCategory('');refreshAssets(v=>v+1)
           try {
             if(refresh) await mergeAutosaveServerVersion()
@@ -5797,10 +5874,19 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
           ? <StoryWireMenu state={wireMenu} onPick={handleWirePick} />
           : <CanvasWireMenu state={wireMenu} items={wireMenu.story === 'media' ? (mode === 'story' ? MEDIA_WIRE_MENU_ITEMS : CANVAS_ADD_NODE_ITEMS) : undefined} onPick={handleWirePick} />) : null}
         {nodeTypeMenu ? <CanvasNodeTypeMenu state={nodeTypeMenu} storyMode={mode === 'story' && Boolean(storyCanvas)} onDismiss={() => setNodeTypeMenu(null)} onPick={(type, interaction) => { addNode(type, nodeTypeMenu.flowPosition, interaction); setNodeTypeMenu(null) }} onUpload={() => { openUploadPicker(nodeTypeMenu.flowPosition); setNodeTypeMenu(null) }} /> : null}
-        {historyNode ? <CanvasHistoryDialog key={historyNode.id} node={historyNode} projectId={projectId} canvasId={initialGraph.canvas.id} onDemand={summaryMode} canUse={!readOnly} onClose={() => setHistoryNodeId(null)} onUse={(item) => {
+        {historyNode ? <CanvasHistoryDialog compare={compareVersions} key={historyNode.id} node={historyNode} projectId={projectId} canvasId={initialGraph.canvas.id} onDemand={summaryMode} canUse={!readOnly} onClose={() => setHistoryNodeId(null)} onUse={(item) => {
           void prepareNodeForWrite(historyNode.id).then(() => {
             const type = getMediaType(historyNode)
-            updateNodeData(historyNode.id, { text: type === 'text' && typeof item.text === 'string' ? item.text : historyNode.data.text, ...(type === 'text' ? { textMarks: undefined } : {}), contentUrl: type === 'text' ? historyNode.data.contentUrl : item.url, imageUrl: type === 'image' ? item.url : historyNode.data.imageUrl, videoUrl: type === 'video' ? item.url : historyNode.data.videoUrl, audioUrl: type === 'audio' ? item.url : historyNode.data.audioUrl, materialId: type === 'text' ? historyNode.data.materialId : item.materialId || historyNode.data.materialId }, '选用历史版本')
+            updateNodeData(historyNode.id, {
+              ...historyPromptPatch(item, type),
+              text: type === 'text' && typeof item.text === 'string' ? item.text : historyNode.data.text,
+              ...(type === 'text' ? { textMarks: undefined } : {}),
+              contentUrl: type === 'text' ? historyNode.data.contentUrl : item.url,
+              imageUrl: type === 'image' ? item.url : historyNode.data.imageUrl,
+              videoUrl: type === 'video' ? item.url : historyNode.data.videoUrl,
+              audioUrl: type === 'audio' ? item.url : historyNode.data.audioUrl,
+              materialId: type === 'text' ? historyNode.data.materialId : item.materialId || historyNode.data.materialId,
+            }, '选用历史版本')
           }).catch((error: unknown) => setToast(error instanceof Error ? error.message : '节点详情加载失败'))
         }} /> : null}
         {revisionsOpen ? <CanvasRevisionDialog revisions={revisions} currentRevision={canvasRef.current.revision} loading={revisionsLoading} restoringId={restoringRevisionId} canRestore={!readOnly} error={revisionsError} onReload={() => void loadRevisions()} onRestore={(revision) => void restoreRevision(revision)} onClose={() => { if (!restoringRevisionId) setRevisionsOpen(false) }} /> : null}

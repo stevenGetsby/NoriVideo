@@ -24,6 +24,7 @@ import { InteractionOverlay } from './player/InteractionOverlay'
 import { applyBeatOutcome, createResolutionGate, type FiredBeats } from './player/beat-scheduler'
 import type { DirectionMapping } from './player/interaction-sessions'
 import { lockedOptionPress } from './player/locked-choice'
+import { retryVideoProxy } from '@/lib/media/retry-video-proxy'
 import { pictureState, seekToLastFrame, standaloneBackdrop } from './player/playback-plan'
 import { playerNow } from './player/player-clock'
 import type { StageTurn } from './player/stage-orientation'
@@ -146,7 +147,7 @@ function StageMedia({ media, onEnded, onSkip, videoRef, paused = false, rate = 1
           onLoadedMetadata={() => { applyRate(); seekToEnd() }}
           onLoadedData={() => { setLoading(false); seekToEnd() }}
           onWaiting={() => setLoading(true)}
-          onError={() => setFailed(true)}
+          onError={event => { if (!retryVideoProxy(event.currentTarget)) setFailed(true) }}
           onPlay={(e) => { if (freezeLastFrame) { e.currentTarget.pause(); return } applyRate() }}
           onEnded={onEnded}
         />
@@ -433,7 +434,7 @@ function InteractionBackdrop({ media, freeze, during, baseRate, paused = false, 
         onLoadedMetadata={() => { applyRate(); freezeFrame() }}
         onLoadedData={() => { setLoading(false); freezeFrame() }}
         onWaiting={() => setLoading(true)}
-        onError={() => setFailed(true)}
+        onError={event => { if (!retryVideoProxy(event.currentTarget)) setFailed(true) }}
         onPlay={(e) => { if (freeze) { e.currentTarget.pause(); return } applyRate() }}
         onEnded={(e) => e.currentTarget.pause()}
       />
