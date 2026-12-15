@@ -19,7 +19,7 @@ type CaptchaStatus = 'loading' | 'idle' | 'dragging' | 'verifying' | 'success' |
 
 export interface SliderCaptchaModalProps {
   open: boolean
-  purpose: 'login' | 'register'
+  purpose: 'login' | 'register' | 'reset_password'
   english?: boolean
   onClose: () => void
   onSuccess: (passTicket: string) => void

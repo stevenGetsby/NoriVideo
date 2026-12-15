@@ -19,7 +19,7 @@ export const POST = apiHandler(async (request: NextRequest) => {
   const challengeId = typeof body.challengeId === 'string' ? body.challengeId : ''
   const x = Number(body.x)
   const durationMs = Number(body.durationMs)
-  const purpose = body.purpose === 'login' ? 'login' : 'register'
+  const purpose = body.purpose === 'reset_password' ? 'reset_password' : body.purpose === 'login' ? 'login' : 'register'
 
   const result = await verifySliderCaptcha({
     challengeId,
