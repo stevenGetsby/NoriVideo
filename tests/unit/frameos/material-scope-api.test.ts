@@ -34,9 +34,9 @@ const readScope = vi.hoisted(() => ({
 vi.mock('@/lib/api-auth', () => authMock)
 vi.mock('@/lib/prisma', () => ({ prisma: prismaMock }))
 vi.mock('@/lib/collaboration/access', () => ({
-  getWorkspaceActor: () => ({
-    workspaceOwnerId: 'workspace-1',
-    actorId: 'member-1',
+  getWorkspaceActor: (current: typeof session) => ({
+    workspaceOwnerId: current.user.workspaceOwnerId,
+    actorId: current.user.actorId,
     isManagement: false,
   }),
   projectReadScopeWhere: readScope.projectReadScopeWhere,
@@ -58,9 +58,9 @@ vi.mock('@/lib/storage', () => ({
 function expectFirstPageScope(scope: Record<string, unknown>) {
   // The cursor query reserves a top-level AND for the existing ACL and the
   // cursor/search clauses. Matching OR at that level would weaken the ACL.
-  expect(prismaMock.frameosMaterial.findMany.mock.calls[0]?.[0]).toMatchObject({
-    where: { AND: [expect.objectContaining(scope)] },
-  })
+  const clauses = prismaMock.frameosMaterial.findMany.mock.calls[0][0].where.AND
+  expect(clauses[0]).toMatchObject(scope)
+  expect(clauses.length).toBeGreaterThanOrEqual(2)
 }
 
 describe('FrameOS material project scopes', () => {
@@ -98,10 +98,13 @@ describe('FrameOS material project scopes', () => {
     })
     expectFirstPageScope({
       userId: { in: ['workspace-1', 'member-1'] },
-      projectId: { in: ['project-a', 'project-b', 'global', 'global-asset-hub'] },
+      OR: [
+        { projectId: { in: ['project-a', 'project-b', 'global', 'global-asset-hub'] }, personalOwnerId: null },
+        { projectId: 'personal', personalOwnerId: 'member-1' },
+      ],
       deletedAt: null,
-      type: 'image',
     })
+    expect(prismaMock.frameosMaterial.findMany.mock.calls[0][0].where.AND[1]).toMatchObject({ type: 'image' })
     await expect(response.json()).resolves.toMatchObject({
       projects: [
         { id: 'project-a', name: '甲作品' },
@@ -255,18 +258,36 @@ describe('FrameOS material project scopes', () => {
     expectFirstPageScope({ projectId: 'personal', personalOwnerId: 'member-1' })
   })
 
-  it('combines only own personal materials and shared project materials in the accessible scope', async () => {
+  it.each(['workspace-1', 'member-1'])('keeps private uploads visible only to the current actor %s', async actorId => {
     const { GET } = await import('@/app/api/frameos/materials/route')
-    const response = await GET(buildMockRequest({ path: '/api/frameos/materials?scope=all', method: 'GET' }), { params: Promise.resolve({}) })
+    authMock.requireUserAuth.mockResolvedValueOnce({ session: { user: { ...session.user, actorId } } })
+    prismaMock.project.findMany.mockResolvedValueOnce([])
+    const response = await GET(buildMockRequest({ path: '/api/frameos/materials?scope=all&query=test&source=upload', method: 'GET' }), { params: Promise.resolve({}) })
     expect(response.status).toBe(200)
-    expectFirstPageScope({ OR: [{ personalOwnerId: null }, { personalOwnerId: 'member-1', projectId: 'personal' }] })
+    const [acl, filters] = prismaMock.frameosMaterial.findMany.mock.calls[0][0].where.AND
+    expect(acl).toEqual({
+      userId: { in: ['workspace-1', 'member-1'] }, deletedAt: null,
+      OR: [
+        { projectId: { in: ['global', 'global-asset-hub'] }, personalOwnerId: null },
+        { projectId: 'personal', personalOwnerId: actorId },
+      ],
+    })
+    expect(filters).toMatchObject({ source: 'upload', AND: [{ OR: [{ title: { contains: 'test' } }] }] })
+    expect(prismaMock.frameosMaterial.count.mock.calls[0][0].where).toEqual({ ...acl, deletedAt: { not: null } })
+  })
+
+  it('isolates account shares from projects and personal uploads', async () => {
+    const { GET } = await import('@/app/api/frameos/materials/route')
+    const response = await GET(buildMockRequest({ path: '/api/frameos/materials?scope=account', method: 'GET' }), { params: Promise.resolve({}) })
+    expect(response.status).toBe(200)
+    expectFirstPageScope({ projectId: { in: ['global', 'global-asset-hub'] }, personalOwnerId: null })
   })
 
   it('excludes personal records from the shared-project scope', async () => {
     const { GET } = await import('@/app/api/frameos/materials/route')
     const response = await GET(buildMockRequest({ path: '/api/frameos/materials?scope=project', method: 'GET' }), { params: Promise.resolve({}) })
     expect(response.status).toBe(200)
-    expectFirstPageScope({ personalOwnerId: null })
+    expectFirstPageScope({ projectId: { in: ['project-a', 'project-b'] }, personalOwnerId: null })
   })
 
   it('scopes category=missingVoice strictly to character images and resolves bound audio voices cleanly', async () => {
