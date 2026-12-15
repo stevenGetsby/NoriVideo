@@ -402,6 +402,15 @@ function finalizeDecodedSkillEntries(
       `指定的目标阶段（stage="${String(options.stage)}"）无效，必须为 script_analysis、script_rewrite、asset_extraction 或 storyboard 之一。`,
     )
   }
+  if (
+    options.fallbackStage !== undefined
+    && options.fallbackStage !== null
+    && !isValidSkillWorkflowStage(options.fallbackStage)
+  ) {
+    throw new Error(
+      `指定的兜底阶段（fallbackStage="${String(options.fallbackStage)}"）无效，必须为 script_analysis、script_rewrite、asset_extraction 或 storyboard 之一。`,
+    )
+  }
 
   const rawFmStage = readRawFrontmatterField(rawSkillMd, 'stage')
   const validFmStage: WorkflowStage | null =
@@ -418,11 +427,6 @@ function finalizeDecodedSkillEntries(
   } else if (validFmStage) {
     resolvedStage = validFmStage
   } else if (options.fallbackStage && isValidSkillWorkflowStage(options.fallbackStage)) {
-    if (rawFmStage && options.requireStage) {
-      throw new Error(
-        `SKILL.md 中的 stage「${rawFmStage}」无效，必须为 script_analysis、script_rewrite、asset_extraction 或 storyboard 之一。`,
-      )
-    }
     resolvedStage = options.fallbackStage
     if (rawFmStage) {
       warnings.push(`SKILL.md 中的 stage="${rawFmStage}" 无效，已按阶段 ${resolvedStage} 兜底解析。`)

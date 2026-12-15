@@ -614,4 +614,159 @@ describe('batch-workflow Skill Package API & run-script contract', () => {
     )
     expect(evilRes.status).toBe(400)
   })
+
+  it('preserves valid SKILL.md frontmatter stage over FormData fallback stage, and falls back to FormData stage when SKILL.md omits or declares non-S1-S4 stage', async () => {
+    // Case A: SKILL.md explicitly declares `stage: script_rewrite`, while UI attaches fallback `stage: storyboard`
+    const rewriteZip = buildSkillPackageZipArchive({
+      dirName: 'rw-preserve-stage',
+      files: {
+        'SKILL.md': [
+          '---',
+          'name: "带合法阶段的洗稿包"',
+          'slug: "rw-preserve-stage"',
+          'stage: "script_rewrite"',
+          '---',
+          '',
+          '请严格保持原视频节奏并输出改写分场 JSON。',
+        ].join('\n'),
+        'references/pacing.md': '# 节奏守恒\n保持时长一致。',
+      },
+    })
+
+    const parseWithFallbackForm = new FormData()
+    parseWithFallbackForm.append('mode', 'parse')
+    parseWithFallbackForm.append('stage', 'storyboard')
+    parseWithFallbackForm.append(
+      'archive',
+      new File([new Uint8Array(rewriteZip)], 'rw-preserve-stage.zip', { type: 'application/zip' }),
+    )
+    const parseRes = await importSkillPackagePOST(
+      new NextRequest('http://localhost:3000/api/batch-workflow/skills/import-package', {
+        method: 'POST',
+        body: parseWithFallbackForm,
+      }),
+      { params: Promise.resolve({}) },
+    )
+    expect(parseRes.status).toBe(200)
+    const parseJson = await parseRes.json() as {
+      skillPackage: { frontmatter: { stage: string; description: string }; files: Record<string, string> }
+      summary: { warnings: string[] }
+    }
+    expect(parseJson.skillPackage.frontmatter.stage).toBe('script_rewrite')
+    expect(parseJson.skillPackage.files['SKILL.md']).toContain('stage: "script_rewrite"')
+    expect(parseJson.summary.warnings).toEqual([])
+
+    const createWithFallbackForm = new FormData()
+    createWithFallbackForm.append('mode', 'create')
+    createWithFallbackForm.append('stage', 'storyboard')
+    createWithFallbackForm.append(
+      'archive',
+      new File([new Uint8Array(rewriteZip)], 'rw-preserve-stage.zip', { type: 'application/zip' }),
+    )
+    const createRes = await importSkillPackagePOST(
+      new NextRequest('http://localhost:3000/api/batch-workflow/skills/import-package', {
+        method: 'POST',
+        body: createWithFallbackForm,
+      }),
+      { params: Promise.resolve({}) },
+    )
+    expect(createRes.status).toBe(201)
+    const createJson = await createRes.json() as {
+      skill: { stage: string; description: string; skillPackage: { frontmatter: { stage: string } } }
+      summary: { warnings: string[] }
+    }
+    expect(createJson.skill.stage).toBe('script_rewrite')
+    expect(createJson.skill.skillPackage.frontmatter.stage).toBe('script_rewrite')
+    expect(createJson.skill.description).not.toContain('六段式防穿帮规范编排可直接生成视频的分镜脚本')
+    expect(createJson.summary.warnings).toEqual([])
+
+    // Case B: SKILL.md omits `stage` -> falls back cleanly to FormData `stage: storyboard`
+    const missingStageZip = buildSkillPackageZipArchive({
+      dirName: 'external-claude-skill',
+      files: {
+        'SKILL.md': [
+          '---',
+          'name: "外部无阶段Skill"',
+          'description: "外部通用提示词包"',
+          '---',
+          '',
+          '外部导入的分镜核心指令。',
+        ].join('\n'),
+      },
+    })
+    const fallbackCreateForm = new FormData()
+    fallbackCreateForm.append('mode', 'create')
+    fallbackCreateForm.append('stage', 'storyboard')
+    fallbackCreateForm.append(
+      'archive',
+      new File([new Uint8Array(missingStageZip)], 'external-claude-skill.zip', { type: 'application/zip' }),
+    )
+    const fallbackCreateRes = await importSkillPackagePOST(
+      new NextRequest('http://localhost:3000/api/batch-workflow/skills/import-package', {
+        method: 'POST',
+        body: fallbackCreateForm,
+      }),
+      { params: Promise.resolve({}) },
+    )
+    expect(fallbackCreateRes.status).toBe(201)
+    const fallbackCreateJson = await fallbackCreateRes.json() as {
+      skill: { stage: string; skillPackage: { frontmatter: { stage: string } } }
+      summary: { warnings: string[] }
+    }
+    expect(fallbackCreateJson.skill.stage).toBe('storyboard')
+    expect(fallbackCreateJson.skill.skillPackage.frontmatter.stage).toBe('storyboard')
+    expect(fallbackCreateJson.summary.warnings.some((w) => w.includes('兜底解析'))).toBe(true)
+
+    // Case C: SKILL.md has third-party non-S1-S4 `stage: draft` -> degrades to FormData fallback `storyboard` with warning
+    const thirdPartyStageZip = buildSkillPackageZipArchive({
+      dirName: 'third-party-draft-skill',
+      files: {
+        'SKILL.md': [
+          '---',
+          'name: "第三方Draft阶段Skill"',
+          'stage: "draft"',
+          '---',
+          '',
+          '第三方 Agent 规范导入指令。',
+        ].join('\n'),
+      },
+    })
+    const thirdPartyForm = new FormData()
+    thirdPartyForm.append('mode', 'create')
+    thirdPartyForm.append('stage', 'storyboard')
+    thirdPartyForm.append(
+      'archive',
+      new File([new Uint8Array(thirdPartyStageZip)], 'third-party-draft-skill.zip', { type: 'application/zip' }),
+    )
+    const thirdPartyRes = await importSkillPackagePOST(
+      new NextRequest('http://localhost:3000/api/batch-workflow/skills/import-package', {
+        method: 'POST',
+        body: thirdPartyForm,
+      }),
+      { params: Promise.resolve({}) },
+    )
+    expect(thirdPartyRes.status).toBe(201)
+    const thirdPartyJson = await thirdPartyRes.json() as {
+      skill: { stage: string }
+      summary: { warnings: string[] }
+    }
+    expect(thirdPartyJson.skill.stage).toBe('storyboard')
+    expect(thirdPartyJson.summary.warnings.some((w) => w.includes('stage="draft" 无效'))).toBe(true)
+
+    // Case D: Neither SKILL.md nor FormData provides valid stage in mode='create' -> 400 INVALID_PARAMS
+    const noStageAtAllForm = new FormData()
+    noStageAtAllForm.append('mode', 'create')
+    noStageAtAllForm.append(
+      'archive',
+      new File([new Uint8Array(missingStageZip)], 'external-claude-skill.zip', { type: 'application/zip' }),
+    )
+    const noStageRes = await importSkillPackagePOST(
+      new NextRequest('http://localhost:3000/api/batch-workflow/skills/import-package', {
+        method: 'POST',
+        body: noStageAtAllForm,
+      }),
+      { params: Promise.resolve({}) },
+    )
+    expect(noStageRes.status).toBe(400)
+  })
 })

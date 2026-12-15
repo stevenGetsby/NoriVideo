@@ -158,6 +158,7 @@ export const POST = apiHandler(async (request: NextRequest) => {
 
   const skillId = cleanOptionalFormString(formData.get('skillId'), 'skillId', 191)
   const rawStage = cleanOptionalFormString(formData.get('stage'), 'stage', 32)
+  const rawOverrideStage = cleanOptionalFormString(formData.get('overrideStage'), 'overrideStage', 32)
   const overrideName = cleanOptionalFormString(formData.get('name'), 'Skill 名称', 191)
   const rawDescriptionEntry = formData.get('description')
   const overrideDescription = rawDescriptionEntry === null
@@ -165,20 +166,23 @@ export const POST = apiHandler(async (request: NextRequest) => {
     : cleanOptionalFormString(rawDescriptionEntry, 'Skill 描述', 1000) ?? null
   const overrideTrack = cleanOptionalFormString(formData.get('track'), 'track', 64)
 
-  let explicitStage: WorkflowStage | undefined
-  if (rawStage && rawStage.toLowerCase() !== 'auto') {
-    if (!isWorkflowStage(rawStage)) {
+  const parseValidatedStageParam = (rawVal: string | undefined, paramName: string): WorkflowStage | undefined => {
+    if (!rawVal || rawVal.toLowerCase() === 'auto') return undefined
+    if (!isWorkflowStage(rawVal)) {
       throw new ApiError('INVALID_PARAMS', {
-        message: 'stage 参数无效，必须为 script_analysis、script_rewrite、asset_extraction 或 storyboard 之一。',
+        message: `${paramName} 参数无效，必须为 script_analysis、script_rewrite、asset_extraction 或 storyboard 之一。`,
       })
     }
-    if (!stageUsesWorkflowSkill(rawStage)) {
+    if (!stageUsesWorkflowSkill(rawVal)) {
       throw new ApiError('INVALID_PARAMS', {
         message: '第 5 步（生成视频）已由 S4 分镜提示词与全局模型参数直接驱动，不再使用 Skill 配方。',
       })
     }
-    explicitStage = rawStage
+    return rawVal
   }
+
+  const fallbackStageParam = parseValidatedStageParam(rawStage, 'stage')
+  const explicitOverrideStage = parseValidatedStageParam(rawOverrideStage, 'overrideStage')
 
   let ownedTargetSkill: {
     id: string
@@ -265,8 +269,8 @@ export const POST = apiHandler(async (request: NextRequest) => {
   const parseOptions: ParseSkillPackageOptions = {
     stage: mode === 'update' && ownedTargetSkill
       ? ownedTargetSkill.stage
-      : (explicitStage ?? null),
-    fallbackStage: ownedTargetSkill?.stage ?? null,
+      : (explicitOverrideStage ?? null),
+    fallbackStage: ownedTargetSkill?.stage ?? fallbackStageParam ?? null,
     requireStage: mode === 'create',
     name: overrideName ?? null,
     description: overrideDescription ?? null,
