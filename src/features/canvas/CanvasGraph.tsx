@@ -5847,7 +5847,10 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
         {mode==='canvas' && !writeLocked && recentImages.length>0 && !assetRequest && <div className="av-drop-actions" onPointerDown={e=>e.stopPropagation()}>
           已上传 {recentImages.length} 张图片 {['角色','场景','道具'].map((name,i)=><button key={name} onClick={()=>{requestAsset({ids:recentImages,category:['character','location','prop'][i]});setRecentImages([])}}>设为{name}</button>)}<button onClick={()=>setRecentImages([])}>保持普通素材</button>
         </div>}
-        {mode==='canvas' && !writeLocked && assetRequest && <CanvasAssets request={assetRequest} projectId={projectId} canvasId={initialGraph.canvas.id} nodes={stableContentNodes} close={()=>requestAsset(null)} regular={()=>{requestAsset(null);openUploadPicker()}} complete={(added,changes,category)=>{
+        {mode==='canvas' && !writeLocked && assetRequest && <CanvasAssets request={assetRequest} projectId={projectId} canvasId={initialGraph.canvas.id} nodes={stableContentNodes} close={()=>requestAsset(null)} regular={files => {
+          requestAsset(null)
+          void handleUploads(files).catch((error: unknown) => setToast(error instanceof Error ? error.message : '上传失败'))
+        }} complete={(added,changes,category)=>{
           requestAsset(null);setLastCategory(category);refreshAssets(v=>v+1)
           const updates=new Map(changes.map(m=>[m.id,m]))
           if(nodesRef.current.some(n=>updates.has(n.data.materialId||''))){
