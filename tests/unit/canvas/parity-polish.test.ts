@@ -163,7 +163,7 @@ describe('canvas parity polish contracts', () => {
     expect(library).toContain("params.set('creator', creator.trim())")
     expect(library).toContain("params.set('createdFrom', createdFrom)")
     expect(library).toContain("setProjectId(null); setMaterialScope('all')")
-    expect(library).toContain('<option value="global">账号素材（共享）</option>')
+    expect(library).toContain('<option value="global">账号素材（仅素材库共享，项目画布不可用）</option>')
     expect(library).toContain('canEdit={canEditAssets && item.canEdit !== false}')
     expect(library).toContain('disabled={!canEditAssets}')
     expect(route).toContain('ownerName: creatorExact ? { equals: creator } : { contains: creator }')

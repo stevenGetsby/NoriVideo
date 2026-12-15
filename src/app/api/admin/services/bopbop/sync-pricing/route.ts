@@ -17,7 +17,7 @@ export const GET = apiHandler(async () => {
 export const POST = apiHandler(async (req: NextRequest) => {
   const auth = await requireSuperAdminAuth()
   if (isErrorResponse(auth)) return auth
-  const body = await req.json()
+  const body = await req.json().catch(() => null)
   if (body?.action === 'inspect') {
     const id = String(body.id || '').trim()
     if (!/^(?:task_[A-Za-z0-9_-]{8,100}|[0-9a-f-]{36})$/i.test(id))
