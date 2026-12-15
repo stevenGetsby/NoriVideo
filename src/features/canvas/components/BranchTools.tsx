@@ -54,6 +54,8 @@ type Batch = { source: string; items: Candidate[]; winner?: string; collapsed?: 
 type Props = {
   canvasId:string
   assetRevision:number
+  shelfOpen: boolean
+  setShelfOpen: (value:boolean)=>void
   lastCategory:string
   prepareSwap:()=>Promise<unknown>
   finishSwap:(refresh:boolean)=>Promise<void>
@@ -103,7 +105,7 @@ async function quote(req: Request, nodes: Node[]) {
   if (!Number.isFinite(data.points) || data.points < 0) throw Error('未取得有效积分报价')
   return data.points as number
 }
-function ReferenceShelf({ projectId, canvasId, assetRevision, lastCategory, prepareSwap, finishSwap, onManage, selected, nodes, onQuick, message, onVoiceSaved }: Props) {
+function ReferenceShelf({ shelfOpen:open, setShelfOpen:setOpen, projectId, canvasId, assetRevision, lastCategory, prepareSwap, finishSwap, onManage, selected, nodes, onQuick, message, onVoiceSaved }: Props) {
   const {data:session}=useSession()
   const canSwap=hasAccountPermissions({role:session?.user?.role,permissions:session?.user?.permissions},['assetWrite'])
   const [swap,setSwap]=useState<{image?:FrameosMaterialItem}|null>(null)
@@ -121,22 +123,13 @@ function ReferenceShelf({ projectId, canvasId, assetRevision, lastCategory, prep
     player.current.src=url;setPlaying(a.id)
     void player.current.play().catch(err=>{if(err.name!=='AbortError'){stop();message('音色无法播放，请检查音频素材')}})
   }
-  const [open, setOpen] = useState(() => read('lm-quick-open', true)),
-    [library, setAssets] = useState<CanvasMentionAsset[]>([]),
+  const [library, setAssets] = useState<CanvasMentionAsset[]>([]),
     [category, chooseCategory] = useState('character'),
     [limit, more] = useState(20),
     [filter, search] = useState(''),
     [refresh, reload] = useState(0),
     [status, setStatus] = useState('')
   const assets=useMemo(()=>library.filter(a=>scope==='all'||(scope==='here'?mounted.has(a.materialId||''):scope==='mine'?a.material?.personal:!a.material?.personal)).map(a=>({...a,name:mounted.get(a.materialId||'')||a.name})).sort((a,b)=>Number(mounted.has(b.materialId||''))-Number(mounted.has(a.materialId||''))),[library,scope,mounted])
-  useEffect(() => {
-    const update = (event:Event) => {
-      const { key, enabled } = (event as CustomEvent).detail
-      if (key === 'lm-quick-open') setOpen(enabled)
-    }
-    window.addEventListener('studio-preference', update)
-    return () => window.removeEventListener('studio-preference', update)
-  }, [])
   useEffect(()=>{if(lastCategory){chooseCategory(lastCategory);search('');setScope('all');more(20)}},[assetRevision,lastCategory])
   useEffect(() => {
     if (!open) return
@@ -204,7 +197,8 @@ function ReferenceShelf({ projectId, canvasId, assetRevision, lastCategory, prep
     <aside
       ref={shelf}
       aria-label="快捷引用"
-      className={'lm-shelf ' + (open ? '' : 'compact')}
+      hidden={!open}
+      className="lm-shelf"
       onWheel={(e) => e.stopPropagation()}
     >
       <audio ref={player} hidden onEnded={stop}/>
@@ -216,7 +210,6 @@ function ReferenceShelf({ projectId, canvasId, assetRevision, lastCategory, prep
           title={open ? '收起快捷引用' : '展开快捷引用'}
           onClick={() => {
             stop()
-            write('lm-quick-open', !open)
             setOpen(!open)
           }}
         >
@@ -243,7 +236,6 @@ function ReferenceShelf({ projectId, canvasId, assetRevision, lastCategory, prep
               aria-label="收起引用栏"
               onClick={() => {
                 stop()
-                write('lm-quick-open', false)
                 setOpen(false)
               }}
             >

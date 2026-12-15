@@ -30,8 +30,6 @@ import {
   ImageIcon,
   LayoutGrid,
   LoaderCircle,
-  Maximize2,
-  Minimize2,
   Music2,
   Plus,
   SlidersHorizontal,
@@ -41,6 +39,19 @@ import {
   X,
 } from '@/components/ui/icons'
 import Zap from '@/components/ui/icons/ph/lightning'
+import Wand from '@/components/ui/icons/ph/magic-wand'
+import Chain from '@/components/ui/icons/ph/link-simple'
+import Inspect from '@/components/ui/icons/ph/eye'
+import Expand from '@/components/ui/icons/ph/arrows-out-simple'
+import Shrink from '@/components/ui/icons/ph/arrows-in-simple'
+import Spark from '@/components/ui/icons/ph/sparkle'
+import Stack from '@/components/ui/icons/ph/stack'
+import Grid from '@/components/ui/icons/ph/grid-four'
+import SendArrow from '@/components/ui/icons/ph/arrow-up-right'
+import Sound from '@/components/ui/icons/ph/speaker-high'
+import Muted from '@/components/ui/icons/ph/speaker-x'
+import Magnify from '@/components/ui/icons/ph/magnifying-glass-plus'
+import { PrefixButton, VoiceMenu, type CommandSlot } from './StudioEditorTools'
 import { apiFetch } from '@/lib/api-fetch'
 import { readApiErrorMessage } from '@/lib/api/read-error-message'
 import { toDisplayImageUrl, toPlayableVideoUrl, toVideoPosterUrl } from '@/lib/media/image-url'
@@ -573,6 +584,7 @@ export const CanvasGenerator = memo(function CanvasGenerator({
   onGenerate,
   assetRevision = 0,
   onCompareModels, quickAsset, consumeQuickAsset,
+  commandSlot,
   onOpenHistory,
   onReplace,
   onClose,
@@ -608,7 +620,8 @@ export const CanvasGenerator = memo(function CanvasGenerator({
   onCompareModels?: (request: CanvasGenerateRequest, models: ModelOption[]) => void
   quickAsset?: CanvasMentionAsset | null
   consumeQuickAsset?: () => void
-  onOpenHistory?: () => void
+  commandSlot?: CommandSlot | null
+  onOpenHistory?: (compare?:boolean) => void
   onReplace: () => void
   onClose: () => void
   onFocus: () => void
@@ -916,7 +929,7 @@ export const CanvasGenerator = memo(function CanvasGenerator({
 
   useEffect(() => {
     const exitNodeEditor = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || editorDialogRef.current?.open || document.querySelector('.fos-dialog[aria-label^="设置角色音色"]')) return
+      if (event.key !== 'Escape' || event.defaultPrevented || editorDialogRef.current?.open || document.querySelector('dialog.studio-prefix[open]') || document.querySelector('.fos-dialog[aria-label^="设置角色音色"]')) return
       event.preventDefault()
       event.stopPropagation()
       closeEditorRef.current()
@@ -2315,17 +2328,27 @@ export const CanvasGenerator = memo(function CanvasGenerator({
       ? `${isOmniVideoEditMode ? '自适应(编辑)' : aspectRatio === 'adaptive' ? '自适应' : aspectRatio} · ${superresolveTarget ? superresolveParameterSummary : resolutionLabel(selectedResolution || '默认')} · ${isOmniVideoEditMode ? '跟随原时长' : `${duration}s`}${fps !== null ? ` · ${fps}FPS` : ''}`
       : ''
   const submitDisabled = !generationAllowed || submitting || Boolean(superresolveResolutionError) || availableModels.length === 0 || currentModel?.raw?.available === false || imageEditModelUnavailable || (type === 'audio' && audioMode === 'tts' && !audioVoice)
+  const slot = commandSlot?.id === node.id && !fullscreen ? commandSlot.element : null
+  const modelComparison = onCompareModels && !node.data.processType && !storyboard && (type === 'image' || type === 'video') ? <button type="button" title="多模型对比" className="studio-multi" disabled={submitDisabled} onClick={() => void submit(false, true)}><Stack/>多模型对比</button> : null
+  const versionComparison = onOpenHistory && Math.max(node.data.historyCount||0,node.data.history?.length||0)>1 ? <button type="button" className="studio-versions" title="版本对比" onClick={()=>{persistDraft();onOpenHistory(true)}}><Grid/>对比</button> : null
+  const comparisonRun = type === 'video' && shouldCreateVideoComparison(node) ? <button type="button" title="生成对照" className="nori-canvas-compare-button" disabled={submitDisabled} onClick={() => void submit(true)}>生成对照</button> : null
   const editor = (
     <aside ref={panelRef} className={`nori-canvas-generator${fullscreen ? ' is-fullscreen' : viewportLayerTarget ? ' is-node-anchored' : ''}`} data-editor-mode={fullscreen ? 'expanded' : 'anchored'} data-canvas-editor-resized={editorSize ? 'true' : undefined} style={editorSize ? { width: fullscreen ? editorSize.width : panelWidth, height: editorSize.height } : fullscreen ? undefined : { width: panelWidth }} onPointerDown={(event) => event.stopPropagation()} onWheel={keepWheelInEditor}>
+      {slot && createPortal(<>{versionComparison}{comparisonRun}{modelComparison}</>,slot)}
       <div className="nori-canvas-generator-scroll">
       <div className="nori-canvas-generator-head">
         {type === 'video' ? (
-          onMatchPromptMaterials && shouldBindCanvasMentionReference(type) ? <button type="button" className="nori-canvas-generator-entry studio-match" title="按提示词匹配素材并自动连线" aria-label="一键匹配引用" disabled={autoMatching} onClick={() => { void autoMatchReferences() }}><Sparkles /><span>{autoMatching ? '匹配中…' : '一键匹配'}</span></button> : <span>视频生成</span>
+          onMatchPromptMaterials && shouldBindCanvasMentionReference(type) ? <button type="button" className="studio-match" title="按提示词匹配素材并自动连线" aria-label="一键匹配引用" disabled={autoMatching} onClick={() => { void autoMatchReferences() }}><Wand /><span>{autoMatching ? '匹配中…' : '一键匹配'}</span></button> : <span>视频生成</span>
         ) : <span><TypeIcon />{type === 'text' ? '文本生成' : type === 'audio' ? '音频生成' : type === 'model3d' ? '3D 模型生成' : isPanorama ? '720 全景生成' : '图像生成'}</span>}
         <div className="nori-canvas-generator-head-actions">
+          {(type==='video' || type==='image') && <>
+            <button type="button" className="studio-command" title={`本次发送 ${referenceNodeIds.length} 项 · 已暂停 ${editorRows.filter(row=>!editorActiveIds.has(row.id)).length} 项`} onClick={()=>openReferenceDialog('manage')}><Chain/>管理引用 {editorRows.length + videoText.text.length}</button>
+            <button type="button" className="studio-command" onClick={()=>openReferenceDialog('payload')}><Inspect/>查看传参</button>
+          </>}
+          {type==='video' && onToggleVideoPrefix && onVideoPrefixPromptChange && <PrefixButton key={node.id+':'+videoPrefixNodeId} value={videoPrefixPrompt||''} source={videoPrefixNodeId ? videoPrefixSourceTitle : undefined} save={onVideoPrefixPromptChange}/>}
           {fullscreen ? <button type="button" className="nori-canvas-generator-back" title="返回画布" onClick={() => { persistDraft(); setFullscreen(false) }}><ArrowLeft /><span>返回画布</span></button> : null}
-          {type !== 'text' ? <button type="button" aria-label="替换当前节点内容" title="替换当前节点内容" onClick={() => { persistDraft(); onReplace() }}><Upload /></button> : null}
-          <button type="button" aria-label={fullscreen ? '返回画布' : '展开大编辑器'} title={fullscreen ? '返回画布' : '展开大编辑器'} onClick={() => { persistDraft(); setFullscreen((value) => !value) }}>{fullscreen ? <Minimize2 /> : <Maximize2 />}</button>
+          {type !== 'text' && !slot ? <button type="button" aria-label="替换当前节点内容" title="替换当前节点内容" onClick={() => { persistDraft(); onReplace() }}><Upload /></button> : null}
+          <button type="button" aria-label={fullscreen ? '返回画布' : '展开大编辑器'} title={fullscreen ? '返回画布' : '展开大编辑器'} onClick={() => { persistDraft(); setFullscreen((value) => !value) }}>{fullscreen ? <Shrink /> : <Expand />}</button>
           <button type="button" aria-label="关闭节点编辑器" title="关闭节点编辑器" onClick={closeEditor}><X /></button>
         </div>
       </div>
@@ -2347,10 +2370,8 @@ export const CanvasGenerator = memo(function CanvasGenerator({
           ) : null}
           {referencePickerType ? <button ref={referenceAddRef} type="button" className={`nori-canvas-generator-ref-add${referenceMenuOpen ? ' is-active' : ''}`} title="添加引用素材（无需连线）" aria-label="添加引用素材" aria-haspopup="menu" aria-expanded={referenceMenuOpen} onClick={() => setReferenceMenuOpen((open) => !open)}><Plus /><span aria-hidden="true">参考</span></button> : null}
           {type !== 'video' && onMatchPromptMaterials && shouldBindCanvasMentionReference(type) ? <button type="button" className="nori-canvas-generator-entry" title="按提示词中出现的资产名/别名，一键引用当前画布已有资产并自动连线（不影响已有引用）" aria-label="一键匹配引用" disabled={autoMatching} onClick={() => { void autoMatchReferences() }}><Sparkles /><span>{autoMatching ? '匹配中…' : '一键匹配'}</span></button> : null}
-          {displayedReferenceNodes.length > 0 ? <label className="nori-canvas-generator-sound nori-canvas-reference-preview-toggle">
-            <input type="checkbox" role="switch" checked={referencePreviewEnabled} onChange={(event) => setReferencePreviewEnabled(event.target.checked)} />
-            <span>放大模式</span>
-          </label> : null}
+          {displayedReferenceNodes.length > 0 ? <button type="button" className="studio-magnify" title="放大模式 · 悬停预览引用" aria-label="放大模式" aria-pressed={referencePreviewEnabled} onClick={()=>setReferencePreviewEnabled(!referencePreviewEnabled)}><Magnify/></button> : null}
+          {voicePanel && <VoiceMenu key={node.id} count={canSendVoice ? voicePlan.voices.length : 0}>{voicePanel}</VoiceMenu>}
           {referenceMenuOpen && referencePickerType ? (
             <ViewportPopover anchorRef={referenceAddRef} onClose={() => setReferenceMenuOpen(false)} preferredSide="below" width={208} maxHeight={160} role="menu" aria-label="添加引用素材" className="nori-canvas-reference-add-menu">
               <button ref={canvasPickItemRef} type="button" role="menuitem" disabled={canvasPickerItems.length === 0} title={canvasPickerItems.length === 0 ? '画布上暂无当前模型可引用的素材' : undefined} onClick={() => { setReferenceMenuOpen(false); setCanvasPickerOpen(true) }}><LayoutGrid /><span>从画布选择</span><small>{canvasPickerItems.length}</small></button>
@@ -2369,7 +2390,6 @@ export const CanvasGenerator = memo(function CanvasGenerator({
         </div>
       ) : null}
       {autoMatchNotice ? <p className="nori-canvas-generator-automatch-notice" role="status">{autoMatchNotice}</p> : null}
-      {voicePanel}
       {showOmniReferenceTaskSelector ? (
         <div className="nori-canvas-model3d-options" style={{ flexWrap: 'wrap', gap: '6px 10px' }}>
           <div className="nori-canvas-model3d-option">
@@ -2417,7 +2437,7 @@ export const CanvasGenerator = memo(function CanvasGenerator({
       {isImageEdit ? <p className="nori-canvas-storyboard-hint">白色涂抹区域会作为独立蒙版提交；仅可选择明确支持 Inpaint 的图片模型。</p> : null}
       {isPanorama ? <p className="nori-canvas-storyboard-hint">生成无缝 21:9 超宽幅全景图；完成后可进入球形预览并生成四视角或十二视角截图。</p> : null}
       {type === 'model3d' ? <p className="nori-canvas-storyboard-hint">输入物体或角色描述，帧界 3D 1.0 将生成可预览、下载并送入 3D 导演台的 GLB 模型。</p> : null}
-      {type === 'video' && videoPrefixNodeId ? (
+      {type === 'video' && videoPrefixNodeId && !onToggleVideoPrefix ? (
         <div className="nori-canvas-global-style is-video-prefix">
           <div className="nori-canvas-global-style-head">
             <Film />
@@ -2437,11 +2457,7 @@ export const CanvasGenerator = memo(function CanvasGenerator({
 
 
       {(type === 'video' || type === 'image') && <div className="canvas-editor-reference-panel nodrag nowheel">
-        <div className="canvas-editor-reference-header">
-          <span>{textReferences ? `文本 ${videoText.text.length} 项 · 媒体 ` : '本次发送 '}{referenceNodeIds.length} 项 · 已暂停 {editorRows.filter((reference) => !editorActiveIds.has(reference.id)).length} 项</span>
-          <button type="button" onClick={() => openReferenceDialog('manage')}>管理引用 <small>{editorRows.length + videoText.text.length}</small></button>
-          <button type="button" onClick={() => openReferenceDialog('payload')}>查看传参</button>
-        </div>
+        {editorRows.some(reference=>!editorActiveIds.has(reference.id)) && <small className="studio-paused">本次发送 {referenceNodeIds.length} 项 · 已暂停 {editorRows.filter(reference=>!editorActiveIds.has(reference.id)).length} 项</small>}
         {createPortal(<dialog ref={editorDialogRef} className="canvas-editor-manager" aria-labelledby={referenceDialogTitleId}
           onPointerDown={(event) => {
             const bounds = event.currentTarget.getBoundingClientRect()
@@ -2604,7 +2620,7 @@ export const CanvasGenerator = memo(function CanvasGenerator({
             if (editorModelOpen && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setEditorModelOpen(false) }
             else if (!editorModelOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); event.stopPropagation(); setMoreOpen(false); setEditorModelOpen(true) }
           }}>
-          <span><small>{currentModel?.label || (loadingConfig ? '正在加载模型…' : '暂无可用模型')}</small></span><ChevronDown />
+          <Spark/><span><small>{currentModel?.label || (loadingConfig ? '正在加载模型…' : '暂无可用模型')}</small></span><ChevronDown />
         </button>
         {editorModelOpen && <ViewportPopover anchorRef={editorModelTrigger} onClose={() => setEditorModelOpen(false)} preferredSide="above" width={282} maxHeight={340} role="menu" aria-label="生成模型" className="nori-canvas-parameter-popover canvas-editor-generation-popover canvas-editor-model-popover fos-viewport-theme">
           <div className="canvas-editor-popover-title">生成模型</div>
@@ -2646,14 +2662,14 @@ export const CanvasGenerator = memo(function CanvasGenerator({
         {(type === 'image' || type === 'video') ? <button ref={parameterTriggerRef} type="button" className={`nori-canvas-parameter-trigger${moreOpen ? ' is-active' : ''}`} aria-label="生成参数" aria-haspopup="dialog" aria-expanded={moreOpen} onClick={() => { setEditorModelOpen(false); setMoreOpen((value) => !value) }}><SlidersHorizontal /><span><b>生成参数</b><small>{parameterSummary}</small></span><ChevronDown /></button> : null}
         </div>
         <div className="nori-canvas-generator-submit-row">
-        {type === 'video' && onOpenHistory && Boolean(node.data.history?.length || node.data.historyCount) ? <button type="button" className="nori-canvas-compare-button" onClick={() => { persistDraft(); onOpenHistory() }}>生成历史</button> : null}
-        {type==='video' && providerControlsSound ? <span className="nori-canvas-generator-sound">{soundPolicy === 'default-on' ? '声音默认开启' : '声音由模型决定'}</span> : type === 'video' ? <label className="nori-canvas-generator-sound" title={currentModel?.raw?.supportGenerateAudio ? '默认生成有声视频，可按需关闭' : '当前模型不支持生成声音'}><input type="checkbox" checked={Boolean(currentModel?.raw?.supportGenerateAudio && generateAudio)} disabled={!currentModel?.raw?.supportGenerateAudio} onChange={(event) => {
+        {!slot && versionComparison}
+        {type==='video' && providerControlsSound ? <span className="studio-sound" title={soundPolicy === 'default-on' ? '声音默认开启' : '声音由模型决定'}><Sound/><span className="sr-only">{soundPolicy === 'default-on' ? '声音默认开启' : '声音由模型决定'}</span></span> : type === 'video' ? <label className="studio-sound" title={currentModel?.raw?.supportGenerateAudio ? '默认生成有声视频，可按需关闭' : '当前模型不支持生成声音'}><input type="checkbox" checked={Boolean(currentModel?.raw?.supportGenerateAudio && generateAudio)} disabled={!currentModel?.raw?.supportGenerateAudio} onChange={(event) => {
           const next = event.target.checked
           if (currentModel?.raw?.supportGenerateAudio === true) {
             userExplicitlyMutedModelKeyRef.current = next ? null : currentModel.key
           }
           setGenerateAudio(changeGenerationSetting(next))
-        }} /><span>生成声音</span></label> : null}
+        }} /><span className="sr-only">生成声音</span>{currentModel?.raw?.supportGenerateAudio && generateAudio ? <Sound/> : <Muted/>}</label> : null}
         {quotable ? (
           <span
             className={`nori-canvas-generator-quote${quoteError ? ' is-error' : ''}${quoteLoading ? ' is-loading' : ''}`}
@@ -2663,9 +2679,9 @@ export const CanvasGenerator = memo(function CanvasGenerator({
             {quoteError ? '暂无法报价' : quote ? <><span className="sr-only">预计消耗</span>{quotePoints}<span className="sr-only">积分</span></> : quoteLoading ? '…' : '—'}
           </span>
         ) : null}
-        {onCompareModels && !node.data.processType && !storyboard && (type === 'image' || type === 'video') ? <button type="button" className="nori-canvas-compare-button" disabled={submitDisabled} onClick={() => void submit(false, true)}>多模型对比</button> : null}
-        {type === 'video' && shouldCreateVideoComparison(node) ? <button type="button" className="nori-canvas-compare-button" disabled={submitDisabled} onClick={() => void submit(true)}>生成对照</button> : null}
-        <button type="button" className="nori-canvas-generate-button" aria-busy={submitting} disabled={submitDisabled} onClick={() => void submit()} title={superresolveResolutionError || (!generationAllowed ? generationDisabledReason || '当前账号不可生成' : imageEditModelUnavailable ? '当前模型不支持蒙版重绘' : currentModel?.raw?.available === false ? currentModel.raw.unavailableReason || '服务未配置' : type === 'audio' && audioMode === 'tts' && !audioVoice ? '请先在资产库创建并选择音色' : '生成')}>{submitting ? <LoaderCircle className="animate-spin" aria-label="提交中" /> : <span>生成</span>}</button>
+        {!slot && modelComparison}
+        {!slot && comparisonRun}
+        <button type="button" className="nori-canvas-generate-button" aria-busy={submitting} disabled={submitDisabled} onClick={() => void submit()} title={superresolveResolutionError || (!generationAllowed ? generationDisabledReason || '当前账号不可生成' : imageEditModelUnavailable ? '当前模型不支持蒙版重绘' : currentModel?.raw?.available === false ? currentModel.raw.unavailableReason || '服务未配置' : type === 'audio' && audioMode === 'tts' && !audioVoice ? '请先在资产库创建并选择音色' : '生成')}>{submitting ? <LoaderCircle className="animate-spin" aria-label="提交中" /> : <><span>生成</span><SendArrow/></>}</button>
         </div>
       </div>
 
