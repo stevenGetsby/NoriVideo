@@ -1,0 +1,75 @@
+{
+  "type": "object",
+  "required": [
+    "styleBible",
+    "colorPalette",
+    "lightingDirection",
+    "items"
+  ],
+  "example": {
+    "styleBible": "全片统一视觉风格、媒介质感和跨镜头一致性规则",
+    "colorPalette": "全片主色调和辅助色",
+    "lightingDirection": "全片主光方向、软硬和明暗基准",
+    "items": [
+      {
+        "id": "char_1",
+        "kind": "character",
+        "name": "林月受伤前",
+        "aliases": [],
+        "roleOrUsage": "主要角色 · 车祸受伤前阶段",
+        "description": "只写该人物当前阶段本体的静态外观",
+        "voiceProfile": "清亮青年女音：中高音，咬字利落，语速适中",
+        "imagePrompt": "900字符以内的主体文生图提示词（16:9左侧人脸特写+右侧纯白方块遮脸三视图）"
+      },
+      {
+        "id": "char_2",
+        "kind": "character",
+        "name": "林月受伤后",
+        "aliases": [],
+        "roleOrUsage": "主要角色 · 车祸受伤后阶段",
+        "sourceAssetId": "char_1",
+        "description": "继承 char_1 同一人物基础长相、发型、体型与未受损原服，并准确描述因果事件造成的持续伤痕/包扎/破损外观",
+        "voiceProfile": "清亮青年女音：中高音，受伤后略显虚弱微喘",
+        "imagePrompt": "900字符以内的图生图锁脸提示词（基于参考图中同一人物保持同一张脸，仅叠加当前因果阶段变化）"
+      },
+      {
+        "id": "loc_1",
+        "kind": "location",
+        "name": "洗车店门口-白天",
+        "aliases": [],
+        "roleOrUsage": "核心场景 · 白天营业常态",
+        "description": "只写该空间的静态视觉（纯空镜无人物）",
+        "imagePrompt": "900字符以内的场景主体空镜文生图提示词"
+      },
+      {
+        "id": "loc_2",
+        "kind": "location",
+        "name": "洗车店门口-暴雨夜",
+        "aliases": [],
+        "roleOrUsage": "核心场景 · 夜晚暴雨湿滑状态（仅在剧本出现时输出）",
+        "sourceAssetId": "loc_1",
+        "description": "继承 loc_1 同一空间建筑结构与固定陈设，呈现暴雨夜湿滑地面与店内暖灯外溢",
+        "imagePrompt": "900字符以内的场景变体图生图提示词（基于参考图中同一空间的建筑结构严格保持布局一致，仅改变时段天气与光线）"
+      },
+      {
+        "id": "prop_1",
+        "kind": "prop",
+        "name": "籽棉袋-封口完整",
+        "aliases": [],
+        "roleOrUsage": "关键物品 · 摔裂前完好状态",
+        "description": "只写该物品本体的静态外观",
+        "imagePrompt": "900字符以内的物品主体静物文生图提示词"
+      },
+      {
+        "id": "prop_2",
+        "kind": "prop",
+        "name": "籽棉袋-裂口漏棉",
+        "aliases": [],
+        "roleOrUsage": "关键物品 · 跌落摔裂后状态（仅在剧本出现时输出）",
+        "sourceAssetId": "prop_1",
+        "description": "继承 prop_1 同一编织袋材质颜色与尺寸，袋口撕裂敞开露出蓬松白色籽棉",
+        "imagePrompt": "900字符以内的物品变体图生图提示词（基于参考图中同一物品的造型轮廓与材质严格保持同一物件，仅叠加裂口散棉状态）"
+      }
+    ]
+  }
+}

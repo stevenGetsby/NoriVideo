@@ -10,10 +10,12 @@ import {
   toWorkflowSkillSummary,
   updateWorkflowSkill,
 } from '@/lib/batch-workflow/service'
+import { parseSkillPackageInputPayload } from '@/lib/batch-workflow/skill-package'
 import type {
   UpdateWorkflowSkillInput,
   WorkflowSkillFewShotExample,
   WorkflowSkillModelPreferences,
+  WorkflowSkillPackageInput,
   WorkflowSkillQcRules,
 } from '@/lib/batch-workflow/types'
 
@@ -119,6 +121,20 @@ export const PATCH = apiHandler(async (
   if (body.qcRules !== undefined && body.qcRules !== null && !isPlainObject(body.qcRules)) {
     throw new ApiError('INVALID_PARAMS', { message: 'qcRules 必须为对象或 null。' })
   }
+  let skillPackage: WorkflowSkillPackageInput | null | undefined
+  if (body.skillPackage !== undefined) {
+    if (body.skillPackage === null) {
+      skillPackage = null
+    } else {
+      try {
+        skillPackage = parseSkillPackageInputPayload(body.skillPackage)
+      } catch (err) {
+        throw new ApiError('INVALID_PARAMS', {
+          message: err instanceof Error ? err.message : 'skillPackage 格式无效。',
+        })
+      }
+    }
+  }
   if (body.isDefault !== undefined && typeof body.isDefault !== 'boolean') {
     throw new ApiError('INVALID_PARAMS', { message: 'isDefault 必须为布尔值。' })
   }
@@ -136,6 +152,7 @@ export const PATCH = apiHandler(async (
     ...(body.outputSchema !== undefined ? { outputSchema: body.outputSchema as Record<string, unknown> | null } : {}),
     ...(body.modelPreferences !== undefined ? { modelPreferences: body.modelPreferences as WorkflowSkillModelPreferences | null } : {}),
     ...(body.qcRules !== undefined ? { qcRules: body.qcRules as WorkflowSkillQcRules | null } : {}),
+    ...(skillPackage !== undefined ? { skillPackage } : {}),
     ...(body.isDefault !== undefined ? { isDefault: body.isDefault as boolean } : {}),
   }
 

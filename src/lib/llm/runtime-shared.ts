@@ -15,7 +15,9 @@ export const _ulogInfo = (...args: unknown[]) => llmLogger.info(...args)
 export const _ulogWarn = (...args: unknown[]) => llmLogger.warn(...args)
 export const _ulogError = (...args: unknown[]) => llmLogger.error(...args)
 
-export type LlmRawMessage = {
+import type { ChatMessage } from './types'
+
+export type LlmRawMessage = ChatMessage | {
   role: 'user' | 'assistant' | 'system'
   content: string
 }

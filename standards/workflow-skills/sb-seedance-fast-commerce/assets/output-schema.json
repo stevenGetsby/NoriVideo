@@ -1,0 +1,32 @@
+{
+  "type": "object",
+  "required": [
+    "aspectRatio",
+    "pacingStyle",
+    "shots"
+  ],
+  "example": {
+    "aspectRatio": "9:16",
+    "pacingStyle": "按场景与景别连贯切镜",
+    "shots": [
+      {
+        "shotId": "shot_1",
+        "shotIndex": 1,
+        "sceneIndex": 1,
+        "sceneEndIndex": 3,
+        "title": "洗车店门前被丢下与口角",
+        "durationSec": 13,
+        "shotType": "中景切中近景",
+        "cameraMovement": "固定反打接中近景对峙",
+        "videoPrompt": "[出镜角色-物品-场景]：\n人物：...\n场景：...\n物品：...\n角色-声线绑定：...\n\n【素材与场景状态】\n...\n\n｜镜头1｜ 0–3秒｜中景｜\n机位与运镜：...\n主体动作/表情：...\n【 @角色名 台词】（神态语气）：“...”\n【音效】：...\n\n【表演】\n...\n\n【关键锁定】\n...\n\n【视觉风格】\n...",
+        "referencedAssetIds": [
+          "loc_1",
+          "char_1",
+          "char_2",
+          "prop_1"
+        ],
+        "inputMode": "text"
+      }
+    ]
+  }
+}

@@ -176,11 +176,22 @@ import {
   type WorkflowSkillDTO,
   type WorkflowSkillFewShotExample,
   type WorkflowSkillModelPreferences,
+  type WorkflowSkillPackage,
   type WorkflowSkillQcRules,
   type WorkflowStage,
   type WorkflowTemplateStageConfig,
 } from './types'
 import { addUsage, buildStageCostPatch } from './cost-estimate'
+import {
+  compileSkillSystemPromptForLlm,
+  normalizeSkillPackage,
+  resolveSkillPackage,
+  trySyncStructuredAssetsFromPackage,
+} from './skill-package'
+import {
+  runCompletionWithSkillToolLoop,
+  shouldAttachSkillTools,
+} from './skill-tool-runtime'
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -224,9 +235,38 @@ function mergeOptionalRecord<T extends Record<string, unknown>>(
   return Object.keys(merged).length > 0 ? (merged as T) : null
 }
 
+type SkillPromptBuildMode = 'auto' | 'progressive_tools' | 'inline'
+
 function buildSystemPromptWithExamples(
-  skill: Pick<WorkflowSkillDTO, 'systemPrompt' | 'fewShotExamples'> & { qcRules?: WorkflowSkillDTO['qcRules'] },
+  skill: Pick<WorkflowSkillDTO, 'systemPrompt' | 'fewShotExamples'> & Partial<WorkflowSkillDTO>,
+  options: { mode?: SkillPromptBuildMode } = {},
 ): string {
+  const pkg = skill.skillPackage
+  if (pkg || (options.mode && skill.slug && skill.stage)) {
+    const fullSkill = {
+      slug: skill.slug || 'custom-skill',
+      name: skill.name || 'Skill',
+      track: skill.track || 'short_drama_commerce',
+      stage: skill.stage || 'script_analysis',
+      version: skill.version ?? 1,
+      description: skill.description ?? null,
+      systemPrompt: skill.systemPrompt || '',
+      fewShotExamples: skill.fewShotExamples ?? [],
+      outputSchema: skill.outputSchema ?? null,
+      qcRules: skill.qcRules ?? null,
+      modelPreferences: skill.modelPreferences ?? null,
+      skillPackage: pkg ?? null,
+    }
+    const resolvedPkg = resolveSkillPackage(fullSkill)
+    const mode =
+      options.mode === 'inline'
+        ? 'inline'
+        : options.mode === 'progressive_tools'
+          ? 'progressive_tools'
+          : (shouldAttachSkillTools(resolvedPkg) ? 'progressive_tools' : 'inline')
+    return compileSkillSystemPromptForLlm(fullSkill, { mode })
+  }
+
   const sections: string[] = [skill.systemPrompt]
   const checklist = Array.isArray(skill.qcRules?.checklist)
     ? skill.qcRules.checklist.map((entry) => cleanText(entry)).filter(Boolean)
@@ -270,12 +310,28 @@ function mergeSkillWithDraftPatch(
   patch?: StageSkillDraftPatch | null,
 ): WorkflowSkillDTO {
   if (!patch) return baseSkill
+  const nextName = cleanText(patch.name, baseSkill.name)
+  const mergedPackage: WorkflowSkillPackage | null | undefined = patch.skillPackage
+    ? normalizeSkillPackage(patch.skillPackage, {
+        slug: baseSkill.slug,
+        name: nextName,
+        track: baseSkill.track,
+        stage: baseSkill.stage,
+        version: baseSkill.version,
+        description: baseSkill.description,
+        systemPrompt: typeof patch.systemPrompt === 'string' && patch.systemPrompt.trim()
+          ? patch.systemPrompt.trim()
+          : baseSkill.systemPrompt,
+      })
+    : baseSkill.skillPackage
+  const patchedPrompt = typeof patch.systemPrompt === 'string' && patch.systemPrompt.trim()
+    ? patch.systemPrompt.trim()
+    : (patch.skillPackage && mergedPackage ? mergedPackage.instructions : baseSkill.systemPrompt)
+
   return {
     ...baseSkill,
-    name: cleanText(patch.name, baseSkill.name),
-    systemPrompt: typeof patch.systemPrompt === 'string' && patch.systemPrompt.trim()
-      ? patch.systemPrompt.trim()
-      : baseSkill.systemPrompt,
+    name: nextName,
+    systemPrompt: patchedPrompt,
     fewShotExamples: Array.isArray(patch.fewShotExamples) ? patch.fewShotExamples : baseSkill.fewShotExamples,
     qcRules: patch.qcRules !== undefined
       ? mergeOptionalRecord(baseSkill.qcRules as Record<string, unknown> | null, patch.qcRules as Record<string, unknown> | null) as WorkflowSkillQcRules | null
@@ -283,6 +339,7 @@ function mergeSkillWithDraftPatch(
     modelPreferences: patch.modelPreferences !== undefined
       ? mergeOptionalRecord(baseSkill.modelPreferences as Record<string, unknown> | null, patch.modelPreferences as Record<string, unknown> | null) as WorkflowSkillModelPreferences | null
       : baseSkill.modelPreferences,
+    ...(mergedPackage !== undefined ? { skillPackage: mergedPackage } : {}),
   }
 }
 
@@ -726,6 +783,10 @@ export async function callWorkflowLlmJson(params: {
   userPrompt: string
   /** Used only for pre-freeze billing estimation; upstream LLM output is intentionally uncapped. */
   maxTokens?: number
+  /** Optional active Skill DTO enabling progressive-disclosure tool calls (`read_skill_file`, `run_skill_script`). */
+  skill?: WorkflowSkillDTO | null
+  /** Disable Agent Skill tool attachment even when `skill` is provided. */
+  enableSkillTools?: boolean
   /** Only set true for super-admin studio tools (e.g. refineWorkflowSkillWithAi). */
   skipBilling?: boolean
 }): Promise<{
@@ -749,6 +810,10 @@ export async function callWorkflowLlmJson(params: {
     ? Math.max(0, Math.min(1.2, params.temperature))
     : 0.55
 
+  const resolvedPkg = params.skill && params.enableSkillTools !== false
+    ? resolveSkillPackage(params.skill)
+    : null
+  const useSkillToolLoop = Boolean(resolvedPkg && shouldAttachSkillTools(resolvedPkg))
   const billingFreezeOutputTokens = params.maxTokens ?? 6000
   const concurrencyUserId = cleanText(params.actorId) || params.workspaceOwnerId
   const analysisConcurrencyLimit = await resolveWorkflowAnalysisConcurrency(concurrencyUserId)
@@ -766,26 +831,48 @@ export async function callWorkflowLlmJson(params: {
         : `${params.userPrompt}\n\n【重要】上一次调用返回为空，请立即直接输出完整合法的 JSON 对象。`
 
     try {
-      const invokeGateway = () => runModelGatewayTextCompletion({
+      let aggregatedLoopUsage: { inputTokens: number; outputTokens: number } | undefined
+      const invokeGatewaySingle = (
+        messages: Parameters<typeof runModelGatewayTextCompletion>[0]['messages'],
+        tools?: NonNullable<Parameters<typeof runModelGatewayTextCompletion>[0]['options']>['tools'],
+      ) => runModelGatewayTextCompletion({
         userId: params.workspaceOwnerId,
         model: resolved.actualModelKey,
-        messages: [
-          { role: 'system', content: params.systemPrompt },
-          { role: 'user', content: attemptUserPrompt },
-        ],
+        messages,
         options: {
           temperature,
           reasoning: false,
           maxRetries: 1,
           projectId: params.projectId,
           action: params.action,
+          ...(tools?.length ? { tools } : {}),
           ...(cleanText(params.actorId) ? { actorId: cleanText(params.actorId) } : {}),
         },
       })
 
+      const invokeWithOptionalTools = async (): Promise<Awaited<ReturnType<typeof runModelGatewayTextCompletion>>> => {
+        if (useSkillToolLoop && resolvedPkg) {
+          const loopResult = await runCompletionWithSkillToolLoop({
+            pkg: resolvedPkg,
+            initialMessages: [
+              { role: 'system', content: params.systemPrompt },
+              { role: 'user', content: attemptUserPrompt },
+            ],
+            allowUntrustedCustomScripts: params.skipBilling === true,
+            invoke: (msgs, tools) => invokeGatewaySingle(msgs, tools),
+          })
+          aggregatedLoopUsage = loopResult.aggregatedUsage
+          return loopResult.completion
+        }
+        return await invokeGatewaySingle([
+          { role: 'system', content: params.systemPrompt },
+          { role: 'user', content: attemptUserPrompt },
+        ])
+      }
+
       const runAttempt = async (): Promise<Awaited<ReturnType<typeof runModelGatewayTextCompletion>>> => {
         if (params.skipBilling === true) {
-          return await invokeGateway()
+          return await invokeWithOptionalTools()
         }
         const maxInputTokens = Math.max(
           1000,
@@ -809,7 +896,7 @@ export async function callWorkflowLlmJson(params: {
               chargedCostCny = (chargedCostCny || 0) + cny
             },
           },
-          invokeGateway,
+          invokeWithOptionalTools,
         )
         const activeActorCtx = getAccountActorContext()
         if (!activeActorCtx && params.actorId && params.actorId !== params.workspaceOwnerId) {
@@ -831,12 +918,11 @@ export async function callWorkflowLlmJson(params: {
 
       content = getCompletionContent(completion).trim()
       finishReason = completion.choices?.[0]?.finish_reason ?? null
-      const rawUsage = completion.usage
-      if (rawUsage) {
-        const attemptUsage = {
-          inputTokens: Number(rawUsage.prompt_tokens) || 0,
-          outputTokens: Number(rawUsage.completion_tokens) || 0,
-        }
+      const attemptUsage = aggregatedLoopUsage || (completion.usage ? {
+        inputTokens: Number(completion.usage.prompt_tokens) || 0,
+        outputTokens: Number(completion.usage.completion_tokens) || 0,
+      } : undefined)
+      if (attemptUsage) {
         usage = usage
           ? {
             inputTokens: usage.inputTokens + attemptUsage.inputTokens,
@@ -2136,7 +2222,7 @@ async function executeStage1ScriptAnalysisCore(params: {
         actorId,
         projectId: params.projectId,
         videoEngine,
-        systemPrompt: buildSystemPromptWithExamples(params.skill),
+        systemPrompt: buildSystemPromptWithExamples(params.skill, { mode: 'inline' }),
         userPrompt: promptText,
         samplingPreset: params.stageParams.samplingPreset || 'standard',
         detectSceneCuts: params.stageParams.detectSceneCuts !== false,
@@ -2493,7 +2579,7 @@ async function executeStage2LongFormParallelCore(params: {
   }))
 
   const bibleSystemPrompt = [
-    params.skill.systemPrompt,
+    buildSystemPromptWithExamples(params.skill),
     '---',
     '【长剧并行改编 · 阶段一：全剧总纲与统一角色表】',
     '当前为中长剧本并行洗稿的阶段一，你**只需输出全剧元数据与统一换皮角色表**（严禁在此步输出 scenes 或 fullScriptText，请保持内部思考极简、勿逐场推演正文，直接输出精简合法的 JSON 以便极速返回）。',
@@ -2528,6 +2614,7 @@ async function executeStage2LongFormParallelCore(params: {
     temperature,
     systemPrompt: bibleSystemPrompt,
     userPrompt: bibleUserPrompt,
+    skill: params.skill,
     maxTokens: 12000,
   })
   recordUsage(bibleRes)
@@ -2551,7 +2638,7 @@ async function executeStage2LongFormParallelCore(params: {
 
   // Phase 2: Parallel chunk scene rewrites (concurrency 4 -> 4x-5x wall-clock speedup!)
   const chunkSystemPrompt = [
-    params.skill.systemPrompt,
+    buildSystemPromptWithExamples(params.skill),
     '---',
     '【长剧并行改编 · 阶段二：分段场次精写】',
     '你正在负责整部长剧中的其中一个连续段落，必须严格沿用已锁定的全剧角色名、人设、画风与冲突弧线，确保前后无缝衔接。',
@@ -2608,6 +2695,7 @@ async function executeStage2LongFormParallelCore(params: {
           userPrompt: attempt === 0
             ? chunkUserPrompt
             : `${chunkUserPrompt}\n\n上一次输出缺少有效 scenes JSON 数组，请严格只输出 { "scenes": [...] }，不要解释。`,
+          skill: params.skill,
           maxTokens: chunkMaxTokens,
         })
         recordUsage(res)
@@ -2877,6 +2965,7 @@ async function executeStage2ScriptRewriteCore(params: {
         temperature: params.skill.modelPreferences?.temperature ?? params.modelConfig.textCreativity ?? 0.65,
         systemPrompt: buildSystemPromptWithExamples(params.skill),
         userPrompt: prompt,
+        skill: params.skill,
         ...(tokenBudget !== undefined ? { maxTokens: tokenBudget } : {}),
       })
     },
@@ -2982,6 +3071,7 @@ async function executeStage3AssetExtractLlmCore(params: {
         temperature: params.skill.modelPreferences?.temperature ?? Math.min(0.45, params.modelConfig.textCreativity ?? 0.35),
         systemPrompt: buildSystemPromptWithExamples(params.skill),
         userPrompt: prompt,
+        skill: params.skill,
         ...(tokenBudget !== undefined ? { maxTokens: tokenBudget } : {}),
       })
     },
@@ -3887,7 +3977,7 @@ function formatCompactClipDurationRange(maxShotDuration: number): string {
 }
 
 export function buildStage4ParallelChunkPrompts(params: {
-  skill: Pick<WorkflowSkillDTO, 'systemPrompt' | 'fewShotExamples'> & { qcRules?: WorkflowSkillDTO['qcRules'] }
+  skill: Pick<WorkflowSkillDTO, 'systemPrompt' | 'fewShotExamples'> & Partial<WorkflowSkillDTO>
   maxShotDuration: number
   videoModelKey: string
   videoCaps: Pick<VideoCapabilitiesSummary, 'durationRange' | 'supportsFirstLastFrame'>
@@ -3911,7 +4001,9 @@ export function buildStage4ParallelChunkPrompts(params: {
   const allowedDurationsLabel = (allowedDurations.length > 0 ? allowedDurations : [params.maxShotDuration]).join(', ')
   const unitNoun = params.upstreamSourceKind === 'scenes' ? '场次' : '节拍'
   const budget = formatStage4DurationBudgetRange(params.chunk.targetSec)
-  const skillUsesSixSectionTemplate = (params.skill.systemPrompt || '').includes('[出镜角色-物品-场景]')
+  const skillUsesSixSectionTemplate =
+    (params.skill.systemPrompt || '').includes('[出镜角色-物品-场景]')
+    || (params.skill.skillPackage?.skillMd || '').includes('[出镜角色-物品-场景]')
 
   const systemPrompt = [
     buildSystemPromptWithExamples(params.skill),
@@ -3951,7 +4043,7 @@ export function buildStage4ParallelChunkPrompts(params: {
 }
 
 export function buildStage4SingleStoryboardPrompts(params: {
-  skill: Pick<WorkflowSkillDTO, 'systemPrompt' | 'fewShotExamples'> & { qcRules?: WorkflowSkillDTO['qcRules'] }
+  skill: Pick<WorkflowSkillDTO, 'systemPrompt' | 'fewShotExamples'> & Partial<WorkflowSkillDTO>
   maxShotDuration: number
   videoModelKey: string
   videoCaps: Pick<VideoCapabilitiesSummary, 'durationRange' | 'supportsFirstLastFrame'>
@@ -4123,6 +4215,7 @@ async function executeStage4LongFormParallelCore(params: {
           temperature,
           systemPrompt: chunkSystemPrompt,
           userPrompt: currentPrompt,
+          skill: params.skill,
           maxTokens: chunkMaxTokens,
         })
         recordUsage(res)
@@ -4428,6 +4521,7 @@ async function executeStage4StoryboardCore(params: {
         temperature: params.skill.modelPreferences?.temperature ?? Math.min(0.55, params.modelConfig.textCreativity ?? 0.4),
         systemPrompt: singleSystemPrompt,
         userPrompt: prompt,
+        skill: params.skill,
         ...(tokenBudget !== undefined ? { maxTokens: tokenBudget } : {}),
       })
     },
@@ -9223,20 +9317,25 @@ export async function refineWorkflowSkillWithAi(params: {
     throw new ApiError('NOT_FOUND', { message: '目标 Skill 不存在或无权访问。' })
   }
 
-  const metaSystemPrompt = `你是资深 AI 提示词工程专家与短视频工作流架构师。
-你的任务是根据管理员的审核反馈与可选样本输出，对一个工作流 Skill 进行精准、克制、可验证的升级迭代。
+  const currentPackage = resolveSkillPackage(skill)
+  const metaSystemPrompt = `你是资深 AI 提示词工程专家与标准 Agent Skill 架构师（SKILL.md + references/ + assets/ + scripts/）。
+你的任务是根据管理员的审核反馈与可选样本输出，对一个工作流 Agent Skill 包进行精准、克制、模块化且可验证的升级迭代。
 
 迭代铁律：
 1. 必须完整保留原有 JSON 输出 Schema 字段结构与强约束（绝不能破坏下游解析器字段名！）。
-2. 针对管理员反馈的问题精准补强系统提示词（nextSystemPrompt）、示例（nextFewShotExamples）、质检规则（nextQcRules）与模型偏好（nextModelPreferences）。
-3. 清晰列出 2-5 条具体改动摘要（changeSummary）以及一句用于版本记录的变更说明（changeNote）。
+2. 采用标准分层架构优化：核心精炼指令保留在 SKILL.md（对应 nextSystemPrompt），把冗长细则/参考手册拆分或更新到 references/*.md，把模板与示例放到 assets/*，把确定性校验脚本放到 scripts/*.py，不要退化成臃肿的单体系统提示词。
+3. 支持直接输出 nextFiles（仅需提供要新增或修改的文件相对路径 -> 完整 UTF-8 内容，如 "SKILL.md"、"references/rules.md"），系统会自动与未改动文件合并。
+4. 清晰列出 2-5 条具体改动摘要（changeSummary）以及一句用于版本记录的变更说明（changeNote）。
 
 严格只输出 JSON：
 {
   "changeSummary": ["改动点1", "改动点2", "改动点3"],
   "nextName": "Skill 名称（若无需改名则保留原名）",
   "nextDescription": "更新后的简要说明",
-  "nextSystemPrompt": "完整的升级版 systemPrompt（必须是完整可直接运行的提示词，禁止省略号占位！）",
+  "nextSystemPrompt": "完整的升级版 SKILL.md 核心指令正文（精炼高信噪比，禁止省略号占位！）",
+  "nextFiles": {
+    "references/example-rule.md": "可选：按需新增或更新的参考文档内容"
+  },
   "nextFewShotExamples": [
     { "title": "示例名", "input": "示例输入", "output": "示例输出" }
   ],
@@ -9255,12 +9354,18 @@ export async function refineWorkflowSkillWithAi(params: {
 }`
 
   const userPrompt = [
-    `当前 Skill 基础信息（阶段：${skill.stage} / 赛道：${skill.track} / 当前版本：v${skill.version}）：`,
+    `当前 Agent Skill 基础信息（目录：${currentPackage.dirName}/ · 阶段：${skill.stage} / 赛道：${skill.track} / 当前版本：v${skill.version}）：`,
     JSON.stringify({
       name: skill.name,
       slug: skill.slug,
       description: skill.description,
       systemPrompt: skill.systemPrompt,
+      packageFiles: Object.fromEntries(
+        Object.entries(currentPackage.files).map(([rel, content]) => [
+          rel,
+          content.length > 4000 ? `${content.slice(0, 4000)}\n...[truncated]` : content,
+        ]),
+      ),
       fewShotExamples: skill.fewShotExamples,
       qcRules: skill.qcRules,
       modelPreferences: skill.modelPreferences,
@@ -9286,7 +9391,32 @@ export async function refineWorkflowSkillWithAi(params: {
     skipBilling: params.allowSkipBilling === true,
   })
 
-  const nextSystemPrompt = cleanText(json.nextSystemPrompt, skill.systemPrompt)
+  const rawNextFiles = json.nextFiles && typeof json.nextFiles === 'object' && !Array.isArray(json.nextFiles)
+    ? Object.fromEntries(
+        Object.entries(json.nextFiles as Record<string, unknown>)
+          .filter(([, val]) => typeof val === 'string') as Array<[string, string]>,
+      )
+    : null
+  const mergedPackage = normalizeSkillPackage(
+    {
+      dirName: currentPackage.dirName,
+      files: {
+        ...currentPackage.files,
+        ...(rawNextFiles || {}),
+      },
+    },
+    {
+      slug: skill.slug,
+      name: cleanText(json.nextName, skill.name),
+      track: skill.track,
+      stage: skill.stage,
+      version: skill.version + 1,
+      description: json.nextDescription !== undefined ? (cleanText(json.nextDescription) || null) : skill.description,
+      systemPrompt: cleanText(json.nextSystemPrompt, skill.systemPrompt),
+    },
+  )
+  const syncedAssets = trySyncStructuredAssetsFromPackage(mergedPackage)
+  const nextSystemPrompt = cleanText(json.nextSystemPrompt, mergedPackage.instructions || skill.systemPrompt)
   const rawExamples = Array.isArray(json.nextFewShotExamples) ? json.nextFewShotExamples : skill.fewShotExamples
   const nextFewShotExamples: WorkflowSkillFewShotExample[] = rawExamples
     .map((entry) => {
@@ -9321,13 +9451,14 @@ export async function refineWorkflowSkillWithAi(params: {
     skillSlug: skill.slug,
     baseVersion: skill.version,
     stage: skill.stage,
-    changeSummary: changeSummary.length > 0 ? changeSummary : ['根据审核反馈优化提示词指令与约束'],
+    changeSummary: changeSummary.length > 0 ? changeSummary : ['根据审核反馈优化提示词指令与模块化结构'],
     nextName: cleanText(json.nextName, skill.name),
     nextDescription: json.nextDescription !== undefined ? (cleanText(json.nextDescription) || null) : skill.description,
     nextSystemPrompt,
-    nextFewShotExamples,
-    nextQcRules,
+    nextFewShotExamples: syncedAssets.fewShotExamples ?? nextFewShotExamples,
+    nextQcRules: syncedAssets.qcRules ?? nextQcRules,
     nextModelPreferences,
+    nextSkillPackage: mergedPackage,
     changeNote: cleanText(json.changeNote, feedback.slice(0, 80)),
     modelKey,
   }

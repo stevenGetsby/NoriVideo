@@ -62,6 +62,18 @@ import {
 } from './quality'
 import { resolveBatchRunModelDisplayNames } from './model-display-names'
 import {
+  normalizeSkillPackage,
+  normalizeSkillPackageFilesForCompare,
+  resolveSkillPackage,
+  trySyncStructuredAssetsFromPackage,
+} from './skill-package'
+import {
+  deletePersistedSkillPackages,
+  hydrateWorkflowSkillWithPackage,
+  hydrateWorkflowSkillsWithPackages,
+  savePersistedSkillPackage,
+} from './skill-package-store'
+import {
   BATCH_RUN_MODE_VALUES,
   DEFAULT_WORKFLOW_MODEL_CONFIG,
   WORKFLOW_SKILL_STAGES,
@@ -645,6 +657,11 @@ export function mergeBuiltinWithPlatformOverrides(
       outputSchema: override.outputSchema,
       modelPreferences: override.modelPreferences,
       qcRules: override.qcRules,
+      skillPackage: override.skillPackage || (
+        override.systemPrompt.trim() !== staticSkill.systemPrompt.trim()
+          ? resolveSkillPackage(override)
+          : staticSkill.skillPackage
+      ),
       changeNote: override.changeNote,
       version: Math.max(override.version, staticSkill.version),
       isDefault: override.isDefault,
@@ -817,13 +834,14 @@ export async function listWorkflowSkills(params: {
   const merged = [...customSkills, ...visibleBuiltins]
 
   const stageOrder = new Map(WORKFLOW_STAGES.map((stage, idx) => [stage, idx]))
-  return merged.sort((a, b) => {
+  const sorted = merged.sort((a, b) => {
     const stageDiff = (stageOrder.get(a.stage) ?? 99) - (stageOrder.get(b.stage) ?? 99)
     if (stageDiff !== 0) return stageDiff
     if (a.isBuiltin !== b.isBuiltin) return a.isBuiltin ? 1 : -1
     if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1
     return b.version - a.version
   })
+  return await hydrateWorkflowSkillsWithPackages(sorted)
 }
 
 /**
@@ -854,7 +872,7 @@ export async function listSkillVersions(params: {
     versions.push(builtin)
   }
 
-  return versions.sort((a, b) => b.version - a.version)
+  return await hydrateWorkflowSkillsWithPackages(versions.sort((a, b) => b.version - a.version))
 }
 
 export async function getWorkflowSkillById(params: {
@@ -875,7 +893,8 @@ export async function getWorkflowSkillById(params: {
         ? directDbRows.filter((r) => isWorkflowStage(r.stage)).map(mapWorkflowSkillRow)
         : []
       if (directMapped.length > 0) {
-        return mergeBuiltinWithPlatformOverrides(directMapped, [])[0] || directMapped[0] || null
+        const hydrated = await hydrateWorkflowSkillsWithPackages(directMapped)
+        return mergeBuiltinWithPlatformOverrides(hydrated, [])[0] || hydrated[0] || null
       }
     }
     const resolvedStatic = staticBuiltin || getBuiltinWorkflowSkillById(params.skillId)
@@ -895,12 +914,13 @@ export async function getWorkflowSkillById(params: {
         ? dbOverrides.filter((r) => isWorkflowStage(r.stage)).map(mapWorkflowSkillRow)
         : []
       if (mapped.length > 0) {
-        return mergeBuiltinWithPlatformOverrides(mapped, resolvedStatic ? [resolvedStatic] : [])[0]
+        const hydrated = await hydrateWorkflowSkillsWithPackages(mapped)
+        return mergeBuiltinWithPlatformOverrides(hydrated, resolvedStatic ? [resolvedStatic] : [])[0]
           || resolvedStatic
           || null
       }
     }
-    return resolvedStatic || null
+    return await hydrateWorkflowSkillWithPackage(resolvedStatic || null)
   }
   const row = await prisma.workflowSkill.findFirst({
     where: {
@@ -908,8 +928,10 @@ export async function getWorkflowSkillById(params: {
       OR: [{ userId: null }, { userId: params.workspaceOwnerId }],
     },
   })
-  if (row && isWorkflowStage(row.stage)) return mapWorkflowSkillRow(row)
-  return getBuiltinWorkflowSkillById(params.skillId) || getBuiltinWorkflowSkillBySlug(params.skillId)
+  if (row && isWorkflowStage(row.stage)) {
+    return await hydrateWorkflowSkillWithPackage(mapWorkflowSkillRow(row))
+  }
+  return await hydrateWorkflowSkillWithPackage(getBuiltinWorkflowSkillById(params.skillId) || getBuiltinWorkflowSkillBySlug(params.skillId))
 }
 
 export async function resolveWorkflowSkill(params: {
@@ -940,16 +962,19 @@ export async function resolveWorkflowSkill(params: {
     ? dbPlatformSkills.find((s) => s.id === params.skillId && s.stage === params.stage)
     : undefined
   if (dbPlatformById) {
-    return dbPlatformById
+    return (await hydrateWorkflowSkillWithPackage(dbPlatformById)) || dbPlatformById
   }
 
+  const hydratedPlatform = await hydrateWorkflowSkillsWithPackages(dbPlatformSkills)
+  const hydratedWorkspace = await hydrateWorkflowSkillsWithPackages(workspaceSkills)
+
   const effectiveBuiltins = mergeBuiltinWithPlatformOverrides(
-    dbPlatformSkills,
+    hydratedPlatform,
     getBuiltinWorkflowSkills({ stage: params.stage }),
   )
 
   const resolved = selectResolvedWorkflowSkill({
-    workspaceSkills,
+    workspaceSkills: hydratedWorkspace,
     builtinSkills: effectiveBuiltins,
     skillId: params.skillId,
     skillSlug: params.skillSlug,
@@ -959,7 +984,7 @@ export async function resolveWorkflowSkill(params: {
   if (!resolved) {
     throw new ApiError('NOT_FOUND', { message: `未找到阶段 ${params.stage} 可用的 Skill 配置。` })
   }
-  return resolved
+  return (await hydrateWorkflowSkillWithPackage(resolved)) || resolved
 }
 
 export interface PromotedPlatformSkillStageResult {
@@ -975,10 +1000,15 @@ export interface PromotedPlatformSkillStageResult {
 }
 
 function isSameSkillSpec(a: WorkflowSkillDTO, b: WorkflowSkillDTO): boolean {
+  const pkgMatch = (a.skillPackage || b.skillPackage)
+    ? stableSkillContentJson(normalizeSkillPackageFilesForCompare(resolveSkillPackage(a).files))
+      === stableSkillContentJson(normalizeSkillPackageFilesForCompare(resolveSkillPackage(b).files))
+    : true
   return (
     a.name === b.name
     && (a.description || '') === (b.description || '')
     && a.systemPrompt === b.systemPrompt
+    && pkgMatch
     && stableSkillContentJson(normalizeFewShotExamples(a.fewShotExamples))
       === stableSkillContentJson(normalizeFewShotExamples(b.fewShotExamples))
     && stableSkillContentJson(a.outputSchema ?? null) === stableSkillContentJson(b.outputSchema ?? null)
@@ -1038,9 +1068,11 @@ export async function promoteCaoshuangSkillsToPlatformDefaults(params: {
     orderBy: [{ stage: 'asc' }, { version: 'desc' }, { updatedAt: 'desc' }],
   })
 
-  const mappedRows = (Array.isArray(allRows) ? allRows : [])
-    .filter((row) => isWorkflowStage(row.stage) && stageUsesWorkflowSkill(row.stage))
-    .map(mapWorkflowSkillRow)
+  const mappedRows = await hydrateWorkflowSkillsWithPackages(
+    (Array.isArray(allRows) ? allRows : [])
+      .filter((row) => isWorkflowStage(row.stage) && stageUsesWorkflowSkill(row.stage))
+      .map(mapWorkflowSkillRow),
+  )
 
   const latestPlatformByKey = new Map<string, WorkflowSkillDTO>()
   const latestCustomByKey = new Map<string, WorkflowSkillDTO>()
@@ -1173,7 +1205,7 @@ export async function promoteCaoshuangSkillsToPlatformDefaults(params: {
             })
           }
         }
-        return await tx.workflowSkill.create({
+        const createdPlatform = await tx.workflowSkill.create({
           data: {
             userId: null,
             slug: sourceSkill.slug,
@@ -1192,9 +1224,16 @@ export async function promoteCaoshuangSkillsToPlatformDefaults(params: {
             qcRules: sourceSkill.qcRules ? toJsonInput(sourceSkill.qcRules) : undefined,
           },
         })
+        if (sourceSkill.skillPackage) {
+          await savePersistedSkillPackage(tx, createdPlatform.id, resolveSkillPackage(sourceSkill))
+        }
+        return createdPlatform
       })
 
-      latestPlatformByKey.set(`${stage}::${sourceSkill.slug}`, mapWorkflowSkillRow(createdRow))
+      latestPlatformByKey.set(`${stage}::${sourceSkill.slug}`, {
+        ...mapWorkflowSkillRow(createdRow),
+        ...(sourceSkill.skillPackage ? { skillPackage: resolveSkillPackage(sourceSkill) } : {}),
+      })
       if (targetIsDefault) {
         for (const otherSlug of otherDefaultPlatformSlugs) {
           const prev = latestPlatformByKey.get(`${stage}::${otherSlug}`)
@@ -1295,12 +1334,9 @@ export async function createWorkflowSkill(params: {
   if (!name) {
     throw new ApiError('INVALID_PARAMS', { message: 'Skill 名称不能为空。' })
   }
-  const systemPrompt = (typeof params.input.systemPrompt === 'string' && params.input.systemPrompt.trim())
+  const rawSystemPrompt = typeof params.input.systemPrompt === 'string' && params.input.systemPrompt.trim()
     ? params.input.systemPrompt.trim()
     : (sourceSkill?.systemPrompt || '')
-  if (!systemPrompt) {
-    throw new ApiError('INVALID_PARAMS', { message: 'Skill 提示词（systemPrompt）不能为空。' })
-  }
 
   const track = cleanText(params.input.track, 64) || sourceSkill?.track || WORKFLOW_TRACK_SHORT_DRAMA_COMMERCE
   const rawCloneSlug = sourceSkill
@@ -1308,6 +1344,43 @@ export async function createWorkflowSkill(params: {
     : ''
   const slug = cleanText(params.input.slug, 128)
     || (sourceSkill ? rawCloneSlug.slice(0, 128) : toSlug(name, 'skill'))
+
+  const normalizedPackage = params.input.skillPackage
+    ? normalizeSkillPackage(params.input.skillPackage, {
+        slug,
+        name,
+        track,
+        stage,
+        version: 1,
+        description: params.input.description ?? sourceSkill?.description,
+        systemPrompt: rawSystemPrompt,
+      })
+    : sourceSkill?.skillPackage
+      ? normalizeSkillPackage(sourceSkill.skillPackage, {
+          slug,
+          name,
+          track,
+          stage,
+          version: 1,
+          description: params.input.description ?? sourceSkill.description,
+          systemPrompt: rawSystemPrompt,
+        })
+      : null
+
+  const systemPrompt = rawSystemPrompt || normalizedPackage?.instructions || ''
+  if (!systemPrompt) {
+    throw new ApiError('INVALID_PARAMS', { message: 'Skill 提示词（systemPrompt）或 SKILL.md 指令不能为空。' })
+  }
+  const syncedFromPackage = normalizedPackage ? trySyncStructuredAssetsFromPackage(normalizedPackage) : {}
+  const resolvedFewShots = params.input.fewShotExamples !== undefined
+    ? normalizeFewShotExamples(params.input.fewShotExamples)
+    : (syncedFromPackage.fewShotExamples ?? sourceSkill?.fewShotExamples ?? [])
+  const resolvedOutputSchema = params.input.outputSchema !== undefined
+    ? params.input.outputSchema
+    : (syncedFromPackage.outputSchema ?? sourceSkill?.outputSchema ?? undefined)
+  const resolvedQcRules = params.input.qcRules !== undefined
+    ? params.input.qcRules
+    : (syncedFromPackage.qcRules ?? sourceSkill?.qcRules ?? undefined)
 
   const runCreate = async (tx: Prisma.TransactionClient | typeof prisma) => {
     const latestVersion = await tx.workflowSkill.findFirst({
@@ -1326,7 +1399,7 @@ export async function createWorkflowSkill(params: {
       })
     }
 
-    return await tx.workflowSkill.create({
+    const row = await tx.workflowSkill.create({
       data: {
         userId: params.workspaceOwnerId,
         slug,
@@ -1341,29 +1414,44 @@ export async function createWorkflowSkill(params: {
           ? (cleanText(params.input.description, 1000) || null)
           : (sourceSkill?.description ?? null),
         systemPrompt,
-        fewShotExamples: toJsonInput(
-          params.input.fewShotExamples !== undefined
-            ? normalizeFewShotExamples(params.input.fewShotExamples)
-            : (sourceSkill?.fewShotExamples ?? []),
-        ),
-        outputSchema: params.input.outputSchema !== undefined
-          ? (params.input.outputSchema ? toJsonInput(params.input.outputSchema) : undefined)
-          : (sourceSkill?.outputSchema ? toJsonInput(sourceSkill.outputSchema) : undefined),
+        fewShotExamples: toJsonInput(resolvedFewShots),
+        outputSchema: resolvedOutputSchema ? toJsonInput(resolvedOutputSchema) : undefined,
         modelPreferences: params.input.modelPreferences !== undefined
           ? (params.input.modelPreferences ? toJsonInput(params.input.modelPreferences) : undefined)
           : (sourceSkill?.modelPreferences ? toJsonInput(sourceSkill.modelPreferences) : undefined),
-        qcRules: params.input.qcRules !== undefined
-          ? (params.input.qcRules ? toJsonInput(params.input.qcRules) : undefined)
-          : (sourceSkill?.qcRules ? toJsonInput(sourceSkill.qcRules) : undefined),
+        qcRules: resolvedQcRules ? toJsonInput(resolvedQcRules) : undefined,
       },
     })
+    const finalPkg = normalizeSkillPackage(
+      normalizedPackage,
+      {
+        slug,
+        name,
+        track,
+        stage,
+        version,
+        description: row.description,
+        systemPrompt,
+        fewShotExamples: resolvedFewShots,
+        outputSchema: resolvedOutputSchema ?? null,
+        qcRules: resolvedQcRules ?? null,
+      },
+    )
+    if (params.input.skillPackage || sourceSkill?.skillPackage) {
+      await savePersistedSkillPackage(tx, row.id, finalPkg)
+    }
+    return { row, finalPkg }
   }
 
-  const created = typeof prisma.$transaction === 'function'
+  const { row: created, finalPkg } = typeof prisma.$transaction === 'function'
     ? await prisma.$transaction((tx) => runCreate(tx))
     : await runCreate(prisma)
 
-  return mapWorkflowSkillRow(created)
+  const mapped = mapWorkflowSkillRow(created)
+  return {
+    ...mapped,
+    skillPackage: finalPkg,
+  }
 }
 
 /**
@@ -1391,12 +1479,48 @@ export async function publishWorkflowSkillVersion(params: {
   if (!nextName) {
     throw new ApiError('INVALID_PARAMS', { message: 'Skill 名称不能为空。' })
   }
-  const nextPrompt = params.input.systemPrompt !== undefined
+  const rawNextPrompt = params.input.systemPrompt !== undefined
     ? params.input.systemPrompt.trim()
     : source.systemPrompt
+
+  const basePkg = params.input.skillPackage
+    ? normalizeSkillPackage(params.input.skillPackage, {
+        slug: source.slug,
+        name: nextName,
+        track: source.track,
+        stage: source.stage,
+        description: params.input.description !== undefined ? params.input.description : source.description,
+        systemPrompt: rawNextPrompt,
+      })
+    : source.skillPackage
+      ? normalizeSkillPackage(source.skillPackage, {
+          slug: source.slug,
+          name: nextName,
+          track: source.track,
+          stage: source.stage,
+          description: params.input.description !== undefined ? params.input.description : source.description,
+          systemPrompt: rawNextPrompt,
+        })
+      : null
+
+  const nextPrompt = params.input.systemPrompt !== undefined
+    ? (rawNextPrompt || basePkg?.instructions || '')
+    : (params.input.skillPackage && basePkg ? basePkg.instructions : rawNextPrompt)
   if (!nextPrompt) {
     throw new ApiError('INVALID_PARAMS', { message: 'Skill 提示词不能为空。' })
   }
+  const syncedFromPkg = params.input.skillPackage && basePkg
+    ? trySyncStructuredAssetsFromPackage(basePkg)
+    : {}
+  const nextFewShots = params.input.fewShotExamples !== undefined
+    ? normalizeFewShotExamples(params.input.fewShotExamples)
+    : (syncedFromPkg.fewShotExamples ?? source.fewShotExamples)
+  const nextOutputSchema = params.input.outputSchema !== undefined
+    ? params.input.outputSchema
+    : (syncedFromPkg.outputSchema ?? source.outputSchema)
+  const nextQcRules = params.input.qcRules !== undefined
+    ? params.input.qcRules
+    : (syncedFromPkg.qcRules ?? source.qcRules)
 
   const builtinBase = getBuiltinWorkflowSkillBySlug(source.slug, source.stage)
   const nextIsDefault = params.input.isDefault !== undefined ? params.input.isDefault : source.isDefault
@@ -1437,33 +1561,40 @@ export async function publishWorkflowSkillVersion(params: {
           ? (cleanText(params.input.description, 1000) || null)
           : source.description,
         systemPrompt: nextPrompt,
-        fewShotExamples: toJsonInput(
-          params.input.fewShotExamples !== undefined
-            ? normalizeFewShotExamples(params.input.fewShotExamples)
-            : source.fewShotExamples,
-        ),
-        outputSchema: params.input.outputSchema !== undefined
-          ? (params.input.outputSchema ? toJsonInput(params.input.outputSchema) : undefined)
-          : (source.outputSchema ? toJsonInput(source.outputSchema) : undefined),
+        fewShotExamples: toJsonInput(nextFewShots),
+        outputSchema: nextOutputSchema ? toJsonInput(nextOutputSchema) : undefined,
         modelPreferences: params.input.modelPreferences !== undefined
           ? (params.input.modelPreferences ? toJsonInput(params.input.modelPreferences) : undefined)
           : (source.modelPreferences ? toJsonInput(source.modelPreferences) : undefined),
-        qcRules: params.input.qcRules !== undefined
-          ? (params.input.qcRules ? toJsonInput(params.input.qcRules) : undefined)
-          : (source.qcRules ? toJsonInput(source.qcRules) : undefined),
+        qcRules: nextQcRules ? toJsonInput(nextQcRules) : undefined,
       },
     })
-    return created
+    const finalPkg = normalizeSkillPackage(basePkg, {
+      slug: source.slug,
+      name: nextName,
+      track: source.track,
+      stage: source.stage,
+      version: nextVersion,
+      description: created.description,
+      systemPrompt: nextPrompt,
+      fewShotExamples: nextFewShots,
+      outputSchema: nextOutputSchema ?? null,
+      qcRules: nextQcRules ?? null,
+    })
+    if (params.input.skillPackage || source.skillPackage) {
+      await savePersistedSkillPackage(tx, created.id, finalPkg)
+    }
+    return { created, finalPkg }
   })
 
   try {
-    const created = await attemptPublish()
-    return mapWorkflowSkillRow(created)
+    const { created, finalPkg } = await attemptPublish()
+    return { ...mapWorkflowSkillRow(created), skillPackage: finalPkg }
   } catch (err) {
     if (isPrismaUniqueConflict(err)) {
       try {
-        const retry = await attemptPublish()
-        return mapWorkflowSkillRow(retry)
+        const { created: retry, finalPkg } = await attemptPublish()
+        return { ...mapWorkflowSkillRow(retry), skillPackage: finalPkg }
       } catch (retryErr) {
         if (isPrismaUniqueConflict(retryErr)) {
           throw new ApiError('INVALID_PARAMS', {
@@ -1506,15 +1637,47 @@ function stableSkillContentJson(value: unknown): string {
 
 function hasSkillContentChange(
   existing: {
+    slug?: string
+    name?: string
+    stage?: string
     systemPrompt: string
     fewShotExamples: unknown
     outputSchema: unknown
     modelPreferences: unknown
     qcRules: unknown
+    skillPackage?: WorkflowSkillDTO['skillPackage']
   },
   input: UpdateWorkflowSkillInput,
 ): boolean {
   if (input.systemPrompt !== undefined && input.systemPrompt.trim() !== existing.systemPrompt) return true
+  if (input.skillPackage !== undefined) {
+    const existingPkg = normalizeSkillPackageFilesForCompare(
+      existing.skillPackage
+        ? existing.skillPackage.files
+        : resolveSkillPackage({
+            slug: existing.slug || 'custom-skill',
+            name: existing.name || 'custom-skill',
+            track: 'short_drama_commerce',
+            stage: isWorkflowStage(existing.stage) ? existing.stage : 'script_analysis',
+            description: null,
+            systemPrompt: existing.systemPrompt,
+            fewShotExamples: normalizeFewShotExamples(existing.fewShotExamples),
+            outputSchema: existing.outputSchema as Record<string, unknown> | null,
+            qcRules: existing.qcRules as WorkflowSkillQcRules | null,
+          }).files,
+    )
+    const incomingPkg = input.skillPackage
+      ? normalizeSkillPackageFilesForCompare(
+          normalizeSkillPackage(input.skillPackage, {
+            slug: existing.slug || 'custom-skill',
+            name: input.name || existing.name || 'custom-skill',
+            stage: isWorkflowStage(existing.stage) ? existing.stage : 'script_analysis',
+            systemPrompt: input.systemPrompt || existing.systemPrompt,
+          }).files,
+        )
+      : null
+    if (stableSkillContentJson(incomingPkg) !== stableSkillContentJson(existingPkg)) return true
+  }
   if (input.fewShotExamples !== undefined) {
     const next = normalizeFewShotExamples(input.fewShotExamples)
     const prev = normalizeFewShotExamples(existing.fewShotExamples)
@@ -1587,7 +1750,7 @@ async function applyBuiltinSkillUpdate(params: {
         },
       })
     })
-    return mapWorkflowSkillRow(updatedOverride)
+    return (await hydrateWorkflowSkillWithPackage(mapWorkflowSkillRow(updatedOverride))) || mapWorkflowSkillRow(updatedOverride)
   }
 
   return await publishWorkflowSkillVersion({
@@ -1645,7 +1808,8 @@ export async function updateWorkflowSkill(params: {
   const nextName = params.input.name !== undefined ? cleanText(params.input.name) : existing.name
   if (!nextName) throw new ApiError('INVALID_PARAMS', { message: 'Skill 名称不能为空。' })
 
-  const contentChanged = hasSkillContentChange(existing, params.input)
+  const hydratedExisting = await hydrateWorkflowSkillWithPackage(mapWorkflowSkillRow(existing))
+  const contentChanged = hasSkillContentChange(hydratedExisting || existing, params.input)
   // Metadata-only edits (name / description / changeNote / isDefault) ALWAYS update in place
   // without spawning a duplicate version row, even if a caller passes saveAsNewVersion: true.
   if (params.saveAsNewVersion && contentChanged) {
@@ -1695,7 +1859,7 @@ export async function updateWorkflowSkill(params: {
     })
   })
 
-  return mapWorkflowSkillRow(updated)
+  return (await hydrateWorkflowSkillWithPackage(mapWorkflowSkillRow(updated))) || mapWorkflowSkillRow(updated)
 }
 
 async function canDeletePlatformCustomSkill(params: {
@@ -1847,8 +2011,10 @@ export async function deleteWorkflowSkill(params: {
       if (!remainingPlatform) {
         deletedIds.add(`${BUILTIN_SKILL_ID_PREFIX}${targetSlug}`)
       }
+      await deletePersistedSkillPackages(tx, ids)
     } else if (workspaceRowToDelete) {
       await tx.workflowSkill.delete({ where: { id: workspaceRowToDelete.id } })
+      await deletePersistedSkillPackages(tx, [workspaceRowToDelete.id])
       if (targetWasDefault && isWorkflowStage(targetStageRaw) && typeof tx.workflowSkill?.findFirst === 'function') {
         const hasOtherDefault = await tx.workflowSkill.findFirst({
           where: {

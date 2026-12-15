@@ -550,6 +550,57 @@ export interface WorkflowSkillQcRules {
   checklist?: string[]
 }
 
+export type WorkflowSkillFileCategory = 'skill_md' | 'scripts' | 'references' | 'assets' | 'other'
+
+export interface WorkflowSkillPackageMetadata {
+  name: string
+  description: string
+  slug: string
+  stage: WorkflowStage
+  track?: string
+  version?: number
+  /** Optional progressive-disclosure runtime hint ('auto' | 'progressive_tools' | 'inline') */
+  executionMode?: 'auto' | 'progressive_tools' | 'inline'
+  /** Optional arbitrary extra metadata keys parsed from SKILL.md YAML frontmatter */
+  extra?: Record<string, string>
+}
+
+export interface WorkflowSkillPackageEntry {
+  path: string
+  category: WorkflowSkillFileCategory
+  content: string
+  summary?: string
+}
+
+/**
+ * Standard Agent Skill directory layout:
+ * ```
+ * <slug>/
+ * ├── SKILL.md          # Required: YAML metadata + core instructions
+ * ├── scripts/          # Optional: executable validation / calculation helpers (e.g. helper.py)
+ * ├── references/       # Optional: deep domain rules loaded progressively by LLM
+ * ├── assets/           # Optional: templates, schemas, few-shot fixtures
+ * └── ...               # Optional: arbitrary custom subdirectories/files
+ * ```
+ */
+export interface WorkflowSkillPackage {
+  /** Root directory name (defaults to slug) */
+  dirName: string
+  /** Parsed SKILL.md YAML frontmatter metadata */
+  frontmatter: WorkflowSkillPackageMetadata
+  /** Markdown instruction body from SKILL.md (excluding frontmatter) */
+  instructions: string
+  /** Full raw SKILL.md content */
+  skillMd: string
+  /** Relative POSIX path -> UTF-8 file content across SKILL.md, scripts/, references/, assets/, ... */
+  files: Record<string, string>
+}
+
+export interface WorkflowSkillPackageInput {
+  dirName?: string
+  files: Record<string, string>
+}
+
 export interface WorkflowSkillDTO {
   id: string
   userId: string | null
@@ -568,6 +619,7 @@ export interface WorkflowSkillDTO {
   outputSchema: Record<string, unknown> | null
   modelPreferences: WorkflowSkillModelPreferences | null
   qcRules: WorkflowSkillQcRules | null
+  skillPackage?: WorkflowSkillPackage | null
   createdAt: string
   updatedAt: string
 }
@@ -614,6 +666,7 @@ export interface SkillRefineProposal {
   nextFewShotExamples: WorkflowSkillFewShotExample[]
   nextQcRules: WorkflowSkillQcRules | null
   nextModelPreferences: WorkflowSkillModelPreferences | null
+  nextSkillPackage?: WorkflowSkillPackage | null
   changeNote: string
   modelKey: string
 }
@@ -1216,6 +1269,7 @@ export interface CreateWorkflowSkillInput {
   outputSchema?: Record<string, unknown> | null
   modelPreferences?: WorkflowSkillModelPreferences | null
   qcRules?: WorkflowSkillQcRules | null
+  skillPackage?: WorkflowSkillPackageInput | WorkflowSkillPackage | null
   isDefault?: boolean
   cloneFromSkillId?: string | null
   parentSkillId?: string | null
@@ -1230,6 +1284,7 @@ export interface UpdateWorkflowSkillInput {
   outputSchema?: Record<string, unknown> | null
   modelPreferences?: WorkflowSkillModelPreferences | null
   qcRules?: WorkflowSkillQcRules | null
+  skillPackage?: WorkflowSkillPackageInput | WorkflowSkillPackage | null
   isDefault?: boolean
   changeNote?: string | null
 }
@@ -1242,6 +1297,7 @@ export interface PublishWorkflowSkillVersionInput {
   outputSchema?: Record<string, unknown> | null
   modelPreferences?: WorkflowSkillModelPreferences | null
   qcRules?: WorkflowSkillQcRules | null
+  skillPackage?: WorkflowSkillPackageInput | WorkflowSkillPackage | null
   isDefault?: boolean
   changeNote?: string | null
 }
@@ -1346,6 +1402,7 @@ export interface StageSkillDraftPatch {
   fewShotExamples?: WorkflowSkillFewShotExample[]
   qcRules?: WorkflowSkillQcRules | null
   modelPreferences?: WorkflowSkillModelPreferences | null
+  skillPackage?: WorkflowSkillPackageInput | WorkflowSkillPackage | null
 }
 
 export interface RunStageSkillTrialInput {

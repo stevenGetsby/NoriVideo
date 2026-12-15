@@ -2,7 +2,7 @@ import OpenAI from 'openai'
 import { runOpenAICompatChatCompletion } from '@/lib/model-gateway'
 import { getProviderConfig, getProviderKey } from '../api-config'
 import { getInternalLLMStreamCallbacks } from '../llm-observe/internal-stream-context'
-import type { ChatCompletionOptions } from './types'
+import type { ChatCompletionOptions, ChatMessage } from './types'
 import { getCompletionParts } from './completion-parts'
 import {
   _ulogError,
@@ -20,11 +20,12 @@ import {
 export async function chatCompletion(
   userId: string,
   model: string | null | undefined,
-  messages: { role: 'user' | 'assistant' | 'system'; content: string }[],
+  messages: ChatMessage[],
   options: ChatCompletionOptions = {},
 ): Promise<OpenAI.Chat.Completions.ChatCompletion> {
   const internalCallbacks = getInternalLLMStreamCallbacks()
-  if (internalCallbacks && !options.__skipAutoStream) {
+  const hasTools = Array.isArray(options.tools) && options.tools.length > 0
+  if (internalCallbacks && !options.__skipAutoStream && !hasTools) {
     const { chatCompletionStream } = await import('./chat-stream')
     return chatCompletionStream(userId, model, messages, { ...options, __skipAutoStream: true }, internalCallbacks)
   }
@@ -68,6 +69,8 @@ export async function chatCompletion(
         ...(typeof options.maxTokens === 'number' && options.maxTokens > 0 ? { maxTokens: options.maxTokens } : {}),
         ...(options.reasoning !== undefined ? { reasoning: options.reasoning } : {}),
         ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}),
+        ...(options.tools?.length ? { tools: options.tools } : {}),
+        ...(options.toolChoice !== undefined ? { toolChoice: options.toolChoice } : {}),
       })
       const parts = getCompletionParts(completion)
       logLlmRawOutput({

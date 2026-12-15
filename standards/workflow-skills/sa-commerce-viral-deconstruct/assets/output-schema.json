@@ -1,0 +1,67 @@
+{
+  "type": "object",
+  "required": [
+    "title",
+    "summary",
+    "estimatedDurationSec",
+    "characters",
+    "locations",
+    "props",
+    "beats",
+    "fullScriptText"
+  ],
+  "example": {
+    "sourceMode": "video_analysis",
+    "title": "视频标题",
+    "summary": "原视频剧情摘要",
+    "genre": "视频类型",
+    "estimatedDurationSec": 30,
+    "hookAnalysis": "开头吸引点、冲突和信息钩子",
+    "characters": [
+      {
+        "name": "规范或临时人物名",
+        "role": "角色作用",
+        "traits": "稳定性格气质",
+        "visualNote": "稳定视觉外观和服化道"
+      }
+    ],
+    "locations": [
+      {
+        "name": "实际场景名称",
+        "description": "空间静态视觉描述"
+      }
+    ],
+    "props": [
+      {
+        "name": "实际物品名称",
+        "description": "物品本体外观描述"
+      }
+    ],
+    "beats": [
+      {
+        "beatIndex": 1,
+        "startSec": 0,
+        "endSec": 5,
+        "timecode": "00:00-00:05",
+        "sceneHeading": "实际场景",
+        "visualAction": "当前节拍的视觉动作和视听信息",
+        "dialogue": "镜头内对白、画外音和群杂摘要",
+        "voiceover": "旁白和内心独白摘要",
+        "dialogueLines": [
+          {
+            "speaker": "规范说话人",
+            "text": "逐字台词",
+            "delivery": "dialogue",
+            "span": "single",
+            "emotion": "有证据的语气",
+            "startSec": 1.2,
+            "endSec": 2.8
+          }
+        ],
+        "sfxOrMusic": "环境声、动作声或音乐线索",
+        "hookNote": "本节拍的冲突、反转或信息功能"
+      }
+    ],
+    "fullScriptText": "按节拍和台词整理的完整原剧本"
+  }
+}
