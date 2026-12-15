@@ -3,7 +3,9 @@ import { apiHandler, ApiError } from '@/lib/api-errors'
 import { isErrorResponse, requireUserAuth, type AuthSession } from '@/lib/api-auth'
 import { hasAccountPermissions, isManagementRole, normalizeAccountRole } from '@/lib/account/permissions'
 import { setAccountActorContext } from '@/lib/account/request-context'
-import { getWorkspaceActor, isProjectHiddenFromActor } from '@/lib/collaboration/access'
+import { entryPermissions } from '@/lib/permissions/gallery-entry'
+import { prisma } from '@/lib/prisma'
+import { getWorkspaceActor, isProjectHiddenFromActor, requireProjectReader } from '@/lib/collaboration/access'
 import {
   assertBatchRunPatchRevisionAndConcurrency,
   deleteBatchRun,
@@ -174,6 +176,13 @@ export const PATCH = apiHandler(async (
   }
 
   const rawTitle = body.title !== undefined ? body.title : body.name
+  if (rawTitle !== undefined) {
+    await requireProjectReader(authResult.session, existing.projectId)
+    if (!entryPermissions(actor, existing.createdById).canRename) {
+      throw new ApiError('FORBIDDEN', { message: '只有批次创建者、所属项目组长或管理员可以重命名批次。' })
+    }
+    if (typeof rawTitle === 'string' && rawTitle.trim().length > 191) throw new ApiError('INVALID_PARAMS', { message: '批次标题不能超过 191 个字符。' })
+  }
   if (rawTitle !== undefined && (typeof rawTitle !== 'string' || !rawTitle.trim())) {
     throw new ApiError('INVALID_PARAMS', { message: '批次标题不能为空。' })
   }
@@ -266,6 +275,18 @@ export const PATCH = apiHandler(async (
     })
   }
 
+  // A card rename must never write a stale run status or generation configuration.
+  if (typeof rawTitle === 'string' && Object.keys(body).length === 1) {
+    const result = await prisma.batchRun.updateMany({
+      where: { id: trimmedId, userId: actor.workspaceOwnerId, projectId: existing.projectId, createdById: existing.createdById },
+      data: { title: rawTitle.trim() },
+    })
+    if (!result.count) throw new ApiError('CONFLICT', { message: '工作流已变化，请刷新后重试。' })
+    const renamed = await getBatchRunById({workspaceOwnerId: actor.workspaceOwnerId, runId: trimmedId, includeItems: true})
+    if (!renamed) throw new ApiError('NOT_FOUND')
+    return NextResponse.json({run: renamed})
+  }
+
   let run = null
 
   const hasBaseUpdate =
@@ -353,6 +374,15 @@ export const DELETE = apiHandler(async (
     throw new ApiError('FORBIDDEN', { message: '当前账号无权删除该工作流批次。' })
   }
 
+  await requireProjectReader(authResult.session, existing.projectId)
+  if (!entryPermissions(actor, existing.createdById).canDelete) {
+    throw new ApiError('FORBIDDEN', { message: '只有批次创建者或管理员可以删除批次。' })
+  }
+  const active = await prisma.task.findFirst({
+    where: { projectId: existing.projectId, status: { in: ['queued', 'processing', 'running'] }, payload: { path: '$.batchRunId', equals: trimmedId } },
+    select: { id: true },
+  })
+  if (active) throw new ApiError('CONFLICT', { message: '批次仍有排队或执行中的任务，请等待完成后再删除。' })
   const result = await deleteBatchRun({
     workspaceOwnerId: actor.workspaceOwnerId,
     runId: trimmedId,
