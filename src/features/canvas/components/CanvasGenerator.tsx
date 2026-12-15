@@ -968,6 +968,12 @@ export const CanvasGenerator = memo(function CanvasGenerator({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [node.id])
 
+  // History restoration and undo can replace the prompt on the same node.
+  // Keep uncommitted typing intact during unrelated server refreshes.
+  useEffect(() => {
+    if (!draftUserEditRef.current) setPrompt(node.data.prompt ?? '')
+  }, [node.data.prompt])
+
   const pausedReferenceSignature = (node.data.generation?.pausedReferenceNodeIds || []).join('|')
   useEffect(() => {
     setPausedReferenceIds(pausedReferenceSignature ? pausedReferenceSignature.split('|') : [])
@@ -2642,7 +2648,7 @@ export const CanvasGenerator = memo(function CanvasGenerator({
         {(type === 'image' || type === 'video') ? <button ref={parameterTriggerRef} type="button" className={`nori-canvas-parameter-trigger${moreOpen ? ' is-active' : ''}`} aria-label="生成参数" aria-haspopup="dialog" aria-expanded={moreOpen} onClick={() => { setEditorModelOpen(false); setMoreOpen((value) => !value) }}><SlidersHorizontal /><span><b>生成参数</b><small>{parameterSummary}</small></span><ChevronDown /></button> : null}
         </div>
         <div className="nori-canvas-generator-submit-row">
-        {type === 'video' && onOpenHistory && Boolean(node.data.history?.length || node.data.historyCount) ? <button type="button" className="nori-canvas-compare-button" onClick={onOpenHistory}>生成历史</button> : null}
+        {type === 'video' && onOpenHistory && Boolean(node.data.history?.length || node.data.historyCount) ? <button type="button" className="nori-canvas-compare-button" onClick={() => { persistDraft(); onOpenHistory() }}>生成历史</button> : null}
         {type==='video' && providerControlsSound ? <span className="nori-canvas-generator-sound">{soundPolicy === 'default-on' ? '声音默认开启' : '声音由模型决定'}</span> : type === 'video' ? <label className="nori-canvas-generator-sound" title={currentModel?.raw?.supportGenerateAudio ? '默认生成有声视频，可按需关闭' : '当前模型不支持生成声音'}><input type="checkbox" checked={Boolean(currentModel?.raw?.supportGenerateAudio && generateAudio)} disabled={!currentModel?.raw?.supportGenerateAudio} onChange={(event) => {
           const next = event.target.checked
           if (currentModel?.raw?.supportGenerateAudio === true) {
