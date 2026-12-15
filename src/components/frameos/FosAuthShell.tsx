@@ -32,7 +32,7 @@ export function FosAuthShell({
       <header className="nori-auth-header">
         <Link href={{ pathname: '/' }} className="nori-auth-brand" aria-label="LanmiaoTV">
           <NoriBrandMark size={38} className="nori-auth-brand-cat" />
-          <span><span className="nori-auth-brand-name">LanMiao</span><span className="nori-auth-brand-light">TV</span><sup>STUDIO</sup></span>
+          <span className="lanmiao-wordmark" aria-hidden="true" />
         </Link>
         <span className="nori-auth-header-label">{english ? 'A SPACE FOR YOUR NEXT STORY' : '为每一个好故事而生'}</span>
         <div className="nori-auth-header-actions">

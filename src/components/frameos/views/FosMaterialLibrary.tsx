@@ -466,6 +466,8 @@ export function FosMaterialLibrary({
   const { data: session } = useSession()
   const canEditAssets = hasAccountPermissions({ role: session?.user?.role, permissions: session?.user?.permissions }, ['assetWrite'])
   const [materials, setMaterials] = useState<FrameosMaterialItem[]>([])
+  const [directoryOpen, setDirectoryOpen] = useState(false)
+  const [directoryQuery, setDirectoryQuery] = useState('')
   const [projects, setProjects] = useState<ProjectItem[]>([])
   const [projectId, setProjectId] = useState<string | null>(initialProjectId || null)
   const [nextCursor, setNextCursor] = useState<string | null>(null)
@@ -822,25 +824,31 @@ export function FosMaterialLibrary({
   }
 
   return (
-    <div className="fml-layout flex min-h-0 flex-1">
-      <aside className="fml-tree flex w-[230px] shrink-0 flex-col overflow-y-auto border-r border-[var(--fos-border-soft)] p-3">
+    <div className="fml-layout flex min-h-0 flex-1" data-directory={directoryOpen} onKeyDown={event=>{if(event.key==='Escape')setDirectoryOpen(false)}}>
+      {directoryOpen && <button type="button" className="sg-curtain" aria-label="收起目录" onClick={()=>setDirectoryOpen(false)} />}
+      <aside className="fml-tree flex w-[230px] shrink-0 flex-col overflow-y-auto border-r border-[var(--fos-border-soft)] p-3" onClick={event=>{if((event.target as HTMLElement).closest('button'))setDirectoryOpen(false)}}>
+        <input type="search" className="fos-input" placeholder="搜索项目或作品" aria-label="搜索项目或作品" value={directoryQuery} onChange={event=>setDirectoryQuery(event.target.value)} />
         <div className="mb-2 px-2 text-[12px] font-bold text-[var(--fos-text-4)]">资产范围</div>
         <button type="button" className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px]" style={{ color: materialScope === 'all' && !projectId ? 'var(--fos-primary-text)' : 'var(--fos-text-2)', background: materialScope === 'all' && !projectId ? 'var(--fos-primary-soft)' : 'transparent' }} onClick={() => { setProjectId(null); setMaterialScope('all') }}><AppIcon name="folderOpen" className="h-4 w-4" />全部可访问资产</button>
         <button type="button" className="mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px]" style={{ color: materialScope === 'personal' ? 'var(--fos-primary-text)' : 'var(--fos-text-2)', background: materialScope === 'personal' ? 'var(--fos-primary-soft)' : 'transparent' }} onClick={() => { setProjectId(null); setMaterialScope('personal') }}><AppIcon name="user" className="h-4 w-4" />个人素材</button>
         <button type="button" className="mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px]" style={{ color: materialScope === 'project' && !projectId ? 'var(--fos-primary-text)' : 'var(--fos-text-2)', background: materialScope === 'project' && !projectId ? 'var(--fos-primary-soft)' : 'transparent' }} onClick={() => { setProjectId(null); setMaterialScope('project') }}><AppIcon name="folder" className="h-4 w-4" />项目素材</button>
         {projects.length > 0 ? <div className="mb-1 mt-5 px-2 text-[12px] font-bold text-[var(--fos-text-4)]">我的项目</div> : null}
-        {Array.from(new Map(projects.map((project) => [project.workId, projects.filter((item) => item.workId === project.workId)])).entries()).map(([groupId, groupProjects]) => <section key={groupId} className="mt-1">
-          <div className="px-3 py-1 text-[11px] font-bold text-[var(--fos-text-3)]">{groupProjects[0]?.workName || '项目资产'}</div>
+        {Array.from(new Set(projects.map(project=>project.workId))).map(groupId => {
+          const groupProjects = projects.filter(item => item.workId === groupId && [item.workName,item.name].join(' ').toLowerCase().includes(directoryQuery.trim().toLowerCase()))
+          if (!groupProjects.length) return null
+          return <details key={groupId} open={!!directoryQuery || groupProjects.some(project=>project.id===projectId)}>
+          <summary><AppIcon name="folderOpen"/><span className="truncate">{groupProjects[0]?.workName || '项目资产'}</span><small>{groupProjects.length}</small></summary>
           {groupProjects.map((project) => {
             const active = materialScope === 'project' && projectId === project.id
             return <button key={project.id} type="button" aria-pressed={active} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px]" style={{ color: active ? 'var(--fos-primary-text)' : 'var(--fos-text-2)', background: active ? 'var(--fos-primary-soft)' : 'transparent' }} onClick={() => { setProjectId(project.id); setMaterialScope('project') }}><AppIcon name="folder" className="h-4 w-4" /><span className="truncate">{project.name}</span></button>
           })}
-        </section>)}
+        </details>})}
         <div className="fml-index mt-5 rounded-[10px] border border-[var(--fos-border-soft)] bg-[var(--fos-bg-2)] p-3 text-[11px] text-[var(--fos-text-4)]"><div className="mb-2 font-bold text-[var(--fos-text-2)]">当前索引</div><div>图片 {counts.image}</div><div className="mt-1">视频 {counts.video}</div><div className="mt-1">音频 {counts.audio}</div><div className="mt-1">3D {counts.model3d}</div></div>
       </aside>
 
       <main className="fml-main flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="fml-header flex flex-wrap items-center gap-3 border-b border-[var(--fos-border-soft)] px-5 py-3">
+          <button className="fos-btn sg-directory" type="button" aria-expanded={directoryOpen} onClick={()=>setDirectoryOpen(!directoryOpen)}><AppIcon name="folderOpen"/>目录</button>
           <div className="fml-heading"><div className="text-[15px] font-bold text-white">{activeProjectName}</div><div className="mt-0.5 text-[11px] text-[var(--fos-text-4)]">统一查看该作品内生成与上传的图片、视频、音频及 3D 资产。<Link href={projectId && projectId !== 'global' ? `/workflow/${projectId}/workbench-premium2/assets/timbre` : '/workspace/asset-hub?view=assets'} className="ml-1 font-bold text-[var(--fos-primary-text)] hover:underline">设置角色音色</Link></div></div>
           <div className="fml-header-actions ml-auto flex items-center gap-2">
             <label className="fos-material-search"><AppIcon name="search" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索素材名称" /></label>
@@ -853,7 +861,9 @@ export function FosMaterialLibrary({
         </div>
         <div className="fml-filters flex flex-wrap items-center gap-2 border-b border-[var(--fos-border-soft)] px-5 py-2.5">
           <select className="fos-input w-[150px]" aria-label="素材来源" value={sourceFilter} onChange={(event) => setSourceFilter(event.target.value as SourceFilter)}>{SOURCE_FILTERS.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}</select>
-          <select className="fos-input w-[150px]" aria-label="资产归类" value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value as 'all' | FrameosAssetCategory)}><option value="all">全部归类</option>{FRAMEOS_ASSET_CATEGORIES.map((category) => <option key={category} value={category}>{FRAMEOS_ASSET_CATEGORY_LABELS[category]}</option>)}</select>
+          <div className="sg-tabs" role="group" aria-label="资产归类">
+            {(['all', ...FRAMEOS_ASSET_CATEGORIES] as const).map(category => <button key={category} type="button" aria-pressed={categoryFilter===category} onClick={()=>setCategoryFilter(category)}>{category==='all'?'全部':FRAMEOS_ASSET_CATEGORY_LABELS[category].replace(/资产|素材/g,'')}</button>)}
+          </div>
           <select className="fos-input w-[130px]" aria-label="创建时间" value={timeFilter} onChange={(event) => setTimeFilter(event.target.value as TimeFilter)}><option value="all">全部时间</option><option value="today">今天</option><option value="7d">近 7 天</option><option value="30d">近 30 天</option></select>
           <select className="fos-input w-[160px]" aria-label="创建人" value={creator} onChange={(event) => setCreator(event.target.value)}>
             <option value="">全部创建人</option>

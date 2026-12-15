@@ -10,6 +10,7 @@ import { fetchAllWorks } from '@/components/frameos/works/fetch-all-works'
 import { ViewportDialogLayer } from '@/components/frameos/ViewportDialogLayer'
 import { ViewportPopover } from '@/components/ui/viewport-popover'
 import { AppIcon } from '@/components/ui/icons'
+import { StudioGallery } from '@/components/frameos/StudioGallery'
 import { MediaImage } from '@/components/media/MediaImage'
 import type { FrameosMaterialItem } from '@/components/frameos/materials/contracts'
 import {
@@ -218,6 +219,8 @@ interface WorkOption {
 }
 
 interface ProjectOption {
+  fallbackUrl?: string | null
+  coverImageUrl?: string | null
   id: string
   name: string
   workId?: string | null
@@ -585,6 +588,8 @@ export function BatchWorkflowClient({
   const moreModelsChipRef = useRef<HTMLButtonElement>(null)
   const skillChipRef = useRef<HTMLButtonElement>(null)
   const modelPopoverAnchorRef = useRef<HTMLElement | null>(null)
+  const [showGallery, setShowGallery] = useState(!projectId && !initialOpenStudio)
+  const galleryVisible = !projectId && showGallery
   const [showCreateRunModal, setShowCreateRunModal] = useState(false)
   const [showAddItemModal, setShowAddItemModal] = useState(false)
 
@@ -1129,6 +1134,8 @@ export function BatchWorkflowClient({
               workId: work.virtual ? null : work.id,
               workName: work.virtual ? '未归属项目' : work.name,
               creationMode: proj.creationMode,
+              fallbackUrl: work.sharedCoverUrl,
+              coverImageUrl: proj.coverImageUrl,
             })
           }
         }
@@ -3250,6 +3257,7 @@ export function BatchWorkflowClient({
         activeRunRef.current = payload.run
         activeRevisionItemRef.current = null
         activeStageDirtyRef.current = false
+        setShowGallery(false)
         setActiveRun(payload.run)
         setSelectedItemId(null)
         setTrialState(null)
@@ -3432,6 +3440,7 @@ export function BatchWorkflowClient({
         return
       }
 
+      if (galleryVisible || document.querySelector('dialog.studio-finder[open]')) return
       const hasOpenOverlay = Boolean(
         openModelPopover
         || openModelMenu
@@ -3504,6 +3513,7 @@ export function BatchWorkflowClient({
     notify,
     openModelMenu,
     openModelPopover,
+    galleryVisible,
     openRunSwitcher,
     openStageSkillPopover,
     openWorkMenu,
@@ -4052,7 +4062,7 @@ export function BatchWorkflowClient({
                   )}
                 </span>
                 <span className="wf-stage-text">
-                  <span className="wf-stage-title">{STAGE_VERB[stage]}</span>
+                  <span className="wf-stage-title">{({script_analysis:'视频理解', script_rewrite:'剧本改编', asset_extraction:'资产配图', storyboard:'分镜设计', video_gen:'视频生成与审片'})[stage]}</span>
                   {compact ? null : (
                     <>
                   <span className="wf-stage-status-tag wf-num">
@@ -4178,7 +4188,22 @@ export function BatchWorkflowClient({
       titlebarTitle={projectId ? `${projectName || '作品'} · 视频工作流` : '视频工作流工作台'}
       projectNavigation={projectNavigation}
     >
-      <div className="wf-studio is-unified">
+      {galleryVisible && <StudioGallery title="视频工作流" noun="工作流" loading={loadingInitial}
+        entries={runs.map(run => {
+          const project = projectOptionById.get(run.projectId)
+          return {
+            id: run.id, name: run.title || project?.name || '未命名工作流',
+            group: [project?.workName, project?.name].filter(Boolean).join(' / '),
+            updatedAt: run.updatedAt, createdById: run.createdById, coverImageUrl: project?.coverImageUrl,
+            status: ({draft:'草稿', running:'制作中', waiting_review:'待审核', completed:'已完成', failed:'失败', paused:'已暂停'})[run.status],
+            fallbackUrl: project?.fallbackUrl,
+            badge: `${run.completedItems} / ${run.totalItems} 条完成`,
+          }
+        })}
+        create={() => setShowCreateRunModal(true)}
+        actions={<>{canManageSkills && <button type="button" onClick={() => openSkillStudio(activeStageSkill?.id)}>提示词工作室</button>}<button type="button" onClick={() => setShowGallery(false)}>进入工作台</button></>}
+        onOpen={id => { setShowGallery(false); void switchSelectedRun(id) }} />}
+      <div className="wf-studio is-unified" data-gallery-hidden={galleryVisible}>
         {/* Unified Command Header (Simple + Expert merged into one clear bar) */}
         <header className="wf-topbar is-simple is-unified" data-testid="wf-unified-topbar">
           <div className="wf-topbar-left">
@@ -4193,9 +4218,10 @@ export function BatchWorkflowClient({
                 <AppIcon name="chevronLeft" className="h-4 w-4" />
               </Link>
             ) : (
-              <span className="wf-brand-icon">
-                <AppIcon name="clapperboard" className="h-4 w-4" />
-              </span>
+              <button type="button" className="wf-back-link sg-back" onClick={() => {
+                void performWithDraftFlush(flushDirtyDraftBeforeSwitch, () => setShowGallery(true))
+                  .catch(() => notify('草稿保存失败，请重试', 'error'))
+              }}><AppIcon name="chevronLeft" />工作流列表</button>
             )}
             {!projectLoadError && !activeRun && runs.length === 0 ? (
               <span className="wf-topbar-title">{switcherDisplayLabel}</span>
@@ -4220,8 +4246,6 @@ export function BatchWorkflowClient({
               </span>
             ) : null}
           </div>
-
-          {renderStepper(true)}
 
           <div className="wf-topbar-actions">
             {activeRun ? (
@@ -4328,6 +4352,7 @@ export function BatchWorkflowClient({
             <WorkflowMoreMenu entries={moreMenuEntries} />
           </div>
         </header>
+        {renderStepper(true)}
 
         {/* One-Screen Visual Style, Skill, Understanding, Image & Video Control Strip */}
         {activeRun ? (
@@ -4573,7 +4598,7 @@ export function BatchWorkflowClient({
               >
                 <div className="wf-rail-head">
                   <span>视频列表</span>
-                  <span className="wf-rail-count wf-num">{items.length}</span>
+                  <span className="wf-rail-count wf-num">{items.filter(item => item.status === 'completed').length} / {items.length} 完成</span>
                 </div>
 
                 <div className="wf-rail-list">
@@ -4616,6 +4641,7 @@ export function BatchWorkflowClient({
                         </div>
                         <div className="wf-rail-meta">
                           <div className="wf-rail-title" title={item.title}>{item.title}</div>
+                          <small style={{color:'var(--workspace-muted)', fontSize:11}}>{item.currentStage && `${STAGE_VERB[item.currentStage]} · `}{item.status === 'queued' ? '待执行' : STAGE_STATUS_LABELS[item.status]}</small>
                           <div className="wf-rail-dots" aria-label="5 步进度">
                             {WORKFLOW_STAGES.map((st) => (
                               <span
