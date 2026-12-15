@@ -34,6 +34,7 @@ import { resolveModelSelection } from '@/lib/api-config'
 import { getCompletionContent } from '@/lib/llm-client'
 import { runModelGatewayTextCompletion } from '@/lib/model-gateway/llm'
 import { safeParseJsonObject } from '@/lib/json-repair'
+import { inlineAssetPrompt, isSkillToolText } from './asset-json-prompt'
 import { withInternalLLMStreamCallbacks } from '@/lib/llm-observe/internal-stream-context'
 import { NORI_DEFAULT_MODEL_KEYS, resolveRuntimeModelKey } from '@/lib/nori-model-catalog'
 import { isTeamModelKey } from '@/lib/platform-services/team-model-mappings-contract'
@@ -732,6 +733,7 @@ export async function callWorkflowLlmJson(params: {
   userPrompt: string
   /** Used only for pre-freeze billing estimation; upstream LLM output is intentionally uncapped. */
   maxTokens?: number
+  skill?: WorkflowSkillDTO | null
   /** Only set true for super-admin studio tools (e.g. refineWorkflowSkillWithAi). */
   skipBilling?: boolean
 }): Promise<{
@@ -755,6 +757,8 @@ export async function callWorkflowLlmJson(params: {
     ? Math.max(0, Math.min(1.2, params.temperature))
     : 0.55
 
+  const pkg = params.skill && 'skillPackage' in params.skill ? params.skill.skillPackage : null
+  const systemPrompt = inlineAssetPrompt(params.action, resolved.actualModelKey, params.systemPrompt, pkg) ?? params.systemPrompt
   const billingFreezeOutputTokens = params.maxTokens ?? 6000
   const concurrencyUserId = cleanText(params.actorId) || params.workspaceOwnerId
   const analysisConcurrencyLimit = await resolveWorkflowAnalysisConcurrency(concurrencyUserId)
@@ -776,7 +780,7 @@ export async function callWorkflowLlmJson(params: {
         userId: params.workspaceOwnerId,
         model: resolved.actualModelKey,
         messages: [
-          { role: 'system', content: params.systemPrompt },
+          { role: 'system', content: systemPrompt },
           { role: 'user', content: attemptUserPrompt },
         ],
         options: {
@@ -795,7 +799,7 @@ export async function callWorkflowLlmJson(params: {
         }
         const maxInputTokens = Math.max(
           1000,
-          Math.ceil((params.systemPrompt.length + attemptUserPrompt.length) * 1.2),
+          Math.ceil((systemPrompt.length + attemptUserPrompt.length) * 1.2),
         )
         const runBilled = () => withTextBilling(
           params.workspaceOwnerId,
@@ -868,6 +872,9 @@ export async function callWorkflowLlmJson(params: {
     })
   }
 
+  if (isSkillToolText(content)) {
+    throw new ApiError('EXTERNAL_ERROR', { message: `文本模型（${resolved.displayName}）返回了读取 Skill 的工具指令，未生成 JSON 结果。请更换支持工具调用的文本模型后重试。` })
+  }
   const truncated = finishReason === 'length'
 
   try {
@@ -2983,6 +2990,7 @@ async function executeStage3AssetExtractLlmCore(params: {
         actorId: params.actorId,
         projectId: params.projectId,
         action: 'batch-workflow.asset_extraction',
+        skill: params.skill,
         modelKey: llmPriority.requestedModelKey,
         explicitModel: llmPriority.explicitRequested,
         temperature: params.skill.modelPreferences?.temperature ?? Math.min(0.45, params.modelConfig.textCreativity ?? 0.35),
