@@ -19,6 +19,7 @@ export function CanvasWorkspace({
   projectId,
   projectName,
   initialCanvasId,
+  openCreate = false,
   initialNodeId,
   routeBase,
   projectOptions,
@@ -35,6 +36,7 @@ export function CanvasWorkspace({
   projectId: string
   projectName: string
   initialCanvasId?: string
+  openCreate?: boolean
   initialNodeId?: string
   routeBase?: string
   projectOptions?: CanvasProjectOption[]
@@ -88,14 +90,15 @@ export function CanvasWorkspace({
         : list.some((canvas) => canvas.id === remembered)
           ? remembered!
           : list[0]?.id || ''
-      if (nextId) selectCanvas(nextId, initialCanvasId !== nextId)
+      if (nextId) selectCanvas(nextId, !openCreate && initialCanvasId !== nextId)
       else setActiveId('')
+      if (openCreate && canEdit) setManagementIntent({ type: 'create', defaultTitle: `画布 ${list.length + 1}` })
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : '加载画布失败')
     } finally {
       setLoading(false)
     }
-  }, [initialCanvasId, projectId, selectCanvas])
+  }, [initialCanvasId, projectId, selectCanvas, openCreate, canEdit])
 
   useEffect(() => { void load() }, [load])
 
@@ -103,7 +106,8 @@ export function CanvasWorkspace({
     if (managementBusy) return
     setManagementIntent(null)
     setManagementError(null)
-  }, [managementBusy])
+    if (openCreate) router.replace(activeId ? `${canvasRouteBase}/${activeId}` : canvasRouteBase)
+  }, [managementBusy, openCreate, router, activeId, canvasRouteBase])
 
   const requestCreateCanvas = () => {
     if (!canEdit || managementBusy) return

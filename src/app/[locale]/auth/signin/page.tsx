@@ -8,6 +8,7 @@ import { Link } from '@/i18n/navigation'
 import { SURFACE_LOGIN_ERRORS } from '@/lib/app-surface'
 import { AlertCircle, ArrowRight, Eye, EyeOff, KeyRound, Loader2, ShieldCheck, UserRound } from '@/components/ui/icons'
 import { AuthHelpButton } from '@/components/frameos/auth/AuthHelpButton'
+import { PersonalPassword } from '@/components/account/PersonalPassword'
 import { SliderCaptchaModal } from '@/components/auth/SliderCaptchaModal'
 import { clearVideoPricingAnnouncementDismissal } from '@/lib/frameos/video-pricing-dismissal'
 
@@ -248,7 +249,15 @@ export default function SignIn() {
               </div>
             </div>
             <div className="nori-auth-field">
-              <label htmlFor="password">{t('password')}</label>
+              <div className="lm-password-label">
+                <label htmlFor="password">{t('password')}</label>
+                <PersonalPassword recovery initialPhone={username} onRecovered={(value) => {
+                  setUsername(value)
+                  setPassword('')
+                  setShowPassword(false)
+                  setError('')
+                }} />
+              </div>
               <div className="nori-auth-input-wrap">
                 <KeyRound className="nori-auth-input-icon" strokeWidth={1.5} aria-hidden="true" />
                 <input

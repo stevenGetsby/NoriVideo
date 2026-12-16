@@ -37,7 +37,7 @@ import {
 } from '../materials/contracts'
 
 type FilterTab = 'all' | MaterialType
-type MaterialScope = 'personal' | 'project' | 'all'
+type MaterialScope = 'personal' | 'project' | 'account' | 'all'
 type SourceFilter = 'all' | FrameosMaterialItem['source']
 type TimeFilter = 'all' | 'today' | '7d' | '30d'
 
@@ -292,7 +292,7 @@ export function MaterialUploadDialog({
       <section role="dialog" aria-modal="true" aria-label="批量上传素材" className="fos-dialog" style={{ maxWidth: 680 }}>
         <div className="fos-dialog-head"><div><div className="fos-dialog-title">批量上传素材</div><div className="mt-1 text-[11px] text-[var(--fos-text-4)]">按文件名自动命名，可逐项修改 · 每批最多 100 个 · 单文件 200MB</div></div><button type="button" className="fos-dialog-x" aria-label="关闭上传" disabled={saving} onClick={onClose}><AppIcon name="close" className="h-4 w-4" /></button></div>
         <div className="fos-dialog-body space-y-4">
-          <label className="block"><span className="mb-2 block text-[12px] font-bold text-white">素材归属</span><select aria-label="素材归属" className="fos-input" value={projectId} disabled={lockProject || saving || successCount > 0 || entries.length > 0} onChange={(event) => setProjectId(event.target.value)}><option value="personal">个人素材（默认，仅自己可见）</option><option value="global">账号素材（仅素材库共享，项目画布不可用）</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}（项目共享）</option>)}</select><span className="mt-1.5 block text-[10px] text-[var(--fos-text-4)]">个人素材可在素材库中编辑名称并共享到有权限的项目。</span></label>
+          <label className="block"><span className="mb-2 block text-[12px] font-bold text-white">素材归属</span><select aria-label="素材归属" className="fos-input" value={projectId} disabled={lockProject || saving || successCount > 0 || entries.length > 0} onChange={(event) => setProjectId(event.target.value)}><option value="personal">个人素材（默认，仅自己可见）</option><option value="global">账号素材（仅素材库共享，项目画布不可用）</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}（项目共享）</option>)}</select><span className="mt-1.5 block text-[10px] text-[var(--fos-text-4)]">{projectId === 'personal' ? '仅自己可见，可在有权限的画布引用。' : projectId === 'global' ? '整个账号共用，项目画布不可用。' : '共享给有权访问该作品的成员。'} 图片和音频一起上传会分别保存。需要绑定时，请选择角色图片并单独添加音色。</span></label>
           <label className="block"><span className="mb-2 block text-[12px] font-bold text-white">资产归类</span><select aria-label="资产归类" className="fos-input" value={assetCategory} disabled={lockAssetCategory || saving || uploadedImagesRef.current.size > 0 || (successCount > 0 && unfinished.length > 0)} onChange={(event) => { setAssetCategory(event.target.value as FrameosAssetCategory); setVoiceFiles([]); setVoiceMapping({}) }}>{assetCategoryOptions.map((category) => <option key={category} value={category}>{FRAMEOS_ASSET_CATEGORY_LABELS[category]}</option>)}</select><span className="mt-1.5 block text-[10px] text-[var(--fos-text-4)]">{lockAssetCategory ? `当前入口固定归入${FRAMEOS_ASSET_CATEGORY_LABELS[assetCategory]}，不会混入其他品类。` : '全部上传成功后自动关闭；部分失败时保留弹窗，仅重试失败项。'}</span></label>
           <div>
             <span className="mb-2 block text-[12px] font-bold text-white">本地文件 <span className="text-[var(--fos-danger-text)]">*</span></span>
@@ -466,6 +466,8 @@ export function FosMaterialLibrary({
   const { data: session } = useSession()
   const canEditAssets = hasAccountPermissions({ role: session?.user?.role, permissions: session?.user?.permissions }, ['assetWrite'])
   const [materials, setMaterials] = useState<FrameosMaterialItem[]>([])
+  const [directoryOpen, setDirectoryOpen] = useState(false)
+  const [directoryQuery, setDirectoryQuery] = useState('')
   const [projects, setProjects] = useState<ProjectItem[]>([])
   const [projectId, setProjectId] = useState<string | null>(initialProjectId || null)
   const [nextCursor, setNextCursor] = useState<string | null>(null)
@@ -485,6 +487,9 @@ export function FosMaterialLibrary({
   const [error, setError] = useState<string | null>(null)
   const [detail, setDetail] = useState<FrameosMaterialItem | null>(null)
   const [uploadOpen, setUploadOpen] = useState(false)
+  const uploaded = useRef<FrameosMaterialItem[]>([])
+  const contentRef = useRef<HTMLDivElement>(null)
+  const [uploadRevision, setUploadRevision] = useState(0)
   const [deleteTarget, setDeleteTarget] = useState<FrameosMaterialItem | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
@@ -634,9 +639,32 @@ export function FosMaterialLibrary({
       void load(sync)
     }, query ? 250 : 0)
     return () => { window.clearTimeout(timer); cancelMaterialReads() }
-  }, [cancelMaterialReads, creator, initialProjectId, load, materialScope, projectScopeError, projectScopeResolved, query])
+  }, [cancelMaterialReads, creator, initialProjectId, load, materialScope, projectScopeError, projectScopeResolved, query, uploadRevision])
 
-  const activeProjectName = materialScope === 'personal'
+  const finishUpload = () => {
+    setUploadOpen(false)
+    const items = uploaded.current
+    uploaded.current = []
+    if (!items.length) return
+    const destination = items[0].projectId
+    const personal = destination === 'personal'
+    const account = destination === 'global' || destination === 'global-asset-hub'
+    const name = personal ? '个人素材（仅自己可见）' : account ? '账号素材（账号共享）'
+      : `${projects.find(project => project.id === destination)?.name || '当前作品'}（项目共享）`
+    setProjectId(personal || account ? null : destination)
+    setMaterialScope(personal ? 'personal' : account ? 'account' : 'project')
+    setFilter('all')
+    setCategoryFilter('all')
+    setSourceFilter('all')
+    setTimeFilter('all')
+    setCreator('')
+    setQuery('')
+    setNotice(`已上传到${name}。已清除筛选，最新素材排在前面。`)
+    contentRef.current?.scrollTo(0, 0)
+    setUploadRevision(value => value + 1)
+  }
+
+  const activeProjectName = materialScope === 'account' ? '账号素材' : materialScope === 'personal'
     ? '个人素材'
     : materialScope === 'all' && !projectId
       ? '全部可访问资产'
@@ -822,26 +850,33 @@ export function FosMaterialLibrary({
   }
 
   return (
-    <div className="fml-layout flex min-h-0 flex-1">
-      <aside className="fml-tree flex w-[230px] shrink-0 flex-col overflow-y-auto border-r border-[var(--fos-border-soft)] p-3">
+    <div className="fml-layout flex min-h-0 flex-1" data-directory={directoryOpen} onKeyDown={event=>{if(event.key==='Escape')setDirectoryOpen(false)}}>
+      {directoryOpen && <button type="button" className="sg-curtain" aria-label="收起目录" onClick={()=>setDirectoryOpen(false)} />}
+      <aside className="fml-tree flex w-[230px] shrink-0 flex-col overflow-y-auto border-r border-[var(--fos-border-soft)] p-3" onClick={event=>{if((event.target as HTMLElement).closest('button'))setDirectoryOpen(false)}}>
+        <input type="search" className="fos-input" placeholder="搜索项目或作品" aria-label="搜索项目或作品" value={directoryQuery} onChange={event=>setDirectoryQuery(event.target.value)} />
         <div className="mb-2 px-2 text-[12px] font-bold text-[var(--fos-text-4)]">资产范围</div>
         <button type="button" className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px]" style={{ color: materialScope === 'all' && !projectId ? 'var(--fos-primary-text)' : 'var(--fos-text-2)', background: materialScope === 'all' && !projectId ? 'var(--fos-primary-soft)' : 'transparent' }} onClick={() => { setProjectId(null); setMaterialScope('all') }}><AppIcon name="folderOpen" className="h-4 w-4" />全部可访问资产</button>
         <button type="button" className="mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px]" style={{ color: materialScope === 'personal' ? 'var(--fos-primary-text)' : 'var(--fos-text-2)', background: materialScope === 'personal' ? 'var(--fos-primary-soft)' : 'transparent' }} onClick={() => { setProjectId(null); setMaterialScope('personal') }}><AppIcon name="user" className="h-4 w-4" />个人素材</button>
         <button type="button" className="mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px]" style={{ color: materialScope === 'project' && !projectId ? 'var(--fos-primary-text)' : 'var(--fos-text-2)', background: materialScope === 'project' && !projectId ? 'var(--fos-primary-soft)' : 'transparent' }} onClick={() => { setProjectId(null); setMaterialScope('project') }}><AppIcon name="folder" className="h-4 w-4" />项目素材</button>
+        <button type="button" aria-pressed={materialScope === 'account'} className="mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px]" style={{ color: materialScope === 'account' ? 'var(--fos-primary-text)' : 'var(--fos-text-2)', background: materialScope === 'account' ? 'var(--fos-primary-soft)' : 'transparent' }} onClick={() => { setProjectId(null); setMaterialScope('account') }}><AppIcon name="folder" className="h-4 w-4" />账号素材</button>
         {projects.length > 0 ? <div className="mb-1 mt-5 px-2 text-[12px] font-bold text-[var(--fos-text-4)]">我的项目</div> : null}
-        {Array.from(new Map(projects.map((project) => [project.workId, projects.filter((item) => item.workId === project.workId)])).entries()).map(([groupId, groupProjects]) => <section key={groupId} className="mt-1">
-          <div className="px-3 py-1 text-[11px] font-bold text-[var(--fos-text-3)]">{groupProjects[0]?.workName || '项目资产'}</div>
+        {Array.from(new Set(projects.map(project=>project.workId))).map(groupId => {
+          const groupProjects = projects.filter(item => item.workId === groupId && [item.workName,item.name].join(' ').toLowerCase().includes(directoryQuery.trim().toLowerCase()))
+          if (!groupProjects.length) return null
+          return <details key={groupId} open={!!directoryQuery || groupProjects.some(project=>project.id===projectId)}>
+          <summary><AppIcon name="folderOpen"/><span className="truncate">{groupProjects[0]?.workName || '项目资产'}</span><small>{groupProjects.length}</small></summary>
           {groupProjects.map((project) => {
             const active = materialScope === 'project' && projectId === project.id
             return <button key={project.id} type="button" aria-pressed={active} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px]" style={{ color: active ? 'var(--fos-primary-text)' : 'var(--fos-text-2)', background: active ? 'var(--fos-primary-soft)' : 'transparent' }} onClick={() => { setProjectId(project.id); setMaterialScope('project') }}><AppIcon name="folder" className="h-4 w-4" /><span className="truncate">{project.name}</span></button>
           })}
-        </section>)}
+        </details>})}
         <div className="fml-index mt-5 rounded-[10px] border border-[var(--fos-border-soft)] bg-[var(--fos-bg-2)] p-3 text-[11px] text-[var(--fos-text-4)]"><div className="mb-2 font-bold text-[var(--fos-text-2)]">当前索引</div><div>图片 {counts.image}</div><div className="mt-1">视频 {counts.video}</div><div className="mt-1">音频 {counts.audio}</div><div className="mt-1">3D {counts.model3d}</div></div>
       </aside>
 
       <main className="fml-main flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="fml-header flex flex-wrap items-center gap-3 border-b border-[var(--fos-border-soft)] px-5 py-3">
-          <div className="fml-heading"><div className="text-[15px] font-bold text-white">{activeProjectName}</div><div className="mt-0.5 text-[11px] text-[var(--fos-text-4)]">统一查看该作品内生成与上传的图片、视频、音频及 3D 资产。<Link href={projectId && projectId !== 'global' ? `/workflow/${projectId}/workbench-premium2/assets/timbre` : '/workspace/asset-hub?view=assets'} className="ml-1 font-bold text-[var(--fos-primary-text)] hover:underline">设置角色音色</Link></div></div>
+          <button className="fos-btn sg-directory" type="button" aria-expanded={directoryOpen} onClick={()=>setDirectoryOpen(!directoryOpen)}><AppIcon name="folderOpen"/>目录</button>
+          <div className="fml-heading"><div className="text-[15px] font-bold text-white">{activeProjectName}</div><div className="mt-0.5 text-[11px] text-[var(--fos-text-4)]">{materialScope === 'personal' ? '仅自己可见，团队成员和管理员看不到你的个人素材。' : materialScope === 'account' ? '账号内共享，项目画布不可用。' : materialScope === 'project' ? '仅显示有权限访问的作品共享素材。' : '包含本人个人素材、可访问的项目共享素材和账号素材。'}<Link href={projectId && projectId !== 'global' ? `/workflow/${projectId}/workbench-premium2/assets/timbre` : '/workspace/asset-hub?view=assets'} className="ml-1 font-bold text-[var(--fos-primary-text)] hover:underline">设置角色音色</Link></div></div>
           <div className="fml-header-actions ml-auto flex items-center gap-2">
             <label className="fos-material-search"><AppIcon name="search" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索素材名称" /></label>
             <button type="button" className="fos-btn fos-btn-ghost" disabled={loading} onClick={() => void load(true)}><AppIcon name="refresh" className="h-3.5 w-3.5" />刷新</button>
@@ -853,7 +888,9 @@ export function FosMaterialLibrary({
         </div>
         <div className="fml-filters flex flex-wrap items-center gap-2 border-b border-[var(--fos-border-soft)] px-5 py-2.5">
           <select className="fos-input w-[150px]" aria-label="素材来源" value={sourceFilter} onChange={(event) => setSourceFilter(event.target.value as SourceFilter)}>{SOURCE_FILTERS.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}</select>
-          <select className="fos-input w-[150px]" aria-label="资产归类" value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value as 'all' | FrameosAssetCategory)}><option value="all">全部归类</option>{FRAMEOS_ASSET_CATEGORIES.map((category) => <option key={category} value={category}>{FRAMEOS_ASSET_CATEGORY_LABELS[category]}</option>)}</select>
+          <div className="sg-tabs" role="group" aria-label="资产归类">
+            {(['all', ...FRAMEOS_ASSET_CATEGORIES] as const).map(category => <button key={category} type="button" aria-pressed={categoryFilter===category} onClick={()=>setCategoryFilter(category)}>{category==='all'?'全部':FRAMEOS_ASSET_CATEGORY_LABELS[category].replace(/资产|素材/g,'')}</button>)}
+          </div>
           <select className="fos-input w-[130px]" aria-label="创建时间" value={timeFilter} onChange={(event) => setTimeFilter(event.target.value as TimeFilter)}><option value="all">全部时间</option><option value="today">今天</option><option value="7d">近 7 天</option><option value="30d">近 30 天</option></select>
           <select className="fos-input w-[160px]" aria-label="创建人" value={creator} onChange={(event) => setCreator(event.target.value)}>
             <option value="">全部创建人</option>
@@ -874,7 +911,7 @@ export function FosMaterialLibrary({
             </button> : null}
           </div>
         </div>
-        <div className="fml-content min-h-0 flex-1 overflow-y-auto p-5">
+        <div ref={contentRef} className="fml-content min-h-0 flex-1 overflow-y-auto p-5">
           {notice ? <div role="status" className="mb-4 rounded-lg border border-[color-mix(in_srgb,var(--fos-success)_28%,transparent)] bg-[var(--fos-success-soft)] px-3 py-2 text-[12px] text-[var(--fos-success)]">{notice}</div> : null}
           {error || projectScopeError ? <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-[color-mix(in_srgb,var(--fos-danger)_28%,transparent)] bg-[var(--fos-danger-soft)] px-3 py-2 text-[12px] text-[var(--fos-danger-text)]"><span>{projectScopeError || error}</span>{projectScopeError ? <button type="button" className="fos-btn fos-btn-ghost fos-btn-sm shrink-0" onClick={() => setProjectScopeAttempt((value) => value + 1)}>重新加载项目归属</button> : null}</div> : null}
           {loading && !projectScopeError ? <div className="py-20 text-center text-[13px] text-[var(--fos-text-4)]">正在同步资产库…</div> : null}
@@ -897,12 +934,8 @@ export function FosMaterialLibrary({
       </main>
 
       {uploadOpen && canEditAssets ? <MaterialUploadDialog projects={projects} initialProjectId={projectId} onCreated={(material) => {
-        if (materialScope === 'all' || material.personal && materialScope === 'personal' || !material.personal && material.projectId === projectId && materialScope === 'project') {
-          cancelMaterialReads()
-          setLoading(false)
-          setMaterials((current) => [material, ...current.filter((item) => item.id !== material.id)])
-        }
-      }} onClose={() => { setUploadOpen(false); void load() }} /> : null}
+        uploaded.current.push(material)
+      }} onClose={finishUpload} /> : null}
       {detail ? <MaterialPreviewDialog item={detail} canEdit={canEditAssets && detail.canEdit !== false} canMove={canMoveMaterial(detail)} onCharacterBind={(characterId) => void updateCharacterBinding(detail, characterId)} onVoiceChange={(voice) => updateCharacterVoice(detail, voice)} onRename={() => openMaterialEditor(detail)} onMove={() => openMaterialMover(detail)} onClose={() => { if (!renameTarget && !moveTarget) setDetail(null) }} onDownload={async () => {
         await downloadFrameosMaterial(session?.user?.id || '', detail.projectId, detail.id)
       }} /> : null}

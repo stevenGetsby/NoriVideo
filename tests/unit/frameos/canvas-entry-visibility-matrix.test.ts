@@ -65,7 +65,9 @@ describe('infinite canvas entry visibility matrix', () => {
     expect(workspace).toContain('请联系管理账号或分镜师创建。')
     expect(workspace).toContain("{canEdit ? <button type=\"button\"")
     expect(hub).toContain("canCreateProjects ? '暂无可用项目' : '暂无已分配作品'")
-    expect(hub).toContain('当前账号尚未分配可访问的项目或作品，请联系管理账号完成分配。')
+    expect(hub).toContain('请联系管理员分配项目或作品，获得访问权限后即可查看。')
+    expect(hub).toContain('在项目中创建一部作品，就可以开始使用画布了。')
+    expect(hub).toContain('查看全部项目')
     expect(hub).toContain("canCreateProjects ? '创建或管理项目' : '查看我的项目'")
   })
 

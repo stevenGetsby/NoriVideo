@@ -1,36 +1,14 @@
-import { createContext, useState, useRef, useEffect, useMemo, type CSSProperties } from 'react'
+import { createContext, useState, useRef, useEffect, useMemo } from 'react'
+import { CoverPixels } from './CoverPixels'
+import { GrayCover } from './GrayCover'
 import type { WorkSummary, WorkProject } from './types'
 import { projectAspectRatio } from './project-metadata'
 
 export type CoverInfo = { projectId?: string; upload?: string; x: number; y: number; zoom: number; manual: boolean }
 export const CoverAction = createContext<((work: WorkSummary, project: WorkProject) => void) | null>(null)
 export const defaultCrop: CoverInfo = { x: 50, y: 50, zoom: 1, manual: false }
-const palettes = [
-  ['#142f48', '#318589', '#f7ddac'],
-  ['#512c36', '#ae6956', '#ffd497'],
-  ['#1a204a', '#65589e', '#ffa79c'],
-  ['#083754', '#477db1', '#d5f5ff'],
-  ['#3e253c', '#995375', '#ffdeb0'],
-  ['#182739', '#476465', '#c3c7a8'],
-]
-export function Letter({ name }: { name: string }) {
-  const seed = Array.from(name).reduce((n, s) => (n * 31 + s.charCodeAt(0)) >>> 0, 0)
-  const [a, b, c] = palettes[seed % palettes.length]
-  return (
-    <span className="cv-letter" style={{ '--a': a, '--b': b, '--c': c } as CSSProperties}>
-      <svg viewBox="0 0 480 270" preserveAspectRatio="none" aria-hidden>
-        <circle cx={320 + (seed % 90)} cy={63 + (seed % 30)} r="42" fill={c} />
-        <path d={`M0 185 Q105 ${100 + (seed % 65)} 235 176T480 112V270H0Z`} fill={a} opacity=".48" />
-        <path d="M0 230 Q170 126 306 205T480 175V270H0Z" fill={a} opacity=".82" />
-        <path d="M0 229 Q170 125 306 204T480 174" fill="none" stroke={c} opacity=".45" />
-      </svg>
-      <span>{name.slice(0, 9)}</span>
-    </span>
-  )
-}
 export function Picture({
   src,
-  name,
   adjust,
   vertical = false,
 }: {
@@ -41,7 +19,7 @@ export function Picture({
 }) {
   const [broken, setBroken] = useState(''),
     [portrait, setPortrait] = useState('')
-  if (!src || broken === src) return <Letter name={name} />
+  if (!src || broken === src) return <GrayCover />
   const manual = adjust?.manual
   const fit = !manual && (vertical || portrait === src)
   const position = `${adjust?.x ?? 50}% ${adjust?.y ?? 50}%`
@@ -74,6 +52,7 @@ export function ShotCover({ shot }: { shot: WorkProject }) {
   return (
     <span className="work-cover cv-shot" aria-hidden="true">
       <Picture src={shot.coverImageUrl} name={shot.name} />
+      <CoverPixels />
     </span>
   )
 }
@@ -154,7 +133,7 @@ export function CoverTile({ work: w, cover, mini = false }: { work: WorkSummary;
       onPointerCancel={stop}
     >
       {frames.length === 0 ? (
-        <Letter name={w.name} />
+        <GrayCover />
       ) : (
         frames.slice(0, hovering ? 8 : 3).map((frame, i) => (
           <span
@@ -174,6 +153,7 @@ export function CoverTile({ work: w, cover, mini = false }: { work: WorkSummary;
           </span>
         ))
       )}
+      <CoverPixels />
       {frames[selected]?.vertical && <span className="cv-ratio">9:16</span>}
       <span className="ps-count">{hovering ? `${selected + 1} / ${frames.length}` : `${w.projectCount} 个作品`}</span>
       {hovering && (

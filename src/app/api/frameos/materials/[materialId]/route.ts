@@ -112,7 +112,7 @@ export const PATCH = apiHandler(async (
       ? await tx.frameosMaterial.findFirst({
         where: {
           id: previousVoiceId, userId: actor.workspaceOwnerId, type: 'audio', status: 'ready', deletedAt: null,
-          projectId: { in: [targetProjectId, ...ACCOUNT_MATERIAL_PROJECT_IDS] },
+          projectId: targetProjectId, personalOwnerId: null,
         },
         select: { id: true },
       })
@@ -159,17 +159,19 @@ export const PATCH = apiHandler(async (
         const voice = await tx.frameosMaterial.findFirst({
           where: {
             id: voiceId, userId: actor.workspaceOwnerId, type: 'audio', status: 'ready', deletedAt: null,
-            projectId: { in: [targetProjectId, PERSONAL_MATERIAL_PROJECT_ID, ...ACCOUNT_MATERIAL_PROJECT_IDS] },
-            OR: [{ personalOwnerId: null }, { personalOwnerId: actor.actorId }],
+            projectId: targetProjectId,
+            personalOwnerId: targetProjectId === PERSONAL_MATERIAL_PROJECT_ID ? actor.actorId : null,
           },
           select: { id: true, updatedAt: true },
         })
-        if (!voice) throw new ApiError('NOT_FOUND', { message: '音色不存在、已删除或不属于当前作品。' })
+        if (!voice) throw new ApiError('NOT_FOUND', { message: targetProjectId === PERSONAL_MATERIAL_PROJECT_ID
+          ? '请选择本人个人素材中可用的音色。'
+          : '请选择与角色相同归属的可用音色。要共享私人音色，请在画布「设置资产」中确认共享。' })
         // Serialize binding against deletion: deletion's updatedAt guard must
         // fail if a role acquired this voice after the reference scan.
         const previousTime = voice.updatedAt instanceof Date ? voice.updatedAt.getTime() : 0
         const locked = await tx.frameosMaterial.updateMany({
-          where: { id: voice.id, type: 'audio', status: 'ready', deletedAt: null },
+          where: { id: voice.id, updatedAt: voice.updatedAt, type: 'audio', status: 'ready', deletedAt: null },
           data: { updatedAt: new Date(Math.max(Date.now(), previousTime + 1)) },
         })
         if (locked.count !== 1) throw new ApiError('CONFLICT', { message: '音色已被删除或正在变更，请重新选择。' })

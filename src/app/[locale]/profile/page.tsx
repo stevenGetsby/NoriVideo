@@ -5,6 +5,7 @@ import { useSession, signOut } from 'next-auth/react'
 import { useTranslations } from 'next-intl'
 import dynamic from 'next/dynamic'
 import Navbar from '@/components/Navbar'
+import { PersonalPassword } from '@/components/account/PersonalPassword'
 import { UsernameEditor } from '@/components/account/UsernameEditor'
 import { AppIcon } from '@/components/ui/icons'
 import type { AppIconName } from '@/components/ui/icons'
@@ -107,6 +108,7 @@ export default function ProfilePage() {
               <div className="mt-2 text-xs leading-5 text-white/42">{t('settingsSubtitle')}</div>
             </div>
 
+            {canEditUsername && session.user?.phoneMasked && <div className="mb-5"><PersonalPassword /></div>}
             <nav className="space-y-2">
               <div className="flex w-full items-center gap-3 rounded-md bg-[var(--fos-brand-solid)] px-3 py-2.5 text-left text-sm font-medium text-on-brand shadow-[0_10px_24px_rgba(255,255,255,.14)]">
                 <AppIcon name="settingsHexAlt" className="h-4 w-4" />

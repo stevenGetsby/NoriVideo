@@ -6,6 +6,7 @@ import { logProjectAction } from '@/lib/logging/semantic'
 import { requireUserAuth, isErrorResponse } from '@/lib/api-auth'
 import { apiHandler, ApiError } from '@/lib/api-errors'
 import { getWorkspaceActor, projectReadWhere, requireProjectManager, requireProjectReader } from '@/lib/collaboration/access'
+import { entryPermissions } from '@/lib/permissions/gallery-entry'
 import { PROJECT_RECYCLE_RETENTION_MS } from '@/lib/projects/recycle-bin'
 import { toProductionWork } from '@/lib/projects/hierarchy'
 import { projectCoverImageUrl } from '@/lib/projects/project-cover-url'
@@ -94,6 +95,9 @@ export const PATCH = apiHandler(async (
   } = {}
   const nextName = readOptionalString(body?.name, 191)
   const nextDescription = readNullableOptionalString(body?.description, 5000)
+  if (nextName !== undefined && nextName !== project.name && !entryPermissions(getWorkspaceActor(session), project.createdById).canRename) {
+    throw new ApiError('FORBIDDEN', { message: '只有作品创建者、所属项目组长或管理员可以重命名作品。' })
+  }
   if (nextName !== undefined) updateData.name = nextName
   if (nextDescription !== undefined) updateData.description = nextDescription
   if (Object.keys(updateData).length === 0) {

@@ -84,7 +84,7 @@ export function ReplaceAsset({projectId,canvasId,library,nodes,image,prepare,fin
   }
   return <ViewportDialogLayer><dialog className="lm-assets-v2 lm-swap" ref={box} aria-label="替换资产文件"
     onPointerDown={e=>e.stopPropagation()} onKeyDown={e=>e.stopPropagation()} onWheel={e=>e.stopPropagation()}
-    onCancel={e=>{e.preventDefault();if(!busy)close()}}>
+    onCancel={e=>{if(e.target!==e.currentTarget)return;e.preventDefault();if(!busy)close()}}>
     <header><strong>替换{label}</strong><button disabled={busy} aria-label="关闭" onClick={close}><X/></button></header>
     <fieldset disabled={busy}>
       {image && bound && <div className="av-row"><button disabled={!replaceable(image)} aria-pressed={!audio} onClick={()=>switchTo(image.id)}>角色图片</button>

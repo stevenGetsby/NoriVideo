@@ -219,7 +219,7 @@ if not ok or type(data) ~= 'table' or type(data.codeHash) ~= 'string' then
   redis.call('DEL', KEYS[1])
   return 'CORRUPT'
 end
-if ARGV[2] ~= '' and data.purpose and data.purpose ~= ARGV[2] then
+if ARGV[2] ~= '' and data.purpose ~= ARGV[2] then
   return 'WRONG_PURPOSE'
 end
 if data.codeHash == ARGV[1] then
@@ -238,9 +238,12 @@ return 'MISMATCH'
 
 export async function sendPersonalSmsCode(params: {
   phone: string
-  purpose?: 'register' | 'login'
+  purpose?: 'register' | 'login' | 'reset_password'
   clientIp?: string | null
 }) {
+  if (params.purpose === 'reset_password' && process.env.NODE_ENV === 'production' && redis?.status !== 'ready') {
+    throw new ApiError('EXTERNAL_ERROR', { message: '验证服务暂时不可用，请稍后重试。' })
+  }
   const normalizedPhone = normalizeChinesePhone(params.phone)
   const phoneHash = hashPhone(normalizedPhone)
 
@@ -274,20 +277,23 @@ export async function sendPersonalSmsCode(params: {
   const code = String(randomInt(100_000, 1_000_000))
   const codeHash = createHash('sha256').update(`${phoneHash}:${code}`).digest('hex')
   const codeKey = `nori:sms:code:${phoneHash}`
-  await storeSetEx(
-    codeKey,
-    SMS_CODE_TTL_SEC,
-    JSON.stringify({ codeHash, attempts: 0, purpose: params.purpose || 'register' }),
-  )
-
   let dispatched
   try {
+    const record = JSON.stringify({ codeHash, attempts: 0, purpose: params.purpose || 'register' })
+    if (params.purpose === 'reset_password' && process.env.NODE_ENV === 'production') {
+      await redis.set(codeKey, record, 'EX', SMS_CODE_TTL_SEC)
+    } else {
+      await storeSetEx(codeKey, SMS_CODE_TTL_SEC, record)
+    }
     dispatched = await dispatchVerificationSms({
       phone: normalizedPhone,
       code,
       validMinutes: Math.round(SMS_CODE_TTL_SEC / 60),
       purpose: params.purpose || 'register',
     })
+    if (params.purpose === 'reset_password' && dispatched.provider === 'sandbox' && process.env.NODE_ENV === 'production') {
+      throw new ApiError('EXTERNAL_ERROR', { message: '短信服务暂时不可用。' })
+    }
   } catch (err) {
     // Roll back cooldown lock and verification code immediately so transient gateway
     // errors never lock a user out for 60s or leave orphaned codes behind.
@@ -310,7 +316,7 @@ export async function sendPersonalSmsCode(params: {
 export async function verifyAndConsumeSmsCode(
   phoneRaw: string,
   codeRaw: string,
-  expectedPurpose?: 'register' | 'login',
+  expectedPurpose?: 'register' | 'login' | 'reset_password',
 ): Promise<{
   normalizedPhone: string
   phoneHash: string
@@ -356,6 +362,9 @@ export async function verifyAndConsumeSmsCode(
     throw new ApiError('INVALID_PARAMS', { message: '短信验证码不正确。' })
   }
 
+  if (expectedPurpose === 'reset_password' && process.env.NODE_ENV === 'production') {
+    throw new ApiError('EXTERNAL_ERROR', { message: '验证服务暂时不可用，请稍后重试。' })
+  }
   // In-memory / non-Lua fallback (preserves original expiresAt!)
   const memItem = memoryFallbackStore.getEntry(key)
   const raw = memItem ? memItem.value : await storeGet(key)
@@ -371,7 +380,7 @@ export async function verifyAndConsumeSmsCode(
     throw new ApiError('INVALID_PARAMS', { message: '验证码已失效，请重新获取。' })
   }
 
-  if (expectedPurpose && parsed.purpose && parsed.purpose !== expectedPurpose) {
+  if (expectedPurpose && parsed.purpose !== expectedPurpose) {
     throw new ApiError('INVALID_PARAMS', { message: '验证码用途不匹配，请重新获取。' })
   }
 

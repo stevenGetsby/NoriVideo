@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link } from '@/i18n/navigation'
+import { PersonalPassword } from '@/components/account/PersonalPassword'
 import { UsernameEditor } from '@/components/account/UsernameEditor'
 import { AppIcon } from '@/components/ui/icons'
 import { useDismissableDialog } from '@/components/ui/useDismissableDialog'
@@ -335,8 +336,10 @@ export function AccountModal({
             <span className="text-[15px] font-bold text-[var(--fos-text-1)]">登录方式</span>
           </div>
           <div className="border-t border-[var(--fos-border-soft)] pt-4">
-            <div className="text-[13px] font-bold text-[var(--fos-text-1)]">{phoneMasked ? '支持手机号验证码快捷登录' : '已设置登录密码'}</div>
-            <div className="mt-0.5 text-[12px] text-[var(--fos-text-4)]">{phoneMasked ? '全站统一单价，可在算力充值中心按需补充永久积分。' : '可使用账号+密码方式登录'}</div>
+            {canEditUsername && phoneMasked ? <PersonalPassword /> : <>
+              <div className="text-[13px] font-bold text-[var(--fos-text-1)]">{phoneMasked ? '支持手机号验证码快捷登录' : '已设置登录密码'}</div>
+              <div className="mt-0.5 text-[12px] text-[var(--fos-text-4)]">{phoneMasked ? '可使用绑定手机号登录' : '可使用账号+密码方式登录'}</div>
+            </>}
           </div>
         </div>
         <div className="rounded-[12px] border border-[var(--fos-border-soft)] bg-[var(--fos-bg-1)] p-5">

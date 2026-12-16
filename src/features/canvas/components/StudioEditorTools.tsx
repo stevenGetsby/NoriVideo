@@ -1,4 +1,5 @@
 import { createContext, useContext, useCallback, useState, useRef, type ReactNode } from 'react'
+import { normalizeCanvasVideoPrefixPrompt } from '@/lib/canvas/global-style-prompt'
 import { createPortal } from 'react-dom'
 import TextT from '@/components/ui/icons/ph/text-t'
 import Waveform from '@/components/ui/icons/ph/waveform'
@@ -42,6 +43,23 @@ export function VoiceMenu({ count, children }: { count: number; children: ReactN
   )
 }
 
+export function PrefixPreview({ value, hasBody, inspect }: {
+  value?: string
+  hasBody: boolean
+  inspect: () => void
+}) {
+  const prefix = normalizeCanvasVideoPrefixPrompt(value)
+  if (!prefix) return null
+  return (
+    <button type="button" className="studio-prefix-preview nodrag nowheel" onClick={inspect}
+      title={`${prefix}\n点击查看完整拼接提示词`}>
+      <strong><TextT />{hasBody ? '统一前置已启用' : '已设前置 · 待填正文'}</strong>
+      <span>{prefix}</span>
+      <small>预览 ›</small>
+    </button>
+  )
+}
+
 export function PrefixButton({
   value,
   source,
@@ -80,7 +98,7 @@ export function PrefixButton({
           <h2>视频统一前置提示词</h2>
           <p>
             {source ? `同步修改文本节点「${source}」。` : '保存后会创建一个统一前置文本节点。'}
-            生成时自动加在本画布所有视频提示词之前，保留分镜正文。
+            生成时自动加在本画布所有视频提示词之前。每镜正文单独填写，清空并保存可停用前置词。
           </p>
           <textarea
             aria-label="视频统一前置提示词"

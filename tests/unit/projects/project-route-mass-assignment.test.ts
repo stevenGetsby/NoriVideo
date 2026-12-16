@@ -140,6 +140,15 @@ describe('/api/projects/[projectId] PATCH', () => {
     expect(prismaMock.project.update).not.toHaveBeenCalled()
   })
 
+  it.each([false, true])('checks rename ownership even with projectManage, leader=%s', async (projectLeader) => {
+    authMock.requireUserAuth.mockResolvedValueOnce({session:{user:{id:'member',name:'Member',role:'writer',workspaceOwnerId:'user-1',projectLeader}}})
+    prismaMock.project.findFirst.mockResolvedValue({id:'project-1',name:'Old',createdById:'other',work:{createdById:'user-1',members:[{permissions:['projectManage']}]},members:[]})
+    const { PATCH } = await import('@/app/api/projects/[projectId]/route')
+    const result = await PATCH(new NextRequest('http://localhost/api/projects/project-1',{method:'PATCH',body:JSON.stringify({name:'New'})}) as never,{params:Promise.resolve({projectId:'project-1'})})
+    expect(result.status).toBe(projectLeader ? 200 : 403)
+    expect(prismaMock.project.update).toHaveBeenCalledTimes(Number(projectLeader))
+  })
+
   it.each(['writer', 'asset', 'storyboard', 'reviewer'])('allows an active workspace participant %s to perform secondary edits', async (role) => {
     authMock.requireUserAuth.mockResolvedValueOnce({ session: { user: { id: 'user-1', name: 'Creator', role } } })
     const { PATCH } = await import('@/app/api/projects/[projectId]/route')

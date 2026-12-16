@@ -6,6 +6,7 @@ const auth = vi.hoisted(() => ({
   isErrorResponse: (value: unknown) => value instanceof Response,
 }))
 const access = vi.hoisted(() => ({
+  requireProjectReader: vi.fn(async () => ({})),
   getWorkspaceActor: vi.fn(),
   isProjectHiddenFromActor: vi.fn(async () => false),
   findHiddenProjectIds: vi.fn(async () => new Set<string>()),
@@ -35,7 +36,37 @@ vi.mock('@/lib/account/request-context', async (importOriginal) => {
   }
 })
 
-import { GET as runByIdGET } from '@/app/api/batch-workflow/runs/[runId]/route'
+const db = vi.hoisted(() => ({ batchRun: { updateMany: vi.fn() }, task: { findFirst: vi.fn() } }))
+vi.mock('@/lib/prisma', () => ({ prisma: db }))
+import { GET as runByIdGET, PATCH, DELETE } from '@/app/api/batch-workflow/runs/[runId]/route'
+
+describe('workflow gallery permissions', () => {
+  const ctx = { params: Promise.resolve({runId:'run-1'}) }
+  function request(method:string) {
+    return new NextRequest('http://localhost/api/batch-workflow/runs/run-1', {method,
+      ...(method==='PATCH'?{body:JSON.stringify({title:' New title '})}:{})})
+  }
+  it.each([
+    ['creator',true,true], ['other',false,false], ['leader',true,false], ['admin',true,true],
+  ] as const)('%s can rename=%s delete=%s', async (actorId,rename,remove) => {
+    access.getWorkspaceActor.mockReturnValue({actorId, workspaceOwnerId:'ws',projectLeader:actorId==='leader',isManagement:actorId==='admin'})
+    service.getBatchRunById.mockResolvedValue({id:'run-1',projectId:'p',createdById:'creator'})
+    db.batchRun.updateMany.mockResolvedValue({count:1})
+    db.task.findFirst.mockResolvedValue(null)
+    service.deleteBatchRun.mockResolvedValue({id:'run-1'})
+    expect((await PATCH(request('PATCH'),ctx)).status).toBe(rename?200:403)
+    expect(db.batchRun.updateMany).toHaveBeenCalledTimes(Number(rename))
+    if(rename) expect(db.batchRun.updateMany).toHaveBeenCalledWith({where:{id:'run-1',userId:'ws',projectId:'p',createdById:'creator'},data:{title:'New title'}})
+    expect((await DELETE(request('DELETE'),ctx)).status).toBe(remove?200:403)
+    expect(service.deleteBatchRun).toHaveBeenCalledTimes(Number(remove))
+  })
+  it('blocks deletion during generation',async()=>{
+    service.getBatchRunById.mockResolvedValue({id:'run-1',projectId:'p',createdById:'u-1'})
+    db.task.findFirst.mockResolvedValueOnce({id:'task'})
+    expect((await DELETE(request('DELETE'),ctx)).status).toBe(409)
+    expect(service.deleteBatchRun).not.toHaveBeenCalled()
+  })
+})
 
 beforeEach(() => {
   vi.clearAllMocks()
