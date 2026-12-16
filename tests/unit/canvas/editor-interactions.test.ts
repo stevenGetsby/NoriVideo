@@ -389,7 +389,8 @@ describe('canvas editor interaction contracts', () => {
     expect(graph).toContain('未新增连线：这两个节点已连接')
     expect(graph).toContain('未新增连线：不能形成循环连线')
     expect(graph).toContain('引用已达上限（最多 ${detail.max} 个）')
-    expect(graph).toContain('if (result.added === 0 && !alreadyReferenced && !alreadyWired)')
+    expect(graph).toContain('if (result.added === 0 && !alreadyWired)')
+    expect(graph).toContain('if (result.added === 0 && alreadyWired && (!alreadyReferenced || targetPausedIds.has(source.id)))')
     expect(graph).toContain('已连接 ${result.added} 个节点${result.skipped ? `；${result.skipped} 个因已连接、不兼容或超出引用上限跳过` : \'\'}')
 
     expect(generator).toContain('nodeIds: new Set(referenceNodeIds),')
