@@ -366,6 +366,9 @@ export const POST = apiHandler(async (request: NextRequest) => {
 
   if (mode === 'create') {
     const targetStage = parsed.skillPackage.frontmatter.stage
+    if (formData.get('requireStageMatch') === 'true' && targetStage !== fallbackStageParam) {
+      throw new ApiError('INVALID_PARAMS', { message: `安装包声明阶段 ${targetStage}，与当前步骤 ${fallbackStageParam} 不同。请在对应步骤上传。` })
+    }
     const rawCandidateSlug = sanitizeSkillDirName(
       parsed.skillPackage.frontmatter.slug || parsed.skillPackage.dirName,
       '',

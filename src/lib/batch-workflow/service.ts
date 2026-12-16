@@ -286,6 +286,7 @@ export function mapWorkflowSkillRow(row: {
 }
 
 export interface WorkflowSkillSummaryDTO {
+  packageOrigin?: WorkflowSkillDTO['packageOrigin']
   id: string
   userId: string | null
   isBuiltin: boolean
@@ -305,6 +306,7 @@ export interface WorkflowSkillSummaryDTO {
 /** Strips systemPrompt/fewShotExamples/qcRules/modelPreferences/outputSchema for non-admin readers. */
 export function toWorkflowSkillSummary(skill: WorkflowSkillDTO): WorkflowSkillSummaryDTO {
   return {
+    ...(skill.packageOrigin ? { packageOrigin: skill.packageOrigin } : {}),
     id: skill.id,
     userId: skill.userId,
     isBuiltin: skill.isBuiltin,
@@ -3602,9 +3604,20 @@ export async function createBatchRun(params: {
   })
 
   const defaultStageParams = extractDefaultStageParamsFromTemplate(template)
-  const mergedStageParams: WorkflowStageParamsMap = {
-    ...defaultStageParams,
-    ...normalizeStageParamsMap(params.input.stageParams),
+  const requestedStageParams = normalizeStageParamsMap(params.input.stageParams)
+  const mergedStageParams: WorkflowStageParamsMap = { ...defaultStageParams }
+  for (const stage of WORKFLOW_STAGES) {
+    const incoming = requestedStageParams[stage]
+    if (stage === 'video_gen') {
+      if (requestedStageParams.video_gen) mergedStageParams.video_gen = requestedStageParams.video_gen
+      continue
+    }
+    const configured = { ...defaultStageParams[stage], ...incoming }
+    const source = asRecord(configured).skillSource
+    if (source !== undefined && source !== 'skill_package' && source !== 'system_prompt') {
+      throw new ApiError('INVALID_PARAMS', { message: '请选择标准 Skill 包或 System Prompt。' })
+    }
+    Object.assign(mergedStageParams, { [stage]: { ...configured, skillSource: source ?? 'skill_package' } })
   }
 
   const templateSnapshot: WorkflowTemplateSnapshot = {

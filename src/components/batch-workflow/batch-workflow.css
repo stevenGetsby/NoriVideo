@@ -5105,6 +5105,81 @@ html[data-nori-theme="light"] .wf-studio .wf-reel-media.nori-force-dark {
   background: var(--fos-bg-2);
 }
 
+/* Keep native form and keyboard semantics while drawing the entire picker in the site theme. */
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  select.wf-select:not([multiple]),
+  select.wf-select:not([multiple])::picker(select) {
+    appearance: base-select;
+  }
+
+  select.wf-select::picker-icon { display: none; }
+  select.wf-select:not([multiple]) {
+    align-items: center;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  select.wf-select:is(:open, :focus-visible) {
+    border-color: var(--fos-primary-text);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--fos-primary-text) 15%, transparent);
+  }
+  select.wf-select::picker(select) {
+    box-sizing: border-box;
+    width: max-content;
+    min-width: min(100vw - 24px, max(156px, anchor-size(width)));
+    max-width: min(460px, 100vw - 24px);
+    max-height: min(320px, 45vh);
+    margin-block: 5px;
+    padding: 5px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    border: 1px solid var(--fos-border-mid);
+    border-radius: 12px;
+    background: var(--fos-bg-2);
+    color: var(--fos-text-1);
+    box-shadow: 0 8px 28px rgb(0 0 0 / 18%);
+  }
+  select.wf-select option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    padding: 6px 10px;
+    border-radius: 7px;
+    font: 500 13px/1.5 var(--font-sans, system-ui, sans-serif);
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    color: var(--fos-text-1);
+    background: transparent;
+    cursor: pointer;
+  }
+  select.wf-select option::checkmark { display: none; }
+  select.wf-select option:checked {
+    color: var(--fos-primary-text);
+    background: var(--workspace-selected, var(--fos-fill-soft));
+  }
+  select.wf-select option:checked::after {
+    content: '';
+    flex: none;
+    width: 6px;
+    height: 11px;
+    margin: 0 3px 3px auto;
+    border: solid currentColor;
+    border-width: 0 1.6px 1.6px 0;
+    transform: rotate(45deg);
+  }
+  select.wf-select option:enabled:hover { background: color-mix(in srgb, var(--fos-primary-text) 12%, transparent); }
+  select.wf-select option:focus-visible { outline: 1px solid var(--fos-primary-text); outline-offset: -1px; }
+  select.wf-select option:disabled {
+    background: transparent;
+    color: var(--fos-text-4);
+    opacity: .65;
+    cursor: not-allowed;
+  }
+}
+
 .wf-select.wf-select-sm {
   padding-right: 24px;
   background-position: right 6px center;

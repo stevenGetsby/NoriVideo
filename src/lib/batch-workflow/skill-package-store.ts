@@ -129,7 +129,7 @@ export async function hydrateWorkflowSkillsWithPackages(
         { dirName: persisted.dirName, files: persisted.files },
         skill,
       )
-      return { ...skill, skillPackage: normalized }
+      return { ...skill, packageOrigin: 'stored', skillPackage: normalized, ...(process.env.WORKFLOW_PACKAGE_AGENT_ACTOR && process.env.WORKFLOW_PACKAGE_AGENT_IDS?.split(',').includes(skill.id) ? { persistedPackage: true } : {}) }
     }
 
     if (skill.isBuiltin && isStaticBuiltinSkillSlug(skill.slug, skill.stage)) {
@@ -137,16 +137,17 @@ export async function hydrateWorkflowSkillsWithPackages(
       const diskPkg = diskMap.get(skill.slug)
       // Preserve promoted custom DB prompt edits when DB systemPrompt differs from static baseline
       if (staticMatch && skill.systemPrompt.trim() !== staticMatch.systemPrompt.trim()) {
-        return { ...skill, skillPackage: resolveSkillPackage(skill) }
+        return { ...skill, packageOrigin: 'generated', skillPackage: resolveSkillPackage(skill) }
       }
       if (diskPkg) {
         const normalized = normalizeSkillPackage(diskPkg, skill)
-        return { ...skill, skillPackage: normalized }
+        return { ...skill, packageOrigin: 'builtin', skillPackage: normalized }
       }
     }
 
     return {
       ...skill,
+      packageOrigin: 'generated',
       skillPackage: resolveSkillPackage(skill),
     }
   })

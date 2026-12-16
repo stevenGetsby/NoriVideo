@@ -1,0 +1,47 @@
+import { createHash } from 'node:crypto'
+import { decodeResult } from './artifacts.mjs'
+
+export const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+export function inspect(files) {
+  return {
+    hash: digest(
+      Object.keys(files)
+        .sort()
+        .map((key) => [key, files[key]]),
+    ),
+  }
+}
+
+// DeepSeek sometimes sends the tool envelope as content. Do not accept partial
+// calls or arbitrary markup. The session separately enforces its read-only allowlist.
+export function calls({ content }) {
+  const text = content?.trim() ?? ''
+  if (!text) throw Error('模型没有返回内容')
+  if (/^<[｜|]{2}DSML/.test(text)) {
+    const xml = text
+      .replaceAll('｜', '|')
+      .replaceAll('||DSML||', '')
+      .replace(/<([/]?)\s+/g, '<$1')
+    if (!/^<calls>[\s\S]*<\/calls>$/.test(xml)) throw Error('工具指令截断')
+    const list = []
+    const rest = xml.slice(7, -8).replace(/<invoke name="(\w+)">([\s\S]*?)<\/invoke>/g, (_, tool, params) => {
+      const args = Object.create(null)
+      const remainder = params.replace(
+        /<parameter name="(\w+)"(?: string="(?:true|false)")?>([^<]*)<\/parameter>/g,
+        (_, key, value) => {
+          if (Object.hasOwn(args, key)) throw Error('工具参数重复')
+          args[key] = value
+          return ''
+        },
+      )
+      if (remainder.trim()) throw Error('工具参数格式无效')
+      list.push({ tool, args })
+      return ''
+    })
+    if (!list.length || rest.trim()) throw Error('不完整的工具调用')
+    return list
+  }
+  if (text.includes('DSML｜｜') || text.includes('DSML||')) throw Error('混合工具指令与正文，请分开提交')
+  const obj = decodeResult(text)
+  return obj?.tool ? [obj] : []
+}

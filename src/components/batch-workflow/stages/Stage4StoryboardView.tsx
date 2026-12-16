@@ -1247,11 +1247,8 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
             <div className="wf-stale-banner" role="alert">
               <div className="wf-stale-banner-main">
                 <AppIcon name="alert" className="wf-stale-banner-icon h-4 w-4" />
-                <span>
-                  有 <strong>{ungeneratedReferencedAssets.length}</strong> 项被引用资产尚未出图（
-                  {ungeneratedReferencedAssets.slice(0, 4).map((a) => `@${a.name}`).join('、')}
-                  {ungeneratedReferencedAssets.length > 4 ? ' 等' : ''}
-                  ），生视频将无法保持角色/场景一致
+                <span title={ungeneratedReferencedAssets.map(a => `@${a.name}`).join('、')}>
+                  <strong>{ungeneratedReferencedAssets.length} 项资产未出图</strong>　生成视频前请先补图，保持角色和场景一致。
                 </span>
               </div>
               {onJumpToAssets ? (
@@ -1353,8 +1350,9 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
                       <select
                         data-expert-only={hideMeta || undefined}
                         className="wf-select wf-select-sm wf-input-quiet wf-num"
-                        style={{ width: 64 }}
-                        title="镜头时长"
+                        style={{ width: 124 }}
+                        aria-invalid={durationOutOfRange}
+                        title={durationOutOfRange ? '当前模型不支持这个时长，请重新选择' : '镜头时长'}
                         aria-label={`镜头 ${idx + 1} 时长`}
                         disabled={isTrialView}
                         value={shot.durationSec}
@@ -1370,7 +1368,7 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
                       <input
                         data-expert-only={hideMeta || undefined}
                         className="wf-input wf-input-sm wf-input-quiet"
-                        style={{ width: 72 }}
+                        style={{ width: 116 }}
                         aria-label={`镜头 ${idx + 1} 景别`}
                         value={shot.shotType}
                         readOnly={isTrialView}
@@ -1382,12 +1380,12 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
                       <input
                         data-expert-only={hideMeta || undefined}
                         className="wf-input wf-input-sm wf-input-quiet"
-                        style={{ width: 88 }}
+                        style={{ width: 212 }}
                         aria-label={`镜头 ${idx + 1} 运镜`}
                         value={shot.cameraMovement}
                         readOnly={isTrialView}
                         placeholder="运镜"
-                        title="运镜方式（如：缓推 / 手持跟拍 / 环绕）"
+                        title={shot.cameraMovement || '运镜方式（如：缓推 / 手持跟拍 / 环绕）'}
                         onChange={(e) => updateShot(idx, { cameraMovement: e.target.value })}
                       />
 
@@ -1482,6 +1480,7 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
                   {/* Compact Bound-Only Stage 3 Asset Bar + Categorized Popover Picker */}
                   {stage3Assets.length > 0 ? (() => {
                     const boundAssets = stage3Assets.filter((asset) => isAssetChipBound(shot, asset))
+                    const missingCount = boundAssets.filter(asset => !isAssetImageReady(asset)).length
                     const pickerOpenHere = assetPickerShotIdx === idx
                     return (
                       <div className="wf-shot-asset-chips is-compact" aria-label="绑定第 3 步视觉资产">
@@ -1489,8 +1488,9 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
                           className="wf-shot-asset-label"
                           title="本镜已挂载的第 3 步视觉资产，提交生视频时将作为参考图传入"
                         >
-                          <span>资产</span>
+                          <span>本镜资产</span>
                           <small className="wf-num">{boundAssets.length}</small>
+                          {missingCount > 0 && <span className="wf-missing-count">{missingCount} 项未出图</span>}
                         </span>
                         {boundAssets.length === 0 ? (
                           <span className="wf-shot-asset-empty">暂未引用资产</span>
@@ -1529,7 +1529,7 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
                                   </span>
                                 )}
                                 <span className="wf-shot-asset-name">@{asset.name}</span>
-                                {!isReady ? <span className="wf-shot-asset-unready-tag">未出图</span> : null}
+                                {!isReady && <span className="wf-missing-dot"><span className="sr-only">未出图</span></span>}
                                 {!isTrialView ? <AppIcon name="close" className="h-3 w-3 wf-shot-asset-remove" /> : null}
                               </button>
                             )

@@ -434,7 +434,10 @@ export function pickCreateWorkflowDefaultVideoModelKey(
     || PREFERRED_CREATE_WORKFLOW_VIDEO_MODEL_KEYS[0]
 }
 
+export type SkillSourceMode = 'skill_package' | 'system_prompt'
+
 export interface ScriptAnalysisStageParams {
+  skillSource?: SkillSourceMode
   videoUnderstandingModel?: VideoUnderstandingModelId
   samplingPreset?: 'standard' | 'detailed' | 'fast'
   detectSceneCuts?: boolean
@@ -448,6 +451,7 @@ export const WORKFLOW_TARGET_DURATION_MAX_SEC = 3600
 export const DEFAULT_WORKFLOW_MAX_SHOT_DURATION_SEC = 15
 
 export interface ScriptRewriteStageParams {
+  skillSource?: SkillSourceMode
   rewriteIntensity?: 'light' | 'medium' | 'heavy'
   /**
    * Target total duration in seconds.
@@ -471,6 +475,7 @@ export interface ScriptRewriteStageParams {
 }
 
 export interface AssetExtractionStageParams {
+  skillSource?: SkillSourceMode
   artStyle?: string
   preferWorkspaceReuse?: boolean
   autoGenerateImages?: boolean
@@ -483,6 +488,7 @@ export interface AssetExtractionStageParams {
 }
 
 export interface StoryboardStageParams {
+  skillSource?: SkillSourceMode
   targetShotCount?: number
   pacingStyle?: string
   maxShotDurationSec?: number | null
@@ -620,6 +626,9 @@ export interface WorkflowSkillDTO {
   modelPreferences: WorkflowSkillModelPreferences | null
   qcRules: WorkflowSkillQcRules | null
   skillPackage?: WorkflowSkillPackage | null
+  persistedPackage?: boolean
+  packageOrigin?: 'stored' | 'builtin' | 'generated'
+  executionSource?: SkillSourceMode
   createdAt: string
   updatedAt: string
 }
@@ -1204,6 +1213,7 @@ export interface BatchRunCostDTO {
 export type BatchItemStageState = BatchStageState
 
 export interface BatchItemStageOutputs {
+  packageReports?: Partial<Record<WorkflowStage, import('./package-agent').PackageAudit>>
   script_analysis?: OriginalScriptArtifact
   longVideoCheckpoint?: LongVideoAnalysisCheckpoint | null
   script_rewrite?: RewrittenScriptArtifact

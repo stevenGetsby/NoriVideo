@@ -50,6 +50,7 @@ export interface SkillPackageUploadControlProps {
   track?: string
   disabled?: boolean
   compact?: boolean
+  bindToStage?: boolean
   onImported: (result: SkillPackageImportResult) => void | Promise<void>
   onClose?: () => void
   onNotify?: (msg: string, tone?: 'success' | 'error' | 'info') => void
@@ -493,6 +494,7 @@ export function SkillPackageUploadControl({
   track,
   disabled = false,
   compact = false,
+  bindToStage = false,
   onImported,
   onClose,
   onNotify,
@@ -526,6 +528,7 @@ export function SkillPackageUploadControl({
       const formData = new FormData()
       formData.append('mode', mode)
       if (stage) formData.append('stage', stage)
+      if (stage && bindToStage) formData.append('requireStageMatch', 'true')
       if (skillId) formData.append('skillId', skillId)
       if (name?.trim()) formData.append('name', name.trim())
       if (description?.trim()) formData.append('description', description.trim())
@@ -582,10 +585,10 @@ export function SkillPackageUploadControl({
   }
 
   const handleDirectoryInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const fileList = event.currentTarget.files
+    // FileList may be live. Copy it before clearing the input for repeat uploads.
+    const rawFiles = Array.from(event.currentTarget.files ?? [])
     event.currentTarget.value = ''
-    if (!fileList || locked) return
-    const rawFiles = Array.from(fileList)
+    if (locked) return
     if (rawFiles.length === 0) {
       reportError('所选文件夹为空，请选择包含 SKILL.md 的标准 Skill 目录。')
       return
@@ -621,7 +624,7 @@ export function SkillPackageUploadControl({
 
   const actionTitle =
     mode === 'create'
-      ? '上传标准 Skill 包（自动解析并创建入库）'
+      ? bindToStage ? '上传并应用到本步（不触发生成）' : '上传标准 Skill 包（自动解析并创建入库）'
       : mode === 'update'
         ? '上传标准 Skill 包（覆盖更新当前自定义 Skill）'
         : '导入标准 Skill 包到编辑器（预览与微调后保存）'

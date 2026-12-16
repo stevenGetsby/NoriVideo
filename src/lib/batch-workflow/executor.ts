@@ -31,6 +31,8 @@ import { withTextBilling } from '@/lib/billing/service'
 import { resolveModelDisplayNameMapForKeys } from './model-display-names'
 import { workflowErrorText } from './workflow-error-text'
 import { resolveModelSelection } from '@/lib/api-config'
+import { selectSkillSource, stageSource } from './skill-source'
+import { auditStage, currentPackageSession, packagePrompt, preparePackageSession, runPackageRequest } from './package-agent'
 import { getCompletionContent } from '@/lib/llm-client'
 import { runModelGatewayTextCompletion } from '@/lib/model-gateway/llm'
 import { safeParseJsonObject } from '@/lib/json-repair'
@@ -246,7 +248,7 @@ function buildSystemPromptWithExamples(
   options: { mode?: SkillPromptBuildMode } = {},
 ): string {
   const pkg = skill.skillPackage
-  if (pkg || (options.mode && skill.slug && skill.stage)) {
+  if (skill.executionSource !== 'system_prompt' && (pkg || (options.mode && skill.slug && skill.stage))) {
     const fullSkill = {
       slug: skill.slug || 'custom-skill',
       name: skill.name || 'Skill',
@@ -791,6 +793,8 @@ export async function callWorkflowLlmJson(params: {
   userPrompt: string
   /** Used only for pre-freeze billing estimation; upstream LLM output is intentionally uncapped. */
   maxTokens?: number
+  /** Internal raw turn. The outer package session owns validation and tool dispatch. */
+  packageTextOnly?: boolean
   /** Optional active Skill DTO enabling progressive-disclosure tool calls (`read_skill_file`, `run_skill_script`). */
   skill?: WorkflowSkillDTO | null
   /** Disable Agent Skill tool attachment even when `skill` is provided. */
@@ -805,6 +809,16 @@ export async function callWorkflowLlmJson(params: {
   truncated?: boolean
   finishReason?: string | null
 }> {
+  const packageSession = currentPackageSession(params.skill)
+  if (packageSession && !params.packageTextOnly && params.enableSkillTools !== false) {
+    return runPackageRequest(packageSession, params.action, params.userPrompt, async (userPrompt) => {
+      const result = await callWorkflowLlmJson({
+        ...params, skill: null, enableSkillTools: false, packageTextOnly: true,
+        systemPrompt: packagePrompt(packageSession, params.systemPrompt), userPrompt,
+      })
+      return { ...result, text: String(result.json.text) }
+    }, JSON.stringify([params.modelKey,params.systemPrompt]))
+  }
   const requestedModelKey = cleanText(params.modelKey) || undefined
   const resolved = await resolveValidatedModelForStage({
     workspaceOwnerId: params.workspaceOwnerId,
@@ -818,7 +832,7 @@ export async function callWorkflowLlmJson(params: {
     ? Math.max(0, Math.min(1.2, params.temperature))
     : 0.55
 
-  const resolvedPkg = params.skill && params.enableSkillTools !== false
+  const resolvedPkg = params.skill && params.skill.executionSource !== 'system_prompt' && params.enableSkillTools !== false
     ? resolveSkillPackage(params.skill)
     : null
   const rawPkg = params.skill && 'skillPackage' in params.skill ? params.skill.skillPackage : null
@@ -964,6 +978,9 @@ export async function callWorkflowLlmJson(params: {
     })
   }
 
+  if (params.packageTextOnly) {
+    return { json: { text: content }, modelKey: resolved.modelKey, usage, chargedCostCny, finishReason, truncated: finishReason === 'length' }
+  }
   if (isSkillToolText(content)) {
     throw new ApiError('EXTERNAL_ERROR', { message: `文本模型（${resolved.displayName}）返回了读取 Skill 的工具指令，未生成 JSON 结果。请更换支持工具调用的文本模型后重试。` })
   }
@@ -1147,6 +1164,19 @@ function formatRewrittenScriptTextFromScenes(
   return formatRewrittenScriptSegments({ scenes: [...scenes], fullScriptText: '' }, originalBeats)
 }
 
+function packageCharacter(value: unknown) {
+  const obj = asRecord(value)
+  return {
+    name: cleanText(typeof value === 'string' ? value : obj.name ?? obj.characterName),
+    role: cleanText(obj.role ?? obj.identity),
+    description: cleanText(obj.description ?? obj.profile),
+    persona: cleanText(obj.persona ?? obj.personality),
+    appearance: cleanText(obj.appearance ?? obj.visualDescription),
+    costume: cleanText(obj.costume ?? obj.clothing),
+    voiceTone: cleanText(obj.voiceTone ?? obj.voiceStyle),
+  }
+}
+
 function normalizeStage2RewrittenScript(
   raw: Record<string, unknown>,
   item: BatchItemDTO,
@@ -1157,7 +1187,9 @@ function normalizeStage2RewrittenScript(
   const charsRaw = Array.isArray(raw.characters) ? raw.characters : []
   const scenesRaw = Array.isArray(raw.scenes) ? raw.scenes : []
 
+  const packageMode = Boolean(currentPackageSession(skill))
   const characters = charsRaw.map((entry, idx) => {
+    if (packageMode) return packageCharacter(entry)
     const obj = asRecord(entry)
     return {
       name: cleanText(obj.name, idx === 0 ? '主角' : `角色${idx + 1}`),
@@ -1212,14 +1244,16 @@ function normalizeStage2RewrittenScript(
       WORKFLOW_TARGET_DURATION_MIN_SEC,
       WORKFLOW_TARGET_DURATION_MAX_SEC,
     ),
+    ...(packageMode && raw.conflictArc != null && (typeof raw.conflictArc === 'string' || Array.isArray(raw.conflictArc))
+      ? { originalConflictArc: raw.conflictArc } : {}),
     conflictArc: {
-      hook: cleanText(arcObj.hook, '前3秒制造核心冲突或悬念'),
-      escalation: cleanText(arcObj.escalation, '情绪与矛盾递进升级'),
-      twistOrReveal: cleanText(arcObj.twistOrReveal, '关键转折或反转破局'),
-      climaxOrDemo: cleanText(arcObj.climaxOrDemo ?? arcObj.productDemo, '高光表演或视觉验证'),
-      ctaOrEnding: cleanText(arcObj.ctaOrEnding ?? arcObj.cta, '强记忆点收口或转化引导'),
+      hook: cleanText(arcObj.hook, packageMode ? '' : '前3秒制造核心冲突或悬念'),
+      escalation: cleanText(arcObj.escalation, packageMode ? '' : '情绪与矛盾递进升级'),
+      twistOrReveal: cleanText(arcObj.twistOrReveal, packageMode ? '' : '关键转折或反转破局'),
+      climaxOrDemo: cleanText(arcObj.climaxOrDemo ?? arcObj.productDemo, packageMode ? '' : '高光表演或视觉验证'),
+      ctaOrEnding: cleanText(arcObj.ctaOrEnding ?? arcObj.cta, packageMode ? '' : '强记忆点收口或转化引导'),
     },
-    characters: characters.length > 0
+    characters: packageMode || characters.length > 0
       ? characters
       : [{ name: '主角', role: '主角', persona: '利落自信的核心人物', voiceTone: '清晰自然' }],
     scenes: effectiveScenes,
@@ -2642,6 +2676,7 @@ async function executeStage2LongFormParallelCore(params: {
   const lockedTitle = cleanText(bibleRaw.title, params.s1.title || params.item.title)
   const lockedStyleTag = cleanText(bibleRaw.styleTag, params.skill.name)
   const lockedCharacters = (Array.isArray(bibleRaw.characters) ? bibleRaw.characters : []).map((entry, idx) => {
+    if (currentPackageSession(params.skill)) return packageCharacter(entry)
     const obj = asRecord(entry)
     return {
       name: cleanText(obj.name, idx === 0 ? '主角' : `角色${idx + 1}`),
@@ -2653,7 +2688,7 @@ async function executeStage2LongFormParallelCore(params: {
   const lockedRenameMap = asRecord(bibleRaw.characterRenameMap)
   const lockedLocationRenameMap = asRecord(bibleRaw.locationRenameMap)
   const lockedPropRenameMap = asRecord(bibleRaw.propRenameMap)
-  const lockedArc = asRecord(bibleRaw.conflictArc)
+  const lockedArc = currentPackageSession(params.skill) ? bibleRaw.conflictArc : asRecord(bibleRaw.conflictArc)
 
   // Phase 2: Parallel chunk scene rewrites (concurrency 4 -> 4x-5x wall-clock speedup!)
   const chunkSystemPrompt = [
@@ -7389,7 +7424,10 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
     return { item: mapBatchItemRow(skippedRow), run: (await recomputeBatchRunSummary(run.id)) || run, stage: params.stage, outcome: 'skipped' }
   }
 
-  const skill = stageUsesWorkflowSkill(params.stage)
+  const selectedSource = stageSource(run.templateSnapshot.stageParams, params.stage)
+  let packageRequest = asRecord(params.stageParamsOverride).packageAgentV2
+  // A request-scoped copy keeps concurrent tasks from sharing a package session.
+  let skill = stageUsesWorkflowSkill(params.stage)
     ? await resolveWorkflowSkill({
         workspaceOwnerId: params.workspaceOwnerId,
         skillId: params.skillIdOverride ?? stageConfig.skillId,
@@ -7398,12 +7436,29 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
         stage: params.stage,
       })
     : null
+  skill = selectSkillSource(skill, selectedSource)
+  if (selectedSource === 'skill_package' && packageRequest === undefined && skill?.persistedPackage && skill.skillPackage
+    && params.stage !== 'script_analysis' && run.runMode === 'gated' && stageConfig.gateMode === 'manual_review'
+    && process.env.WORKFLOW_PACKAGE_AGENT_ACTOR === params.actorId) {
+    const { files, instructions } = skill.skillPackage
+    const paths = Object.keys(files).filter((key) => key.startsWith('references/') && instructions.split(/[。；\n]/).some((line) => line.includes(key) && /必读|必须(?:先)?读取|强制(?:先)?读取|must read/i.test(line)))
+    packageRequest = { id: skill.id, version: skill.version, limit: 16, paths, instruction: '' }
+  }
+  if (skill && packageRequest !== undefined) skill = { ...skill }
+  if (!isWorkerExecution && packageRequest !== undefined) {
+    if (run.runMode !== 'gated' || stageConfig.gateMode !== 'manual_review') {
+      throw new ApiError('INVALID_PARAMS', { message: '安装包试用仅支持人工审核阶段。' })
+    }
+    try { preparePackageSession(skill, params.stage, packageRequest, params.actorId, item.stageOutputs.packageReports?.[params.stage]) }
+    catch (error) { throw new ApiError('INVALID_PARAMS', { message: String(error) }) }
+  }
   const mergedStageParams = {
     ...asRecord(skill?.modelPreferences?.defaultStageParams),
     ...asRecord(stageConfig.options),
     ...asRecord(run.templateSnapshot.stageParams?.[params.stage]),
     ...asRecord(params.stageParamsOverride),
   }
+  delete mergedStageParams.packageAgentV2
   if (!isWorkerExecution && params.stage === 'video_gen' && params.shotIds && params.shotIds.length > 0) {
     return await runTargetedStage5VideoGen({
       workspaceOwnerId: params.workspaceOwnerId,
@@ -7556,7 +7611,9 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
               actorId: params.actorId,
               skillIdOverride: params.skillIdOverride || null,
               skillSlugOverride: params.skillSlugOverride || null,
-              stageParamsOverride: params.stageParamsOverride || null,
+              stageParamsOverride: packageRequest !== undefined
+                ? { ...asRecord(params.stageParamsOverride), packageAgentV2: packageRequest }
+                : params.stageParamsOverride || null,
               targetStage: params.targetStage || null,
               personalOwnerId: params.actorId,
             },
@@ -7603,6 +7660,10 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
   const startedAtMs = Date.parse(startedAtIso)
   const executionMeta: WorkflowStageExecutionMeta = {}
   try {
+    if (packageRequest !== undefined && (run.runMode !== 'gated' || stageConfig.gateMode !== 'manual_review')) {
+      throw new Error('阶段审核模式已变化，安装包任务已停止。')
+    }
+    const session = preparePackageSession(skill, params.stage, packageRequest, params.actorId, item.stageOutputs.packageReports?.[params.stage])
     let stageOutput: unknown
     let asyncPending = false
     let taskIds: string[] | undefined
@@ -7627,7 +7688,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
       const s3Params = mergedStageParams as AssetExtractionStageParams
       let extracted = await executeStage3AssetExtractLlmCore({ workspaceOwnerId: params.workspaceOwnerId, actorId: params.actorId, projectId: run.projectId, modelConfig: run.modelConfig, item, skill, stageParams: s3Params, stageModelOverride: stageConfig.modelKey, executionMeta })
       const hasPendingImageAssets = extracted.items.some((asset) => asset.status === 'pending')
-      if ((run.runMode === 'auto' || s3Params.autoGenerateImages === true) && hasPendingImageAssets) {
+      if (!session && (run.runMode === 'auto' || s3Params.autoGenerateImages === true) && hasPendingImageAssets) {
         const s3b = await submitStage3AssetImageTasks({ workspaceOwnerId: params.workspaceOwnerId, actorId: params.actorId, projectId: run.projectId, item, artifact: extracted, modelConfig: run.modelConfig, locale: params.locale || 'zh' })
         if (s3b.submittedCount === 0 && s3b.failedCount > 0 && s3b.artifact.readyCount === 0) {
           throw new ApiError('EXTERNAL_ERROR', { message: `自动资产出图提交失败：${s3b.artifact.items.find((asset) => asset.errorMessage)?.errorMessage || '请检查图片模型配置与算力余额'}` })
@@ -7647,6 +7708,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
       asyncPending = result.asyncPending
     }
 
+    const packageAudit = session ? auditStage(session, params.stage, stageOutput, item) : undefined
     const finishedAtIso = new Date().toISOString()
     const durationMs = Math.max(1, Date.now() - startedAtMs)
     const isPastedScriptS1 = params.stage === 'script_analysis' && asRecord(stageOutput).sourceMode === 'pasted_script'
@@ -7710,6 +7772,12 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
         executionMeta,
         ...(isPastedScriptS1 ? { skipReview: true, nextStageOverride: requestedTargetStage } : {}),
       })
+      if (packageAudit || current.stageOutputs.packageReports?.[params.stage]) {
+        const reports = { ...current.stageOutputs.packageReports }
+        if (packageAudit) reports[params.stage] = packageAudit
+        else delete reports[params.stage]
+        transition.stageOutputs.packageReports = reports
+      }
       const otherRunning = WORKFLOW_STAGES.find(
         (entry) => entry !== params.stage && transition.stageStates[entry].status === 'running',
       )
@@ -7767,6 +7835,24 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
     const rawQc = isQcFailed ? asRecord(error.details || {}).qc : null
     const qcReport = normalizeWorkflowQcReport(rawQc)
       || (isQcFailed ? normalizeWorkflowQcReport(executionMeta.qcReport) : null)
+    const pausedReport = currentPackageSession(skill)?.audit
+    if (pausedReport?.question) {
+      const paused = await updateBatchItemWithRetry(item.id, (latest) => {
+        const current = mapBatchItemRow(latest)
+        if (!matchesStageExecutionKey(current, params.stage, executionKey) || current.stageStates[params.stage].status !== 'running') return null
+        const otherRunning = WORKFLOW_STAGES.some((s) => s !== params.stage && current.stageStates[s].status === 'running')
+        return {
+          ...(otherRunning ? {} : { currentStage: params.stage, status: 'waiting_review' as const, errorMessage: null }),
+          ...(current.executionKey === executionKey ? { executionKey: null } : {}),
+          stageStates: { ...current.stageStates, [params.stage]: {
+            ...current.stageStates[params.stage], status: 'pending' as const, executionKey: null, error: null,
+            finishedAt: new Date().toISOString(), ...buildStageCostPatch(current.stageStates[params.stage], executionMeta),
+          } },
+          stageOutputs: { ...current.stageOutputs, packageReports: { ...current.stageOutputs.packageReports, [params.stage]: pausedReport } },
+        }
+      }, { workspaceOwnerId: params.workspaceOwnerId })
+      return { item: mapBatchItemRow(paused), run: (await recomputeBatchRunSummary(run.id)) || run, stage: params.stage, outcome: 'waiting_review' }
+    }
     const failedRow = await updateBatchItemWithRetry(item.id, (latest) => {
       const current = mapBatchItemRow(latest)
       if (!matchesStageExecutionKey(current, params.stage, executionKey) || current.stageStates[params.stage].status !== 'running') return null
@@ -7775,6 +7861,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
       )
       return {
         ...(otherRunning ? {} : { currentStage: params.stage, status: 'failed', errorMessage: message }),
+        ...(currentPackageSession(skill) ? { stageOutputs: { ...current.stageOutputs, packageReports: { ...current.stageOutputs.packageReports, [params.stage]: currentPackageSession(skill)!.audit } } } : {}),
         ...(current.executionKey === executionKey ? { executionKey: null } : {}),
         stageStates: {
           ...current.stageStates,
@@ -8608,6 +8695,9 @@ export async function reviewBatchItemStage(params: {
   if (!item) {
     throw new ApiError('NOT_FOUND', { message: '工作流条目不存在。' })
   }
+  if (params.action === 'approve' && item.stageOutputs.packageReports?.[params.stage]?.question && item.stageStates[params.stage].status === 'pending') {
+    throw new ApiError('INVALID_PARAMS', { message: '请先答复当前安装包的问题，不能直接批准未完成的成果。' })
+  }
   if (params.action === 'skip') {
     const hasUpstream = Boolean(item.stageOutputs.script_analysis || cleanText(item.inputPayload.pastedScript))
     if (!hasUpstream) {
@@ -9073,7 +9163,7 @@ export async function runStageSkillTrial(params: {
         stage: params.stage,
       })
     : null
-  const trialSkill = baseSkill ? mergeSkillWithDraftPatch(baseSkill, params.skillPatch) : null
+  const trialSkill = selectSkillSource(baseSkill ? mergeSkillWithDraftPatch(baseSkill, params.skillPatch) : null, stageSource(run.templateSnapshot.stageParams, params.stage))
 
   const mergedStageParams = {
     ...asRecord(trialSkill?.modelPreferences?.defaultStageParams),

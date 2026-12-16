@@ -54,12 +54,6 @@ const IGNORED_DIRECTORY_SEGMENTS = new Set([
   '.pytest_cache',
 ])
 
-const STANDARD_INTERNAL_SUBDIRS = new Set([
-  'scripts',
-  'references',
-  'assets',
-])
-
 export const UNTRUSTED_CUSTOM_SCRIPT_WARNING_PREFIX =
   '包含自定义可执行脚本：工作流自动运行时默认禁用未授信脚本执行，仅在手动确认试运行时可启用'
 
@@ -354,30 +348,26 @@ function finalizeDecodedSkillEntries(
     throw new Error(`Skill 包文件总数（${decodedEntries.length}）超过上限（最多 ${maxFiles} 个文件）。`)
   }
 
-  // Detect shared single top-level directory (e.g. `my-skill/SKILL.md`, `my-skill/scripts/helper.py`).
-  const hasRootLevelFile = decodedEntries.some((entry) => entry.segments.length === 1)
-  let detectedTopDir: string | null = null
-  if (!hasRootLevelFile) {
-    const firstTop = decodedEntries[0]!.segments[0]!
-    const allShareFirstTop = decodedEntries.every(
-      (entry) => entry.segments.length >= 2 && entry.segments[0] === firstTop,
-    )
-    if (allShareFirstTop) {
-      const hasDirectSkillMdUnderTop = decodedEntries.some(
-        (entry) => entry.segments.length === 2 && entry.segments[1]!.toLowerCase() === 'skill.md',
-      )
-      if (!STANDARD_INTERNAL_SUBDIRS.has(firstTop.toLowerCase()) || hasDirectSkillMdUnderTop) {
-        detectedTopDir = firstTop
-      }
-    }
+  // A browser folder selection can add another wrapper around the ZIP root.
+  // Retain ordinary files and subdirectories under an existing package root.
+  const roots = decodedEntries.filter(({ segments }) => segments.at(-1)?.toLowerCase() === 'skill.md')
+  const candidates = roots.filter(({ segments }) => decodedEntries.every((entry) =>
+    entry.segments.length >= segments.length && segments.slice(0, -1).every((part, i) => entry.segments[i] === part),
+  ))
+  if (!candidates.length && roots.length > 0) {
+    const examples = roots.slice(0, 3).map(({ cleanedPath }) => cleanedPath).join('、')
+    throw new Error(`所选目录包含多个包或包外文件，请直接选择一个 SKILL.md 所在的文件夹。找到：${examples}`)
   }
+  const root = candidates[0]?.segments.slice(0, -1) ?? []
+  const detectedTopDir = root.at(-1) ?? null
+  if (root.length > 1) warnings.push(`已识别包根目录 ${root.join('/')}，移除外层目录。`)
 
   const rawFilesMap: Record<string, string> = {}
   const seenLowerPaths = new Map<string, string>()
 
   for (const entry of decodedEntries) {
     const relRaw = detectedTopDir
-      ? entry.segments.slice(1).join('/')
+      ? entry.segments.slice(root.length).join('/')
       : entry.cleanedPath
     const normalizedRel = normalizeSkillPackageRelativePath(relRaw)
     const lowerKey = normalizedRel.toLowerCase()
