@@ -38,7 +38,7 @@ describe('canvas deep links and production sync contracts', () => {
     expect(initialChoice).toBeGreaterThan(-1)
     expect(rememberedChoice).toBeGreaterThan(initialChoice)
     expect(firstCanvasFallback).toBeGreaterThan(rememberedChoice)
-    expect(load).toContain('if (nextId) selectCanvas(nextId, initialCanvasId !== nextId)')
+    expect(load).toContain('if (nextId) selectCanvas(nextId, !openCreate && initialCanvasId !== nextId)')
     expect(workspace).toContain('onSelectCanvas={selectCanvas}')
   })
 

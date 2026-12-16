@@ -47,7 +47,7 @@ it.each(['镜头平移', '多行\n镜头平移', '长'.repeat(2000), ''])(
       userId: 'test',
       imageUrl: '',
       prompt,
-      options: { modelId: 'seedance2.5', duration: 5, resolution: '720p', aspectRatio: '16:9' },
+      options: { provider: 'bopbop', modelId: 'seedance2.5', duration: 5, resolution: '720p', aspectRatio: '16:9' },
     })
     const leading = prefix ? `[视频统一前置提示词]\n${prefix}\n[/视频统一前置提示词]\n\n` : ''
     expect(body.prompt).toBe(`${leading}${draft}\n\n[画布全局风格]\n${style}\n[/画布全局风格]`)

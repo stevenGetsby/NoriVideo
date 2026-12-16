@@ -100,7 +100,7 @@ describe('api route contract guard', () => {
     )).toHaveLength(1)
   })
 
-  it('allows initial password authentication only on the dedicated change-password route', () => {
+  it('allows initial and personal password authentication only on dedicated password routes', () => {
     const content = `
       import { getAuthSession } from '@/lib/api-auth'
       import { apiHandler } from '@/lib/api-errors'
@@ -110,11 +110,15 @@ describe('api route contract guard', () => {
       })
     `
     expect(inspectRouteContract('src/app/api/auth/change-password/route.ts', content)).toEqual([])
+    expect(inspectRouteContract('src/app/api/auth/personal-password/route.ts', content)).toEqual([])
     expect(inspectRouteContract('src/app/api/user/secure/route.ts', content)).toEqual([
       'src/app/api/user/secure/route.ts missing requireUserAuth/requireUserPermission/requireProjectAuth/requireProjectAuthLight',
     ])
     expect(inspectRouteContract('src/app/api/auth/change-password/route.ts', 'export const POST = apiHandler(async () => Response.json({ ok: true }))')).toEqual([
       'src/app/api/auth/change-password/route.ts missing requireUserAuth/requireUserPermission/requireProjectAuth/requireProjectAuthLight',
+    ])
+    expect(inspectRouteContract('src/app/api/auth/personal-password/route.ts', 'export const POST = apiHandler(async () => Response.json({ ok: true }))')).toEqual([
+      'src/app/api/auth/personal-password/route.ts missing requireUserAuth/requireUserPermission/requireProjectAuth/requireProjectAuthLight',
     ])
   })
 

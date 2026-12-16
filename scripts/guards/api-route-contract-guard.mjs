@@ -42,6 +42,9 @@ export const SESSION_AUTH_ROUTE_ALLOWLIST = new Set([
   // Initial password changes must run before the normal session guard's
   // PASSWORD_CHANGE_REQUIRED rejection; the route verifies account state itself.
   'src/app/api/auth/change-password/route.ts',
+  // Personal password settings verify an active personal session via getAuthSession(),
+  // while recovery mode verifies slider captcha ticket + reset_password SMS code + rate limit.
+  'src/app/api/auth/personal-password/route.ts',
 ])
 
 const AUTH_CALL_PATTERNS = [

@@ -84,8 +84,8 @@ describe('CoverPixels', () => {
         rects.push({ x, y, s: w, alpha: this.globalAlpha, fill: this.fillStyle })
       }),
     }
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
-      ctxStub as unknown as CanvasRenderingContext2D,
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+      (() => ctxStub) as unknown as typeof HTMLCanvasElement.prototype.getContext,
     )
 
     host = document.createElement('div')

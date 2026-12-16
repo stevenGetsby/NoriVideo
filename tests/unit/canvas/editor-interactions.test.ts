@@ -470,7 +470,8 @@ describe('canvas editor interaction contracts', () => {
 
     expect(canvasHistorySourceLabel(generated)).toBe('生成')
     expect(canvasHistorySourceLabel({ ...generated, taskId: undefined, modelKey: undefined, source: 'upload' })).toBe('本地上传')
-    expect(markup).toContain('写一段悬疑短剧开场')
+    expect(markup).toContain('history-prompt-toggle')
+    expect(markup).toContain('aria-expanded="false"')
     expect(markup).toContain('提示词')
     expect(markup).toContain('生成')
     expect(markup).toContain('aria-label="复制版本 1 提示词"')

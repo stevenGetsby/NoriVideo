@@ -2,8 +2,8 @@
 
 import './batch-workflow.css'
 import { workflowErrorText } from '@/lib/batch-workflow/workflow-error-text'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { useSession } from 'next-auth/react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import * as NextAuthReact from 'next-auth/react'
 import { viewerEntryPermissions } from '@/lib/permissions/gallery-entry'
 import { useSearchParams } from 'next/navigation'
 import { Link, useRouter } from '@/i18n/navigation'
@@ -524,6 +524,19 @@ const EMPTY_GEN_CONFIG: GenerationConfigState = {
   modelDisplayNames: {},
 }
 
+const FALLBACK_VIEWER_SESSION_CTX = createContext<
+  { data?: ReturnType<typeof NextAuthReact.useSession>['data'] } | undefined
+>(undefined)
+
+function useOptionalViewerSession() {
+  const rawCtx = (
+    NextAuthReact as unknown as { SessionContext?: typeof FALLBACK_VIEWER_SESSION_CTX }
+  ).SessionContext
+  const ctxVal = useContext(rawCtx ?? FALLBACK_VIEWER_SESSION_CTX)
+  if (rawCtx) return ctxVal?.data ?? null
+  return NextAuthReact.useSession()?.data ?? null
+}
+
 export function BatchWorkflowClient({
   projectId,
   canManageSkills = false,
@@ -537,7 +550,7 @@ export function BatchWorkflowClient({
 }) {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const { data: viewerSession } = useSession()
+  const viewerSession = useOptionalViewerSession()
   const viewer = viewerSession?.user
   const bootstrapCacheKey = `${viewer?.id || 'loading'}:${canManageSkills ? 'admin' : 'user'}:${projectId || '__standalone__'}`
   const initialBootstrap = WORKFLOW_BOOTSTRAP_CACHE.get(bootstrapCacheKey) ?? null

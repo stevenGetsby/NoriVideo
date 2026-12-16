@@ -1,18 +1,33 @@
 // Some DeepSeek routes emit DSML as assistant text instead of native tool calls.
-// Expand generated Skill links from the already resolved package, never from disk.
+// Expand progressive Skill documents from the already resolved package, never from disk.
 export function inlineAssetPrompt(action: string, model: string, prompt: string, pkg: unknown): string | null {
   if (action !== 'batch-workflow.asset_extraction' || model !== 'openlux::deepseek-v4.1-flash') return null
   if (!pkg || typeof pkg !== 'object' || !('files' in pkg) || !pkg.files || typeof pkg.files !== 'object') return null
   const manifest = prompt.indexOf('【Agent Skill 渐进式披露目录 (')
-  const navigation = prompt.indexOf('## Skill 目录与按需工具导航')
-  if (navigation < 0 || manifest <= navigation) return null
+  if (manifest <= 0) return null
   const documents = new Map(Object.entries(pkg.files).filter(([path, text]) =>
     /^(references|assets)\/[^/]+\.(md|json|txt)$/.test(path) && typeof text === 'string' && path !== 'assets/few-shot-examples.json',
   ))
-  const core = prompt.slice(0, navigation).trimEnd()
+  if (documents.size === 0) return null
+  const legacyNavigation = prompt.indexOf('## Skill 目录与按需工具导航')
+  const modularNavigation = prompt.indexOf('## Skill 目录与按需参考')
+  const navigation = legacyNavigation >= 0 && legacyNavigation < manifest
+    ? legacyNavigation
+    : modularNavigation >= 0 && modularNavigation < manifest
+      ? modularNavigation
+      : -1
+  const beforeManifest = prompt.slice(0, manifest).replace(/\n+---\s*$/, '').trimEnd()
+  const qcMatch = beforeManifest.match(/\n*---\n+质量自查清单([\s\S]*)$/)
+  const checklist = qcMatch ? qcMatch[1].trimEnd() : undefined
+  const withoutQc = qcMatch && typeof qcMatch.index === 'number'
+    ? beforeManifest.slice(0, qcMatch.index).trimEnd()
+    : beforeManifest
+  const core = navigation >= 0 && navigation < withoutQc.length
+    ? withoutQc.slice(0, navigation).trimEnd()
+    : withoutQc
   const links = [...core.matchAll(/^-> 详见 `([^`]+)`$/gm)]
-  if (!links.length || links.some(match => !documents.has(match[1]))) return null
-  const checklist = prompt.slice(navigation, manifest).split('---\n质量自查清单')[1]?.split('\n---')[0]
+  if (legacyNavigation >= 0 && !links.length) return null
+  if (links.some(match => !documents.has(match[1]))) return null
   const parts = [core.replace(/(?:^\s*\{\s*\n)?^-> 详见 `([^`]+)`$/gm, (_match, path: string) => {
     return `\n[${path}]\n${documents.get(path)}`
   })]
