@@ -238,6 +238,10 @@ const prismaMock = vi.hoisted(() => {
         },
       ),
     },
+    inviteBatch: {
+      findFirst: vi.fn(async () => null),
+      create: vi.fn(async ({data}) => ({...data, id: 1})),
+    },
     platformAccessInviteRedemption: {
       findUnique: vi.fn(async ({ where }: { where: { id?: string; redeemedByUserId?: string } }) => {
         for (const r of state.redemptions.values()) {

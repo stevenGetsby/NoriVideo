@@ -98,6 +98,7 @@ export const GET = apiHandler(async (request: NextRequest) => {
     issuerUserId: principal.userId,
     status: sp.get('status'),
     accessStatus: sp.get('accessStatus'),
+    batchId: sp.get('batchId'),
     roleFilter: sp.get('roleFilter'),
     q: sp.get('q'),
     range,
