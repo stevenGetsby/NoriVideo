@@ -6,6 +6,7 @@ import { prisma } from '@/lib/prisma'
 import { TASK_STATUS, TASK_TYPE } from '@/lib/task/types'
 import { normalizeCanvasImageGenerationOptions } from '@/lib/canvas/generator-options'
 import { normalizeCanvasGlobalStylePrompt } from '@/lib/canvas/global-style-prompt'
+import { getCapabilityOptionFields, resolveBuiltinCapabilitiesByModelKey } from '@/lib/model-capabilities/lookup'
 
 export const CANVAS_GENERATION_TASK_TYPES = [
   TASK_TYPE.CANVAS_TEXT_GENERATION,
@@ -153,9 +154,25 @@ export function parseCanvasGenerationTaskPayload(
   const imageRequest = record(payload.imageRequest)
   const modelKey = text(imageRequest?.modelKey, 240)
   if (!analysisModel || !modelKey) return null
+  const imageCapabilities = resolveBuiltinCapabilitiesByModelKey('image', modelKey)
+  const imageCapabilityFields = getCapabilityOptionFields('image', imageCapabilities)
+  const allowedResolutions = imageRequest?.resolution === ''
+    ? []
+    : imageCapabilities?.image
+      ? (Array.isArray(imageCapabilityFields.resolution)
+          ? imageCapabilityFields.resolution.filter((item): item is string => typeof item === 'string')
+          : [])
+      : undefined
+  const allowedAspectRatios = Array.isArray(imageCapabilityFields.aspectRatio)
+    ? imageCapabilityFields.aspectRatio.filter((item): item is string => typeof item === 'string')
+    : undefined
   let imageOptions: ReturnType<typeof normalizeCanvasImageGenerationOptions>
   try {
-    imageOptions = normalizeCanvasImageGenerationOptions(imageRequest)
+    imageOptions = normalizeCanvasImageGenerationOptions(imageRequest, {
+      modelKey,
+      ...(allowedAspectRatios?.length ? { allowedAspectRatios } : {}),
+      ...(allowedResolutions !== undefined ? { allowedResolutions } : {}),
+    })
   } catch {
     return null
   }
@@ -177,7 +194,7 @@ export function parseCanvasGenerationTaskPayload(
       referenceMaterialIds: stringArray(imageRequest?.referenceMaterialIds),
       inputMode: imageRequest?.inputMode === 'image' ? 'image' : 'text',
       aspectRatio: imageOptions.aspectRatio,
-      resolution: imageOptions.resolution,
+      resolution: imageOptions.resolution || '',
       quality: imageOptions.quality,
     },
     maxInputTokens: integer(payload.maxInputTokens, 8_000, 1, 60_000),
@@ -250,7 +267,10 @@ export async function bindCanvasGenerationTaskToNode(params: {
 
   const current = record(node.data) || {}
   const currentGeneration = record(current.generation) || {}
-  if (params.payload.kind === 'storyboard_plan') delete currentGeneration.assetId
+  if (params.payload.kind === 'storyboard_plan') {
+    delete currentGeneration.assetId
+    if (!params.payload.imageRequest.resolution) delete currentGeneration.resolution
+  }
   const generation = params.payload.kind === 'text'
     ? {
         ...currentGeneration,
@@ -264,7 +284,7 @@ export async function bindCanvasGenerationTaskToNode(params: {
         referenceNodeIds: params.payload.imageRequest.referenceNodeIds,
         inputMode: params.payload.imageRequest.inputMode,
         aspectRatio: params.payload.imageRequest.aspectRatio,
-        resolution: params.payload.imageRequest.resolution,
+        ...(params.payload.imageRequest.resolution ? { resolution: params.payload.imageRequest.resolution } : {}),
         quality: params.payload.imageRequest.quality,
         count: params.payload.count,
         taskId: params.taskId,

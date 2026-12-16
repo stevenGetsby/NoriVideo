@@ -229,9 +229,15 @@ export function variant(req: Request, m: Model): Request {
   if (video && req.inputMode === 'firstlastframe' && !m.firstLastFrame) throw Error('不支持首尾帧')
   const options = (key: string, preferred: string) => {
     const list = modelOptions(m, key)
-    return list.length && !list.includes(preferred) ? list[0] : preferred
+    if (!list.length) return preferred
+    const matched = list.find((item) => item.toLowerCase() === preferred.toLowerCase())
+    return matched || list[0]
   }
-  const resolution = canvasProviderResolution(req.type, options('resolution', req.resolution), m)
+  const resolution = canvasProviderResolution(
+    req.type,
+    options('resolution', req.resolution || (req.type === 'video' ? '720p' : '2K')),
+    m,
+  )
   const duration = video ? Number(options('duration', String(req.duration))) : req.duration
   if (video && (!Number.isFinite(duration) || duration <= 0)) throw Error('时长不兼容')
   const request = {

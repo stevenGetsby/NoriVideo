@@ -12,6 +12,8 @@ import {
 } from '@/lib/canvas/generation-task'
 import { normalizeCanvasImageGenerationOptions } from '@/lib/canvas/generator-options'
 import { getProjectModelConfig, resolveProjectModelCapabilityGenerationOptions } from '@/lib/config-service'
+import { getCapabilityOptionFields, resolveBuiltinCapabilitiesByModelKey } from '@/lib/model-capabilities/lookup'
+import { resolveRuntimeModelKey } from '@/lib/nori-model-catalog'
 import { getPlatformServiceConfigResponse } from '@/lib/platform-services/config'
 import { resolveModelKeyForViewer, viewerContextFromSession } from '@/lib/platform-services/model-selection'
 import { prisma } from '@/lib/prisma'
@@ -55,32 +57,49 @@ export const POST = apiHandler(async (
   const requestedModelKey = cleanText(body?.modelKey, 240)
   let imageModelKey = requestedModelKey || config.storyboardModel
   if (!imageModelKey) throw new ApiError('INVALID_PARAMS', { message: '请先选择故事版图片模型。' })
+  const viewer = viewerContextFromSession(authResult.session)
+  let runtimeImageModelKey = resolveRuntimeModelKey(imageModelKey, viewer) || imageModelKey
   // BILL-036: Normalize client-supplied image modelKey through viewer-authorized catalog
   if (requestedModelKey) {
     const modelAccess = resolveModelKeyForViewer(
       getPlatformServiceConfigResponse(),
       requestedModelKey,
       'image',
-      viewerContextFromSession(authResult.session),
+      viewer,
     )
     if (!modelAccess.allowed) {
       throw new ApiError('INVALID_PARAMS', { message: modelAccess.reason || '当前故事版图片模型不可用。' })
     }
     imageModelKey = modelAccess.modelKey
+    runtimeImageModelKey = modelAccess.runtimeModelKey || resolveRuntimeModelKey(imageModelKey, viewer) || imageModelKey
   }
+  const imageCapabilities = resolveBuiltinCapabilitiesByModelKey('image', runtimeImageModelKey, viewer)
+  const imageCapabilityFields = getCapabilityOptionFields('image', imageCapabilities)
+  const allowedResolutions = imageCapabilities?.image
+    ? (Array.isArray(imageCapabilityFields.resolution)
+        ? imageCapabilityFields.resolution.filter((item): item is string => typeof item === 'string')
+        : [])
+    : undefined
+  const allowedAspectRatios = Array.isArray(imageCapabilityFields.aspectRatio)
+    ? imageCapabilityFields.aspectRatio.filter((item): item is string => typeof item === 'string')
+    : undefined
   let imageOptions: ReturnType<typeof normalizeCanvasImageGenerationOptions>
   try {
     imageOptions = normalizeCanvasImageGenerationOptions({
       aspectRatio: body?.aspectRatio,
       resolution: body?.resolution,
       quality: body?.quality,
+    }, {
+      modelKey: runtimeImageModelKey,
+      ...(allowedAspectRatios?.length ? { allowedAspectRatios } : {}),
+      ...(allowedResolutions !== undefined ? { allowedResolutions } : {}),
     })
     await resolveProjectModelCapabilityGenerationOptions({
       projectId,
       userId: authResult.session.user.id,
       modelType: 'image',
       modelKey: imageModelKey,
-      runtimeSelections: { resolution: imageOptions.resolution },
+      runtimeSelections: imageOptions.resolution ? { resolution: imageOptions.resolution } : {},
     })
   } catch (error) {
     throw new ApiError('INVALID_PARAMS', {
@@ -103,7 +122,7 @@ export const POST = apiHandler(async (
       referenceMaterialIds,
       inputMode: body?.inputMode === 'image' ? 'image' : 'text',
       aspectRatio: imageOptions.aspectRatio,
-      resolution: imageOptions.resolution,
+      resolution: imageOptions.resolution || '',
       quality: imageOptions.quality,
     },
     ...(referenceMaterialIds.length ? { referenceProjectIds: await resolveCanvasAssetProjectIds(authResult.session, authResult.project) } : {}),

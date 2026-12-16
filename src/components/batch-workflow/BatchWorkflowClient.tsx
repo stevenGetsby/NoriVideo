@@ -76,6 +76,7 @@ import {
 import {
   WORKFLOW_IMAGE_RATIO_LABELS,
   WORKFLOW_VIDEO_RATIO_LABELS,
+  modelDeclaresNoImageResolution,
   normalizeImageAspectRatioForOptions,
   normalizeVideoAspectRatioForOptions,
   resolveImageAspectRatioOptions,
@@ -3785,6 +3786,14 @@ export function BatchWorkflowClient({
   const videoModelLabel = resolveModelDisplayLabel(modelConfig.videoModelKey, genConfig.rawVideoModels, mergedModelDisplayNames)
   const compactImageModelLabel = compactControlModelLabel(imageModelLabel)
   const compactVideoModelLabel = compactControlModelLabel(videoModelLabel)
+  const activeRawImageModel = useMemo(
+    () => genConfig.rawImageModels.find((m) => m.modelKey === modelConfig.imageModelKey) || null,
+    [genConfig.rawImageModels, modelConfig.imageModelKey],
+  )
+  const hideImageResolutionInChip = useMemo(
+    () => modelDeclaresNoImageResolution(activeRawImageModel || { modelKey: modelConfig.imageModelKey }),
+    [activeRawImageModel, modelConfig.imageModelKey],
+  )
 
   const projectOptionById = useMemo(
     () => new Map(projectOptions.map((item) => [item.id, item])),
@@ -4467,7 +4476,9 @@ export function BatchWorkflowClient({
               data-testid="wf-control-image"
               aria-haspopup="dialog"
               aria-expanded={openModelPopover === 'image'}
-              title={`图片模型：${imageModelLabel} · ${modelConfig.imageAspectRatio === 'auto' ? '智能默认' : modelConfig.imageAspectRatio} · ${modelConfig.imageResolution === 'auto' ? '智能' : modelConfig.imageResolution}`}
+              title={hideImageResolutionInChip
+                ? `图片模型：${imageModelLabel} · ${modelConfig.imageAspectRatio === 'auto' ? '智能默认' : modelConfig.imageAspectRatio}`
+                : `图片模型：${imageModelLabel} · ${modelConfig.imageAspectRatio === 'auto' ? '智能默认' : modelConfig.imageAspectRatio} · ${modelConfig.imageResolution === 'auto' ? '智能' : modelConfig.imageResolution}`}
               onClick={() => {
                 setOpenModelMenu(false)
                 modelPopoverAnchorRef.current = imageChipRef.current
@@ -4477,7 +4488,9 @@ export function BatchWorkflowClient({
               <AppIcon name="image" className="h-3.5 w-3.5 shrink-0 wf-ctrl-icon" />
               <span className="wf-ctrl-label">图片</span>
               <strong className="wf-ctrl-val wf-num">
-                {compactImageModelLabel} · {modelConfig.imageAspectRatio === 'auto' ? '智能' : modelConfig.imageAspectRatio} · {modelConfig.imageResolution === 'auto' ? '智能' : modelConfig.imageResolution}
+                {hideImageResolutionInChip
+                  ? `${compactImageModelLabel} · ${modelConfig.imageAspectRatio === 'auto' ? '智能' : modelConfig.imageAspectRatio}`
+                  : `${compactImageModelLabel} · ${modelConfig.imageAspectRatio === 'auto' ? '智能' : modelConfig.imageAspectRatio} · ${modelConfig.imageResolution === 'auto' ? '智能' : modelConfig.imageResolution}`}
               </strong>
               <AppIcon name="chevronDown" className="h-3 w-3 shrink-0 wf-ctrl-caret" />
             </button>

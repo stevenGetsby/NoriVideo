@@ -183,7 +183,30 @@ export function estimateVideoTakeCostCny(params: {
 
 export function estimateImageCostCny(modelKey: string, count: number, metadata?: Record<string, unknown>): number | null {
   if (count <= 0) return 0
-  const cost = tryPrice(() => calcImage(modelKey, count, metadata))
+  let safeMetadata = metadata
+  if (metadata && typeof metadata.resolution === 'string') {
+    const cleaned = metadata.resolution.trim()
+    const caps = resolveBuiltinCapabilitiesByModelKey('image', modelKey)
+    if (caps?.image) {
+      const options = (caps.image.resolutionOptions || [])
+        .map((r) => String(r).trim())
+        .filter(Boolean)
+      if (options.length === 0 || !cleaned || cleaned.toLowerCase() === 'auto') {
+        const next = { ...metadata }
+        delete next.resolution
+        safeMetadata = next
+      } else {
+        const exact = options.find((opt) => opt.toLowerCase() === cleaned.toLowerCase())
+        const clamped = exact || options.find((opt) => opt.toLowerCase() === '2k') || options[0]
+        safeMetadata = { ...metadata, resolution: clamped }
+      }
+    } else if (!cleaned || cleaned.toLowerCase() === 'auto') {
+      const next = { ...metadata }
+      delete next.resolution
+      safeMetadata = next
+    }
+  }
+  const cost = tryPrice(() => calcImage(modelKey, count, safeMetadata))
   return cost === null ? null : roundCny(cost)
 }
 

@@ -31,6 +31,7 @@ import {
   isBopbopGptImageModelKey,
   isBopbopModelKey,
   isBopbopSeedanceVideoModelKey,
+  isOpenLuxImageModelKey,
   isSeedance25VideoModelKey,
   resolveVideoModelSurfaceFlags,
 } from '@/lib/canvas/generator-options'
@@ -2667,6 +2668,29 @@ function resolveVideoModelSupportsAudio(
   return clampVideoGenerateAudioForCapabilities(caps, true) === true
 }
 
+function clampImageResolutionForModel(
+  actualImageModelKey: string,
+  resolution: string,
+  capabilities: ModelCapabilities | undefined = resolveBuiltinCapabilitiesByModelKey('image', actualImageModelKey),
+): string {
+  const cleaned = cleanText(resolution) || 'auto'
+  if (isOpenLuxImageModelKey(actualImageModelKey)) return 'auto'
+  if (!capabilities?.image) return cleaned
+  const fields = getCapabilityOptionFields('image', capabilities)
+  const allowed = Array.isArray(fields.resolution)
+    ? fields.resolution.filter((v): v is string => typeof v === 'string').map((v) => v.trim()).filter(Boolean)
+    : []
+  if (allowed.length === 0) return 'auto'
+  if (cleaned.toLowerCase() === 'auto') {
+    const autoMatch = allowed.find((v) => v.toLowerCase() === 'auto')
+    return autoMatch || 'auto'
+  }
+  const exact = allowed.find((v) => v.toLowerCase() === cleaned.toLowerCase())
+  if (exact) return exact
+  const preferred2K = allowed.find((v) => v.toLowerCase() === '2k')
+  return preferred2K || allowed[0]
+}
+
 function clampModelConfigForViewerCapabilities(
   config: WorkflowModelConfig,
   platformConfig: ReturnType<typeof getPlatformServiceConfigResponse>,
@@ -2674,11 +2698,13 @@ function clampModelConfigForViewerCapabilities(
 ): WorkflowModelConfig {
   const runtimeImageKey = resolveRuntimeModelKeyForViewer(platformConfig, config.imageModelKey, 'image', viewer)
   const runtimeVideoKey = resolveRuntimeModelKeyForViewer(platformConfig, config.videoModelKey, 'video', viewer)
+  const imageCaps = resolveBuiltinCapabilitiesByModelKey('image', runtimeImageKey)
   const videoCaps = resolveBuiltinCapabilitiesByModelKey('video', runtimeVideoKey)
   const videoSurfaceFlags = resolveVideoModelSurfaceFlags(runtimeVideoKey)
   return {
     ...config,
     imageAspectRatio: clampImageAspectRatioForModel(runtimeImageKey, config.imageAspectRatio),
+    imageResolution: clampImageResolutionForModel(runtimeImageKey, config.imageResolution, imageCaps),
     videoAspectRatio: clampVideoAspectRatioForModel(runtimeVideoKey, config.videoAspectRatio, videoCaps, videoSurfaceFlags),
     videoResolution: clampVideoResolutionForModel(runtimeVideoKey, config.videoResolution),
     videoDurationSeconds: clampVideoDurationForCapabilities(videoCaps, config.videoDurationSeconds),

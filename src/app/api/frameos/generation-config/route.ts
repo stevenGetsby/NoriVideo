@@ -72,12 +72,12 @@ export const GET = apiHandler(async (request: NextRequest) => {
       })
       const { runtimeModelKey, ...publicAvailability } = availability
       const resolvedModelKey = model.runtimeModelKey || runtimeModelKey || model.modelKey
-      const capabilities = resolveBuiltinCapabilitiesByModelKey(type, resolvedModelKey)
+      const capabilities = resolveBuiltinCapabilitiesByModelKey(type, resolvedModelKey, viewer)
       const capabilityOptions = getCapabilityOptionFields(type, capabilities)
       const videoFlags = type === 'video'
         ? resolveVideoModelSurfaceFlags(resolvedModelKey)
         : null
-      const modelOptions = type === 'image' && isBopbopGptImageModelKey(resolvedModelKey)
+      const baseModelOptions = type === 'image' && isBopbopGptImageModelKey(resolvedModelKey)
         ? {
             ...capabilityOptions,
             aspectRatio: [...canvasImageAspectRatioOptions(resolvedModelKey)],
@@ -92,6 +92,14 @@ export const GET = apiHandler(async (request: NextRequest) => {
               )],
             }
           : capabilityOptions
+      const modelOptions = (type === 'image' || type === 'video')
+        && capabilities?.[type]
+        && !Object.hasOwn(baseModelOptions, 'resolution')
+        ? {
+            ...baseModelOptions,
+            resolution: [],
+          }
+        : baseModelOptions
       let unitPriceCny: number | null | undefined
       if (type === 'image') {
         try {

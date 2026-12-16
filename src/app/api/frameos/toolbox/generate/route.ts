@@ -695,7 +695,7 @@ async function executeToolboxGeneration(
   modelKey = viewerAccess.modelKey
   const selection = await resolveModelSelection(session.user.id, modelKey, type, viewer)
   const actualModelKey = selection.modelKey
-  const capabilities = resolveBuiltinCapabilitiesByModelKey(type, actualModelKey)
+  const capabilities = resolveBuiltinCapabilitiesByModelKey(type, actualModelKey, viewer)
   const videoSurfaceFlags = type === 'video' ? resolveVideoModelSurfaceFlags(actualModelKey) : null
   const videoReferenceSyntax = type === 'video' ? resolveVideoReferenceSyntax(actualModelKey) : null
   const isBopbopTarget = isBopbopModelKey(actualModelKey)
@@ -810,11 +810,22 @@ async function executeToolboxGeneration(
 
   const capabilityFields = getCapabilityOptionFields(type, capabilities)
   const rawOptions = { ...record(body.options) }
-  // Older canvases always send a resolution, including when TGG chooses it.
-  // Remove the synthetic value before validation, pricing, and queueing.
+  // Older canvases always send a resolution, including when TGG or a resolution-less
+  // image model (e.g. OpenLux GPT Image) owns output dimensions. Remove stale canvas
+  // resolution before validation, pricing, and queueing while keeping direct non-canvas
+  // contract checks strict.
   if (type === 'video' && selection.provider?.split(':')[0] === 'tgg'
     && capabilities?.video && !Object.hasOwn(capabilityFields, 'resolution')) {
     delete rawOptions.resolution
+  }
+  if (type === 'image' && capabilities?.image && !Object.hasOwn(capabilityFields, 'resolution')) {
+    if (canvasId) {
+      delete rawOptions.resolution
+    } else if (cleanText(rawOptions.resolution)) {
+      throw new ApiError('INVALID_PARAMS', {
+        message: `当前模型不支持 options.resolution=${cleanText(rawOptions.resolution)}。`,
+      })
+    }
   }
   let superresolveTarget: CanvasVideoSuperresolveTarget | null = null
   if (type === 'video' && rawOptions.superresolveTarget !== undefined) {

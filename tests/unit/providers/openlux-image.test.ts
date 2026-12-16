@@ -49,6 +49,8 @@ function imageResponse(): Response {
 describe('OpenLux catalog registration', () => {
   it('registers every model returned by the provider discovery probe', () => {
     expect(listOpenLuxCatalogModels('image').map((model) => model.modelId)).toEqual([
+      'gpt-image-2',
+      'gpt-image-2-c',
       'gpt-image-2.5-flare',
       'gpt-image-2.5-sunburst',
       'gpt-image-2.5-flare-c',
@@ -69,6 +71,7 @@ describe('OpenLux catalog registration', () => {
   it('only exposes models that have a verified deterministic per-image price', () => {
     const selectable = listOpenLuxSelectableModels('image')
     expect(selectable.map((model) => model.modelId)).toEqual([
+      'gpt-image-2-c',
       'gpt-image-2.5-flare',
       'gpt-image-2.5-sunburst',
       'gpt-image-2.5-flare-c',
@@ -79,7 +82,7 @@ describe('OpenLux catalog registration', () => {
     for (const model of selectable) {
       expect(findBuiltinPricingCatalogEntry('image', 'openlux', model.modelId)?.pricing.mode).toBe('flat')
     }
-    expect(listOpenLuxSelectableModels('image').some((model) => ['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'].includes(model.modelId))).toBe(false)
+    expect(listOpenLuxSelectableModels('image').some((model) => ['gpt-image-2', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'].includes(model.modelId))).toBe(false)
   })
 
   it('publishes verified reference and inpaint capabilities for every discovered model', () => {
@@ -88,7 +91,7 @@ describe('OpenLux catalog registration', () => {
       expect(capabilities?.image?.supportsInpaint).toBe(true)
       expect(capabilities?.image?.inputSchema?.image).toEqual({ min: 0, max: 16 })
       expect(capabilities?.image?.inputSchema?.requiredFields).toContain('prompt')
-      expect(capabilities?.image?.resolutionOptions).toContain('1024x1024')
+      expect(capabilities?.image?.resolutionOptions).toBeUndefined()
     }
   })
 
@@ -129,6 +132,21 @@ describe('OpenLux image adapter', () => {
       format: 'jpeg',
       response_format: 'url',
     })
+
+    // OpenLux GPT Image models have no resolution tier parameter; stale options.resolution
+    // must never override aspectRatio -> size or trigger OPENLUX_IMAGE_SIZE_UNSUPPORTED.
+    const fieldsWithStaleResolution = buildOpenLuxImageFields({
+      prompt: 'portrait shot',
+      options: { aspectRatio: '9:16', resolution: '2K', quality: 'high', n: 1 },
+    })
+    expect(fieldsWithStaleResolution).toEqual({
+      prompt: 'portrait shot',
+      n: 1,
+      size: '2160x3840',
+      quality: 'high',
+      response_format: 'url',
+    })
+    expect(fieldsWithStaleResolution).not.toHaveProperty('resolution')
 
     expect(buildOpenLuxImageFields({
       prompt: 'a sky',

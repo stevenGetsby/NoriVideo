@@ -8,7 +8,7 @@ import {
   type UnifiedModelType,
 } from '@/lib/model-config-contract'
 import { findBuiltinCapabilities, findBuiltinCapabilityCatalogEntry } from '@/lib/model-capabilities/catalog'
-import { resolveRuntimeModelKey } from '@/lib/nori-model-catalog'
+import { resolveRuntimeModelKey, type NoriModelRouteViewer } from '@/lib/nori-model-catalog'
 
 export type CapabilitySelectionValidationCode =
   | 'CAPABILITY_SELECTION_INVALID'
@@ -301,6 +301,22 @@ function pickDefaultCapabilityOption(
   return options[0]
 }
 
+function pruneStoredSelectionsForCapabilities(
+  stored: Record<string, CapabilityValue> | undefined,
+  optionFields: Record<string, readonly CapabilityOptionValue[]>,
+): Record<string, CapabilityValue> | undefined {
+  if (!stored) return undefined
+  const pruned: Record<string, CapabilityValue> = {}
+  for (const [field, value] of Object.entries(stored)) {
+    const allowedValues = optionFields[field]
+    if (!allowedValues) continue
+    if (isCapabilityOptionAllowed(field, allowedValues, value)) {
+      pruned[field] = value
+    }
+  }
+  return pruned
+}
+
 export function resolveGenerationOptionsForModel(input: {
   modelType: UnifiedModelType
   modelKey: string
@@ -310,16 +326,20 @@ export function resolveGenerationOptionsForModel(input: {
   runtimeSelections?: Record<string, CapabilityValue>
   requireAllFields?: boolean
 }): { options: Record<string, CapabilityValue>; issues: CapabilitySelectionValidationIssue[] } {
-  const defaults = pickSelectionForModel(input.capabilityDefaults, input.modelKey)
-  const overrides = pickSelectionForModel(input.capabilityOverrides, input.modelKey)
+  const rawDefaults = pickSelectionForModel(input.capabilityDefaults, input.modelKey)
+  const rawOverrides = pickSelectionForModel(input.capabilityOverrides, input.modelKey)
   const runtime = input.runtimeSelections
-
-  const selection = mergeSelectionRecords(defaults, overrides, runtime)
 
   // Custom model not in built-in catalog: skip validation, pass through selections directly
   if (input.capabilities === undefined) {
+    const selection = mergeSelectionRecords(rawDefaults, rawOverrides, runtime)
     return { options: { ...selection }, issues: [] }
   }
+
+  const catalogOptionFields = getCapabilityOptionFields(input.modelType, input.capabilities)
+  const defaults = pruneStoredSelectionsForCapabilities(rawDefaults, catalogOptionFields)
+  const overrides = pruneStoredSelectionsForCapabilities(rawOverrides, catalogOptionFields)
+  const selection = mergeSelectionRecords(defaults, overrides, runtime)
 
   // 对有能力选项的模型做一次预检，捕获「必填字段缺失」场景
   const precheckIssues = validateCapabilitySelectionForModel({
@@ -419,7 +439,11 @@ export function resolveGenerationOptionsForModel(input: {
   return { options, issues: [] }
 }
 
-export function resolveBuiltinModelContext(modelType: UnifiedModelType, modelKey: string): CapabilityModelContext | null {
+export function resolveBuiltinModelContext(
+  modelType: UnifiedModelType,
+  modelKey: string,
+  viewer?: NoriModelRouteViewer | null,
+): CapabilityModelContext | null {
   const direct = parseModelKeyStrict(modelKey)
   const directEntry = direct
     ? findBuiltinCapabilityCatalogEntry(modelType, direct.provider, direct.modelId)
@@ -430,7 +454,7 @@ export function resolveBuiltinModelContext(modelType: UnifiedModelType, modelKey
       capabilities: directEntry.capabilities,
     }
   }
-  const parsed = parseModelKeyStrict(resolveRuntimeModelKey(modelKey) || modelKey)
+  const parsed = parseModelKeyStrict(resolveRuntimeModelKey(modelKey, viewer) || modelKey)
   if (!parsed) return null
   const entry = findBuiltinCapabilityCatalogEntry(modelType, parsed.provider, parsed.modelId)
   if (!entry) return null
@@ -443,13 +467,14 @@ export function resolveBuiltinModelContext(modelType: UnifiedModelType, modelKey
 export function resolveBuiltinCapabilitiesByModelKey(
   modelType: UnifiedModelType,
   modelKey: string,
+  viewer?: NoriModelRouteViewer | null,
 ): ModelCapabilities | undefined {
   const direct = parseModelKeyStrict(modelKey)
   if (direct) {
     const directCapabilities = findBuiltinCapabilities(modelType, direct.provider, direct.modelId)
     if (directCapabilities) return directCapabilities
   }
-  const parsed = parseModelKeyStrict(resolveRuntimeModelKey(modelKey) || modelKey)
+  const parsed = parseModelKeyStrict(resolveRuntimeModelKey(modelKey, viewer) || modelKey)
   if (!parsed) return undefined
   return findBuiltinCapabilities(modelType, parsed.provider, parsed.modelId)
 }

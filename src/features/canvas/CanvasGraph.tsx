@@ -2211,8 +2211,12 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
       if (request.superresolveTarget) generationParameters.superresolveTarget = request.superresolveTarget
       else delete generationParameters.superresolveTarget
     }
+    const baseTargetGeneration = { ...(target.data.generation || {}) }
+    if ((request.type === 'image' || request.type === 'video') && !request.resolution) {
+      delete baseTargetGeneration.resolution
+    }
     const generation = {
-      ...(target.data.generation || {}),
+      ...baseTargetGeneration,
       modelKey: request.modelKey,
       modelLabel: request.modelLabel,
       referenceNodeIds,
@@ -2220,7 +2224,7 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
       referenceMentionNames: request.referenceMentionNames,
       inputMode: request.inputMode,
       aspectRatio: request.aspectRatio,
-      resolution: request.resolution,
+      ...(request.resolution ? { resolution: request.resolution } : {}),
       ...(request.type === 'image' ? { quality: request.quality } : {}),
       duration: request.duration,
       generateAudio: request.generateAudio,
@@ -2335,7 +2339,7 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
             referenceMaterialIds,
             inputMode: request.inputMode,
             aspectRatio: request.aspectRatio,
-            resolution: request.resolution,
+            ...(request.resolution ? { resolution: request.resolution } : {}),
             quality: request.quality,
           }),
         })

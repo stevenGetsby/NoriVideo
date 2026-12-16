@@ -158,7 +158,7 @@ export function buildOpenLuxImageFields(input: {
   }
 
   const options = input.options || {}
-  const sizeInput = readString(options.size) || readString(options.resolution)
+  const sizeInput = readString(options.size)
   const aspectRatio = readString(options.aspectRatio)
   const resolvedSize = sizeInput
     ? resolveSize(sizeInput)

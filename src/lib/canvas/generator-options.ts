@@ -87,6 +87,10 @@ export function isBopbopGptImageModelKey(value: unknown): boolean {
   return modelKey === 'bopbop::gpt-image-2.5' || modelKey === 'bopbop::gpt-image-2.5-sunburst'
 }
 
+export function isOpenLuxImageModelKey(value: unknown): boolean {
+  return normalizeModelKeyText(value).startsWith('openlux::gpt-image-')
+}
+
 export function isBopbopSeedanceVideoModelKey(value: unknown): boolean {
   return normalizeModelKeyText(value).startsWith('bopbop::seedance')
 }
@@ -257,7 +261,7 @@ export function canvasVideoAspectRatioOptions(
 
 export type CanvasImageGenerationOptions = {
   aspectRatio: CanvasImageGenerationAspectRatio
-  resolution: CanvasImageResolution
+  resolution?: CanvasImageResolution | string
   quality: CanvasImageQuality
 }
 
@@ -346,7 +350,12 @@ export function canvasPanoramaEditorAspectRatio(value: unknown): typeof CANVAS_P
 
 export function normalizeCanvasImageGenerationOptions(
   value: unknown,
-  settings: { allowPanorama?: boolean; modelKey?: string; allowedAspectRatios?: readonly string[] } = {},
+  settings: {
+    allowPanorama?: boolean
+    modelKey?: string
+    allowedAspectRatios?: readonly string[]
+    allowedResolutions?: readonly string[]
+  } = {},
 ): CanvasImageGenerationOptions {
   const options = record(value)
   const baseAspectRatios = settings.allowedAspectRatios?.length
@@ -366,10 +375,43 @@ export function normalizeCanvasImageGenerationOptions(
     fallback: fallbackAspectRatio,
     label: '图片比例',
   })
+  const aspectRatio = selectedAspectRatio === CANVAS_LEGACY_PANORAMA_ASPECT_RATIO
+    ? CANVAS_PANORAMA_ASPECT_RATIO
+    : selectedAspectRatio
+  const quality = choice({
+    value: options.quality,
+    values: CANVAS_IMAGE_QUALITIES,
+    fallback: 'high',
+    label: '图片质量',
+    caseInsensitive: true,
+  })
+  const effectiveAllowedResolutions = Array.isArray(settings.allowedResolutions)
+    ? settings.allowedResolutions
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => item.trim())
+        .filter(Boolean)
+    : isOpenLuxImageModelKey(settings.modelKey)
+      ? []
+      : null
+  if (effectiveAllowedResolutions !== null) {
+    if (effectiveAllowedResolutions.length === 0) {
+      return { aspectRatio, quality }
+    }
+    const fallbackResolution = resolveSupportedResolution('', '2K', effectiveAllowedResolutions)
+    return {
+      aspectRatio,
+      resolution: choice({
+        value: options.resolution,
+        values: effectiveAllowedResolutions,
+        fallback: fallbackResolution,
+        label: '图片分辨率',
+        caseInsensitive: true,
+      }),
+      quality,
+    }
+  }
   return {
-    aspectRatio: selectedAspectRatio === CANVAS_LEGACY_PANORAMA_ASPECT_RATIO
-      ? CANVAS_PANORAMA_ASPECT_RATIO
-      : selectedAspectRatio,
+    aspectRatio,
     resolution: choice({
       value: options.resolution,
       values: CANVAS_IMAGE_RESOLUTIONS,
@@ -377,13 +419,7 @@ export function normalizeCanvasImageGenerationOptions(
       label: '图片分辨率',
       caseInsensitive: true,
     }),
-    quality: choice({
-      value: options.quality,
-      values: CANVAS_IMAGE_QUALITIES,
-      fallback: 'high',
-      label: '图片质量',
-      caseInsensitive: true,
-    }),
+    quality,
   }
 }
 

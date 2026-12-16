@@ -57,6 +57,7 @@ import {
 import {
   isBopbopModelKey,
   isBopbopSeedanceVideoModelKey,
+  isOpenLuxImageModelKey,
   resolveVideoModelSurfaceFlags,
 } from '@/lib/canvas/generator-options'
 import {
@@ -624,7 +625,7 @@ export function resolveImageGenerationOptionsForCapabilities(params: {
     } else {
       resolvedResolution = allowedResolutions[0]
     }
-  } else if (preferred && preferred !== 'auto') {
+  } else if (preferred && preferred !== 'auto' && !params.capabilities?.image && !isOpenLuxImageModelKey(params.modelKey)) {
     resolvedResolution = preferred
   }
 

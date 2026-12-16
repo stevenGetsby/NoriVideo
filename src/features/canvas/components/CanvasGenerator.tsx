@@ -759,7 +759,13 @@ export const CanvasGenerator = memo(function CanvasGenerator({
     () => [...canvasMentionAssets, ...libraryMaterials],
     [canvasMentionAssets, libraryMaterials],
   )
+  const selectedImageModel = type === 'image' ? config?.imageModels?.find((model) => model.modelKey === modelKey) : undefined
   const selectedVideoModel = type === 'video' ? config?.videoModels?.find((model) => model.modelKey === modelKey) : undefined
+  const selectedMediaModel = type === 'image' ? selectedImageModel : type === 'video' ? selectedVideoModel : undefined
+  const mediaModelOrFallback = useMemo(
+    () => selectedMediaModel || (modelKey ? { modelKey, name: modelKey, provider: '', options: {} } : undefined),
+    [modelKey, selectedMediaModel],
+  )
   const soundPolicy = type === 'video' ? selectedVideoModel?.soundPolicy ?? videoSoundPolicy(selectedVideoModel?.runtimeModelKey || modelKey) : null
   const providerControlsSound = !!soundPolicy
   const effectiveGenerateAudio = type === 'video'
@@ -889,14 +895,39 @@ export const CanvasGenerator = memo(function CanvasGenerator({
 
   useEffect(() => { onDraftChangeRef.current = onDraftChange }, [onDraftChange])
 
-  const usesProviderDefaultResolution = usesCanvasProviderDefaultResolution(type, selectedVideoModel)
-  const selectedResolution = canvasProviderResolution(type, resolution, selectedVideoModel)
+  const usesProviderDefaultResolution = usesCanvasProviderDefaultResolution(type, mediaModelOrFallback)
+  const modelResolutions = useMemo(() => modelOptions(selectedMediaModel, 'resolution'), [selectedMediaModel])
+  const surfaceResolutions = useMemo<readonly string[]>(
+    () => type === 'image' ? CANVAS_IMAGE_RESOLUTIONS : type === 'video' ? CANVAS_VIDEO_RESOLUTIONS : [],
+    [type],
+  )
+  const supportedResolutions = useMemo(() => {
+    if (usesProviderDefaultResolution) return []
+    if (modelResolutions.length === 0) return [...surfaceResolutions]
+    const lowerModelResolutions = new Set(modelResolutions.map((item) => item.toLowerCase()))
+    const matched = surfaceResolutions.filter((value) => lowerModelResolutions.has(value.toLowerCase()))
+    return matched.length > 0 ? matched : modelResolutions
+  }, [modelResolutions, surfaceResolutions, usesProviderDefaultResolution])
+  const selectedResolution = useMemo(() => {
+    if (usesProviderDefaultResolution) return ''
+    if (type === 'video' && superresolveTarget) {
+      return CANVAS_VIDEO_SUPERRESOLVE_TARGETS.find((target) => target === resolution.toLowerCase()) || '720p'
+    }
+    if ((type === 'image' || type === 'video') && selectedMediaModel && supportedResolutions.length > 0) {
+      return resolveSupportedResolution(
+        resolution,
+        type === 'video' ? config?.defaults.resolution || '' : type === 'image' ? '2K' : '',
+        supportedResolutions,
+      )
+    }
+    return canvasProviderResolution(type, resolution, mediaModelOrFallback)
+  }, [config?.defaults.resolution, mediaModelOrFallback, resolution, selectedMediaModel, superresolveTarget, supportedResolutions, type, usesProviderDefaultResolution])
   const quotable = (type === 'image' || type === 'video' || type === 'audio') && Boolean(modelKey)
   const quoteKey = useMemo(() => buildQuoteParams({
-    type, modelKey, count, storyboard, resolution: type === 'video' ? selectedResolution : resolution,
-    quality, duration, inputMode, providerControlsSound, generateAudio: effectiveGenerateAudio, superresolveTarget: superresolveTarget ?? undefined,
+    type, modelKey, count, storyboard, resolution: selectedResolution,
+    quality, duration, inputMode, providerControlsSound, generateAudio: effectiveGenerateAudio, superresolveTarget: type === 'video' ? (superresolveTarget ?? undefined) : undefined,
     referenceNodeIds, audioMode, prompt,
-  }, referenceNodes).toString(), [providerControlsSound, audioMode, count, duration, effectiveGenerateAudio, inputMode, modelKey, prompt, quality, referenceNodeIds, referenceNodes, resolution, selectedResolution, storyboard, superresolveTarget, type])
+  }, referenceNodes).toString(), [providerControlsSound, audioMode, count, duration, effectiveGenerateAudio, inputMode, modelKey, prompt, quality, referenceNodeIds, referenceNodes, selectedResolution, storyboard, superresolveTarget, type])
 
   useEffect(() => {
     if (!quoteKey) {
@@ -1098,6 +1129,18 @@ export const CanvasGenerator = memo(function CanvasGenerator({
     () => canvasVideoAspectRatioOptions(effectiveRawModelKey, inputMode, supportsAdaptiveAspectRatio),
     [effectiveRawModelKey, inputMode, supportsAdaptiveAspectRatio],
   )
+  const selectedAspectRatio = useMemo(() => {
+    if (type === 'image') {
+      if (isPanorama) return CANVAS_PANORAMA_ASPECT_RATIO
+      if (selectedImageModel && imageAspectRatios.length > 0 && !imageAspectRatios.includes(aspectRatio as (typeof imageAspectRatios)[number])) {
+        return imageAspectRatios.includes('16:9') ? '16:9' : imageAspectRatios[0] || '16:9'
+      }
+    }
+    if (type === 'video' && selectedVideoModel && videoAspectRatios.length > 0 && !videoAspectRatios.includes(aspectRatio as (typeof videoAspectRatios)[number])) {
+      return videoAspectRatios[0] || '16:9'
+    }
+    return aspectRatio
+  }, [aspectRatio, imageAspectRatios, isPanorama, selectedImageModel, selectedVideoModel, type, videoAspectRatios])
 
   useEffect(() => {
     if (type !== 'video' || loadingConfig || !currentModel) return
@@ -1157,17 +1200,6 @@ export const CanvasGenerator = memo(function CanvasGenerator({
 
 
   const imageEditModelUnavailable = isImageEdit && currentModel?.raw?.supportsInpaint !== true
-  const modelResolutions = useMemo(() => modelOptions(currentModel?.raw || undefined, 'resolution'), [currentModel?.raw])
-  const surfaceResolutions = useMemo<readonly string[]>(
-    () => type === 'image' ? CANVAS_IMAGE_RESOLUTIONS : type === 'video' ? CANVAS_VIDEO_RESOLUTIONS : [],
-    [type],
-  )
-  const supportedResolutions = useMemo(
-    () => usesProviderDefaultResolution ? [] : modelResolutions.length > 0
-      ? surfaceResolutions.filter((value) => modelResolutions.includes(value))
-      : [...surfaceResolutions],
-    [modelResolutions, surfaceResolutions, usesProviderDefaultResolution],
-  )
   const durations = useMemo(() => modelOptions(currentModel?.raw || undefined, 'duration').map(Number).filter(Number.isFinite), [currentModel?.raw])
   const fpsOptions = useMemo(() => modelOptions(currentModel?.raw || undefined, 'fps').map(Number).filter((value) => Number.isInteger(value) && value > 0), [currentModel?.raw])
   const videoDurationOptions = useMemo(() => {
@@ -1450,6 +1482,8 @@ export const CanvasGenerator = memo(function CanvasGenerator({
         type === 'video' ? config?.defaults.resolution || '' : type === 'image' ? '2K' : '',
         supportedResolutions,
       ))
+    } else if (usesProviderDefaultResolution) {
+      setResolution((current) => current ? '' : current)
     }
     if (type === 'video' && videoDurationOptions.length > 0) setDuration((current) => videoDurationOptions.includes(current) ? current : videoDurationOptions[0])
     if (type === 'video') setFps((current) => fpsOptions.length > 0 ? current !== null && fpsOptions.includes(current) ? current : fpsOptions[0] : null)
@@ -1474,7 +1508,7 @@ export const CanvasGenerator = memo(function CanvasGenerator({
         setOmniReferenceTaskType('auto')
       }
     }
-  }, [config?.defaults.resolution, currentModel, fpsOptions, imageAspectRatios, inputMode, isPanorama, omniReferenceTaskType, supportedOmniTaskModes, supportedResolutions, supportsImageToVideo, type, videoAspectRatios, videoDurationOptions])
+  }, [config?.defaults.resolution, currentModel, fpsOptions, imageAspectRatios, inputMode, isPanorama, omniReferenceTaskType, supportedOmniTaskModes, supportedResolutions, supportsImageToVideo, type, usesProviderDefaultResolution, videoAspectRatios, videoDurationOptions])
 
   useEffect(() => {
     if (type !== 'video' || inputMode === 'text') return
@@ -1520,7 +1554,7 @@ export const CanvasGenerator = memo(function CanvasGenerator({
       referenceSummary: selectedReferenceSummaries,
       referenceMentionSelections: mentionSelections,
       pausedReferenceNodeIds: pausedReferenceIds,
-      aspectRatio,
+      aspectRatio: selectedAspectRatio,
       resolution: selectedResolution,
       ...(type === 'image' ? { quality } : {}),
       duration,
@@ -1536,7 +1570,7 @@ export const CanvasGenerator = memo(function CanvasGenerator({
             ? videoGenerationParameters(node.data.generation?.parameters, fps, superresolveTarget,providerControlsSound)
             : undefined,
     },
-  }), [providerControlsSound, aspectRatio, audioMode, audioVoice, count, currentModel?.label, currentModel?.raw?.inputSchema, duration, effectiveGenerateAudio, fps, inputMode, mentionSelections, model3dGenerateTexture, model3dPose, model3dTopology, modelKey, node.data.generation?.parameters, node.data.processType, omniReferenceTaskType, pausedReferenceIds, prompt, quality, referenceNodeIds, selectedResolution, selectedReferenceSummaries, settingsEditedAt, storyboard, superresolveTarget, type])
+  }), [providerControlsSound, audioMode, audioVoice, count, currentModel?.label, currentModel?.raw?.inputSchema, duration, effectiveGenerateAudio, fps, inputMode, mentionSelections, model3dGenerateTexture, model3dPose, model3dTopology, modelKey, node.data.generation?.parameters, node.data.processType, omniReferenceTaskType, pausedReferenceIds, prompt, quality, referenceNodeIds, selectedAspectRatio, selectedResolution, selectedReferenceSummaries, settingsEditedAt, storyboard, superresolveTarget, type])
 
   const draftPatchRef = useRef(draftPatch)
   draftPatchRef.current = draftPatch
@@ -2086,11 +2120,11 @@ export const CanvasGenerator = memo(function CanvasGenerator({
         quotedCostPoints: quote?.points ?? null,
         voice: audioVoice,
         inputMode,
-        aspectRatio,
+        aspectRatio: selectedAspectRatio,
         resolution: selectedResolution,
         quality,
         duration,
-        ...(fps !== null ? { fps } : {}),
+        ...(type === 'video' && fps !== null ? { fps } : {}),
         generateAudio: effectiveGenerateAudio,
       })
       const mediaErrors = referenceErrors(submitReferenceNodeIds, true, createdReferences)
@@ -2144,12 +2178,12 @@ export const CanvasGenerator = memo(function CanvasGenerator({
           referenceSummary: submitReferenceSummaries,
           ...(referenceMentionNames ? { referenceMentionNames } : {}),
           inputMode,
-          aspectRatio,
+          aspectRatio: selectedAspectRatio,
           resolution: selectedResolution,
           quality,
           duration,
-          ...(fps !== null ? { fps } : {}),
-          ...(superresolveTarget ? { superresolveTarget } : {}),
+          ...(type === 'video' && fps !== null ? { fps } : {}),
+          ...(type === 'video' && superresolveTarget ? { superresolveTarget } : {}),
           generateAudio: currentModel?.raw?.supportGenerateAudio === true ? generateAudio : false,
           count,
           storyboard,
@@ -2325,9 +2359,14 @@ export const CanvasGenerator = memo(function CanvasGenerator({
     : '当前模型不支持'
   const quotePoints = quote ? quote.points.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) : ''
   const parameterSummary = type === 'image'
-    ? `${aspectRatio} · ${resolution || '默认'} · ${qualityLabel} · ${storyboard ? normalizeStoryboardCount(count) : count}${storyboard ? '镜' : '张'}`
+    ? [
+        selectedAspectRatio,
+        selectedResolution || null,
+        qualityLabel,
+        `${storyboard ? normalizeStoryboardCount(count) : count}${storyboard ? '镜' : '张'}`,
+      ].filter(Boolean).join(' · ')
     : type === 'video'
-      ? `${isOmniVideoEditMode ? '自适应(编辑)' : aspectRatio === 'adaptive' ? '自适应' : aspectRatio} · ${superresolveTarget ? superresolveParameterSummary : resolutionLabel(selectedResolution || '默认')} · ${isOmniVideoEditMode ? '跟随原时长' : `${duration}s`}${fps !== null ? ` · ${fps}FPS` : ''}`
+      ? `${isOmniVideoEditMode ? '自适应(编辑)' : selectedAspectRatio === 'adaptive' ? '自适应' : selectedAspectRatio} · ${superresolveTarget ? superresolveParameterSummary : resolutionLabel(selectedResolution || '默认')} · ${isOmniVideoEditMode ? '跟随原时长' : `${duration}s`}${fps !== null ? ` · ${fps}FPS` : ''}`
       : ''
   const submitDisabled = !generationAllowed || submitting || Boolean(superresolveResolutionError) || availableModels.length === 0 || currentModel?.raw?.available === false || imageEditModelUnavailable || (type === 'audio' && audioMode === 'tts' && !audioVoice)
   const slot = commandSlot?.id === node.id && !fullscreen ? commandSlot.element : null
@@ -2479,7 +2518,7 @@ export const CanvasGenerator = memo(function CanvasGenerator({
           }}>
           <header><div><h2 id={referenceDialogTitleId}>{editorView === 'payload' ? '传参预览' : '管理引用'}</h2><small>{editorView === 'payload' ? '当前已选引用与生成参数' : '调整本次使用的素材'}</small></div><button type="button" onClick={() => editorDialogRef.current?.close()}>{editorView === 'payload' ? '关闭' : '完成'}</button></header>
           {editorView === 'payload' ? <div className="canvas-editor-payload">
-            <dl className="canvas-editor-payload-model"><div><dt>模型</dt><dd>{currentModel?.label || modelKey || '未选择'}</dd></div><div><dt>画面参数</dt><dd>{[isOmniVideoEditMode ? '自适应（跟随参考视频）' : aspectRatio, selectedResolution, type === 'video' ? (isOmniVideoEditMode ? '跟随原时长（4–30s）' : duration + ' 秒') : null].filter(Boolean).join(' · ')}</dd></div>{showOmniReferenceTaskSelector ? <div><dt>参考视频模式</dt><dd>{OMNI_REFERENCE_TASK_MODES.find((mode) => mode.value === omniReferenceTaskType)?.label || '自动'}</dd></div> : null}</dl>
+            <dl className="canvas-editor-payload-model"><div><dt>模型</dt><dd>{currentModel?.label || modelKey || '未选择'}</dd></div><div><dt>画面参数</dt><dd>{[isOmniVideoEditMode ? '自适应（跟随参考视频）' : selectedAspectRatio, selectedResolution || null, type === 'video' ? (isOmniVideoEditMode ? '跟随原时长（4–30s）' : duration + ' 秒') : null].filter(Boolean).join(' · ')}</dd></div>{showOmniReferenceTaskSelector ? <div><dt>参考视频模式</dt><dd>{OMNI_REFERENCE_TASK_MODES.find((mode) => mode.value === omniReferenceTaskType)?.label || '自动'}</dd></div> : null}</dl>
             {type === 'video' && <><h3>视频提示词 · 前置、正文、全局风格</h3><pre className="lm-video-payload">{videoText.preview || '暂无提示词'}</pre></>}
             {type==='video' && <><h3>音频参考预览 · {voicePlan.audio.length} 条</h3>{voicePanel}<small>预计音频字段 · 使用素材 ID 代替临时地址</small><pre className="lm-video-payload">{JSON.stringify({voiceDetachedMaterialIds:voicePlan.detached,...voiceFields},null,2)}</pre><small>根据当前引用计算，继承音色及提交时新增的素材由服务器解析。</small></>}
             <h3>参考素材 · {referenceNodeIds.length} 项</h3>
@@ -2709,7 +2748,7 @@ export const CanvasGenerator = memo(function CanvasGenerator({
                   const thumbnail = aspectRatioThumbnail(value)
                   const locked = isPanorama || (type === 'video' && videoAspectRatios.length === 1)
                   return (
-                    <button type="button" key={value} className={`nori-canvas-parameter-aspect${aspectRatio === value ? ' is-active' : ''}`} aria-pressed={aspectRatio === value} disabled={locked && aspectRatio !== value} onClick={() => setAspectRatio(changeGenerationSetting(value))}>
+                    <button type="button" key={value} className={`nori-canvas-parameter-aspect${selectedAspectRatio === value ? ' is-active' : ''}`} aria-pressed={selectedAspectRatio === value} disabled={locked && selectedAspectRatio !== value} onClick={() => setAspectRatio(changeGenerationSetting(value))}>
                       <span className="nori-canvas-parameter-aspect-frame" aria-hidden="true"><i style={{ width: thumbnail.width, height: thumbnail.height }} /></span>
                       <small>{value === 'adaptive' ? '自适应' : value}</small>
                     </button>
@@ -2717,20 +2756,23 @@ export const CanvasGenerator = memo(function CanvasGenerator({
                 })}
               </div>
             </div>
-            {!usesProviderDefaultResolution || superresolveTarget ? <div className={`nori-canvas-parameter-field${type === 'image' ? '' : ' is-full'}`}>
+            {(!usesProviderDefaultResolution && supportedResolutions.length > 0) || (type === 'video' && Boolean(superresolveTarget)) ? <div className={`nori-canvas-parameter-field${type === 'image' ? '' : ' is-full'}`}>
               <span className="nori-canvas-parameter-label" id="nori-canvas-parameter-resolution-label">{type === 'image' ? '图片分辨率' : superresolveTarget ? '输出分辨率' : '视频分辨率'}</span>
               <div className="nori-canvas-parameter-segments" role="group" aria-labelledby="nori-canvas-parameter-resolution-label">
-                {(superresolveTarget ? CANVAS_VIDEO_SUPERRESOLVE_TARGETS : supportedResolutions).map((value) => (
-                  <button type="button" key={value} className={(superresolveTarget || resolution) === value ? 'is-active' : ''} aria-pressed={(superresolveTarget || resolution) === value} onClick={() => {
-                    if (superresolveTarget) setSuperresolveTarget(changeGenerationSetting(value as CanvasVideoSuperresolveTarget))
-                    else setResolution(changeGenerationSetting(value))
-                  }}>{type === 'video' ? resolutionLabel(value) : value}</button>
-                ))}
+                {((type === 'video' && superresolveTarget) ? CANVAS_VIDEO_SUPERRESOLVE_TARGETS : supportedResolutions).map((value) => {
+                  const activeValue = type === 'video' && superresolveTarget ? superresolveTarget : selectedResolution
+                  return (
+                    <button type="button" key={value} className={activeValue === value ? 'is-active' : ''} aria-pressed={activeValue === value} onClick={() => {
+                      if (type === 'video' && superresolveTarget) setSuperresolveTarget(changeGenerationSetting(value as CanvasVideoSuperresolveTarget))
+                      else setResolution(changeGenerationSetting(value))
+                    }}>{type === 'video' ? resolutionLabel(value) : value}</button>
+                  )
+                })}
               </div>
             </div> : null}
-            {superresolveTarget ? <p className="text-[12px] leading-5 text-[var(--fos-text-3)]">{superresolveResolutionError || <>模型按 {resolutionLabel(superresolveGenerationResolution!)} 生成并计费，完成后自动超分到 {resolutionLabel(superresolveTarget)}；本地超分不另收积分。</>}</p> : null}
+            {type === 'video' && superresolveTarget ? <p className="text-[12px] leading-5 text-[var(--fos-text-3)]">{superresolveResolutionError || <>模型按 {resolutionLabel(superresolveGenerationResolution!)} 生成并计费，完成后自动超分到 {resolutionLabel(superresolveTarget)}；本地超分不另收积分。</>}</p> : null}
             {type === 'image' ? (
-              <div className="nori-canvas-parameter-field">
+              <div className={`nori-canvas-parameter-field${usesProviderDefaultResolution || supportedResolutions.length === 0 ? ' is-full' : ''}`}>
                 <span className="nori-canvas-parameter-label" id="nori-canvas-parameter-count-label">{storyboard ? '分镜数量' : '生成数量'}</span>
                 <div className="nori-canvas-parameter-segments" role="group" aria-labelledby="nori-canvas-parameter-count-label">
                   {(storyboard ? STORYBOARD_COUNTS : [1, 2, 4]).map((value) => (
