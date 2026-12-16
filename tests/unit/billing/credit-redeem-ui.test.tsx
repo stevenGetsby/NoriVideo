@@ -294,19 +294,26 @@ describe('Credit Redemption UI, Fixed Invite Card, Admin Redemption Panel & Invi
       )
     })
 
+    const copyCodeBtn = Array.from(container.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === '复制码') as HTMLButtonElement
     await act(async () => {
-      ;(container.querySelector('[data-testid="fixed-copy-code-btn"]') as HTMLButtonElement).click()
+      copyCodeBtn.click()
     })
     expect(copyMock).toHaveBeenCalledWith('LMTEACHER1')
 
     await act(async () => {
       ;(container.querySelector('[data-testid="fixed-preset-24h"]') as HTMLButtonElement).click()
     })
-    await flushUi()
-    expect(patchCalls[0]).toEqual({ expiresInHours: 24 })
-
     await act(async () => {
-      ;(container.querySelector('[data-testid="fixed-toggle-status-btn"]') as HTMLButtonElement).click()
+      ;(container.querySelector('[data-testid="save-batch"]') as HTMLButtonElement).click()
+    })
+    await flushUi()
+    expect(patchCalls[0]).toEqual({ expiresInDays: 1 })
+
+    const toggleStatusBtn = Array.from(container.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === '停用此码') as HTMLButtonElement
+    await act(async () => {
+      toggleStatusBtn.click()
     })
     await flushUi()
     expect(patchCalls[1]).toEqual({ status: 'disabled' })

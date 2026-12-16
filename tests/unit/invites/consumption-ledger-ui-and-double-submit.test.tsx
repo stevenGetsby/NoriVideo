@@ -233,11 +233,15 @@ describe('Fixed Invite Portal double-submit prevention & Admin ledger + redempti
     })
     expect(copyMock).toHaveBeenCalledWith(expect.stringContaining('/zh/auth/signup?code=LMFIXED88'))
 
-    // Rapid double-click 7天 preset -> only 1 PATCH request sent
+    // Select 7天 preset and rapid double-click save-batch -> only 1 PATCH request sent
     const preset7dBtn = container.querySelector('[data-testid="fixed-preset-7d"]') as HTMLButtonElement
+    const saveBatchBtn = container.querySelector('[data-testid="save-batch"]') as HTMLButtonElement
     await act(async () => {
       preset7dBtn.click()
-      preset7dBtn.click()
+    })
+    await act(async () => {
+      saveBatchBtn.click()
+      saveBatchBtn.click()
     })
     expect(patchCallCount).toBe(1)
     expect(patchBodies[0]).toEqual({ expiresInDays: 7 })
@@ -456,9 +460,12 @@ describe('Fixed Invite Portal double-submit prevention & Admin ledger + redempti
 
     expect(container.querySelector('[data-testid="fixed-trial-duration-badge"]')?.textContent).toBe('单人永久有效')
 
-    // Click 24小时 single-user trial preset
+    // Select 24小时 (1 天) single-user trial preset and save batch
     await act(async () => {
       ;(container.querySelector('[data-testid="fixed-trial-preset-24h"]') as HTMLButtonElement).click()
+    })
+    await act(async () => {
+      ;(container.querySelector('[data-testid="save-batch"]') as HTMLButtonElement).click()
     })
     await flushUi()
     expect(patchCalls[0]).toEqual({ trialDurationHours: 24 })
@@ -476,11 +483,15 @@ describe('Fixed Invite Portal double-submit prevention & Admin ledger + redempti
     })
     expect(container.querySelector('[data-testid="fixed-trial-duration-badge"]')?.textContent).toBe('单人试用 24小时')
 
-    // Rapid double-click 7天 preset -> sends only 1 PATCH request
+    // Select 7天 preset and rapid double-click save-batch -> sends only 1 PATCH request
     const trial7dBtn = container.querySelector('[data-testid="fixed-trial-preset-7d"]') as HTMLButtonElement
     await act(async () => {
       trial7dBtn.click()
-      trial7dBtn.click()
+    })
+    const saveBatchBtn = container.querySelector('[data-testid="save-batch"]') as HTMLButtonElement
+    await act(async () => {
+      saveBatchBtn.click()
+      saveBatchBtn.click()
     })
     expect(patchCalls).toHaveLength(2)
     expect(patchCalls[1]).toEqual({ trialDurationDays: 7 })
@@ -493,23 +504,25 @@ describe('Fixed Invite Portal double-submit prevention & Admin ledger + redempti
     })
     await flushUi()
 
-    // Custom days 14 -> sends { trialDurationDays: 14 }
+    // Custom days 14 -> save-batch sends { trialDurationDays: 14 }
     const customInput = container.querySelector('[data-testid="fixed-trial-custom-days-input"]') as HTMLInputElement
-    const customBtn = container.querySelector('[data-testid="fixed-trial-custom-days-btn"]') as HTMLButtonElement
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
     await act(async () => {
       setter.call(customInput, '14')
       customInput.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await act(async () => {
-      customBtn.click()
+      ;(container.querySelector('[data-testid="save-batch"]') as HTMLButtonElement).click()
     })
     await flushUi()
     expect(patchCalls[2]).toEqual({ trialDurationDays: 14 })
 
-    // Click 永久有效 -> sends { trialDurationHours: null }
+    // Click 永久有效 -> save-batch sends { trialDurationHours: null }
     await act(async () => {
       ;(container.querySelector('[data-testid="fixed-trial-preset-permanent"]') as HTMLButtonElement).click()
+    })
+    await act(async () => {
+      ;(container.querySelector('[data-testid="save-batch"]') as HTMLButtonElement).click()
     })
     await flushUi()
     expect(patchCalls[3]).toEqual({ trialDurationHours: null })
