@@ -14,11 +14,28 @@ export function stageEngine(skill: WorkflowSkillDTO | null | undefined, stage: W
   return 'legacy'
 }
 
-export function requiredReferences(instructions: string) {
-  const paths = new Set<string>()
+export function inspectRequiredReferences(instructions: string, files?: Record<string, string>) {
+  const declared = new Set<string>()
   for (const sentence of instructions.split(/[。；;\n]/)) {
     if (!/必读|必须(?:先)?读取|强制(?:先)?读取|must read|required reading/i.test(sentence)) continue
-    for (const match of sentence.matchAll(/references\/[\p{L}\p{N}._/-]+\.(?:md|txt|json|ya?ml|csv)\b/giu)) paths.add(match[0])
+    for (const match of sentence.matchAll(/references\/[\p{L}\p{N}._/-]+\.(?:md|txt|json|ya?ml|csv)\b/giu)) {
+      declared.add(match[0])
+    }
   }
-  return [...paths]
+  const all = [...declared]
+  if (!files) return { required: all, missing: [] as string[], declared: all }
+  const required: string[] = []
+  const missing: string[] = []
+  for (const refPath of all) {
+    if (Object.hasOwn(files, refPath) && typeof files[refPath] === 'string' && files[refPath].trim().length > 0) {
+      required.push(refPath)
+    } else {
+      missing.push(refPath)
+    }
+  }
+  return { required, missing, declared: all }
+}
+
+export function requiredReferences(instructions: string, files?: Record<string, string>) {
+  return inspectRequiredReferences(instructions, files).required
 }

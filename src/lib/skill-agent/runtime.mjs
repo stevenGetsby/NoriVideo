@@ -43,5 +43,9 @@ export function calls({ content }) {
   }
   if (text.includes('DSML｜｜') || text.includes('DSML||')) throw Error('混合工具指令与正文，请分开提交')
   const obj = decodeResult(text)
-  return obj?.tool ? [obj] : []
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj) || typeof obj.tool !== 'string' || !obj.tool.trim()) {
+    return []
+  }
+  const args = obj.args && typeof obj.args === 'object' && !Array.isArray(obj.args) ? obj.args : {}
+  return [{ ...obj, tool: obj.tool.trim(), args }]
 }

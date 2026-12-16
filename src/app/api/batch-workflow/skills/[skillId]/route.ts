@@ -13,6 +13,7 @@ import {
 import { parseSkillPackageInputPayload } from '@/lib/batch-workflow/skill-package'
 import type {
   UpdateWorkflowSkillInput,
+  WorkflowSkillDTO,
   WorkflowSkillFewShotExample,
   WorkflowSkillModelPreferences,
   WorkflowSkillPackageInput,
@@ -64,8 +65,16 @@ export const GET = apiHandler(async (
     slug: skill.slug,
   })
 
+  const maskForActor = (entry: WorkflowSkillDTO): WorkflowSkillDTO =>
+    entry.persistedPackage && actor.actorId !== process.env.WORKFLOW_PACKAGE_AGENT_ACTOR
+      ? { ...entry, persistedPackage: false }
+      : entry
+
   if (admin) {
-    return NextResponse.json({ skill, versions })
+    return NextResponse.json({
+      skill: maskForActor(skill),
+      versions: versions.map(maskForActor),
+    })
   }
   // Non-admin: degrade to summary view (no systemPrompt/fewShot/qc/model/schema).
   return NextResponse.json({

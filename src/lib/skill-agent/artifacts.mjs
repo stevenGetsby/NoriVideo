@@ -2,6 +2,19 @@ const clean = (s) => s.replace(/[^\p{L}\p{N}]/gu, '')
 const time = /\[(\d\d):(\d\d)\s*[-–]\s*(\d\d):(\d\d)\]/g
 const quotes = (s) => [...s.matchAll(/“([^”]*)”|"([^"\n]+)"/g)].map((m) => m[1] ?? m[2])
 const speech = (s) => clean(quotes(s).join('').replace(time, ''))
+const unquotedSpeech = (s) =>
+  clean(
+    String(s ?? '')
+      .split(/\r?\n/)
+      .map((line) =>
+        line
+          .trim()
+          .replace(/^(?:[（(][^）)\n]{1,24}[）)]\s*)+/, '')
+          .replace(/^[\p{L}\p{N}_·-]{1,16}(?:[（(][^）)\n]{1,16}[）)])?\s*[：:]\s*/u, '')
+          .replace(/[（(][^）)\n]{1,24}[）)]/g, ''),
+      )
+      .join(''),
+  )
 const seconds = (m, i) => Number(m[i]) * 60 + Number(m[i + 1])
 export function decodeResult(text) {
   const body = text.trim().replace(/^```(?:json)?\s*\n([\s\S]*?)\n```$/i, '$1')
@@ -141,8 +154,16 @@ export function convert(stage, raw, project = {}) {
         continue
       }
       covered.delete(n)
-      const expected = speech(text) || clean(text)
-      if (expected && !dialogue.get(n)?.includes(expected)) flag(at, '对白与确认稿不一致，请核查原文')
+      const quotedExpected = speech(text)
+      const actual = dialogue.get(n) ?? ''
+      if (quotedExpected) {
+        if (!actual.includes(quotedExpected)) flag(at, '对白与确认稿不一致，请核查原文')
+      } else {
+        const plainExpected = unquotedSpeech(text)
+        if (plainExpected && actual && !actual.includes(plainExpected)) {
+          flag(at, '对白与确认稿不一致，请核查原文')
+        }
+      }
     }
     if (project.scenes?.length && covered.size) flag('剧本', `未匹配场号 ${[...covered].join(', ')}`)
   }

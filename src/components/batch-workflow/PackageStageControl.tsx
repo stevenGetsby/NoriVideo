@@ -1,9 +1,9 @@
 'use client'
 import { AppIcon } from '@/components/ui/icons'
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ViewportDialogLayer } from '@/components/frameos/ViewportDialogLayer'
 import type { BatchItemDTO, WorkflowSkillDTO, StageParams } from '@/lib/batch-workflow/types'
-import { requiredReferences } from '@/lib/batch-workflow/stage-engine'
+import { inspectRequiredReferences } from '@/lib/batch-workflow/stage-engine'
 import { hasProgressiveSkillResources } from '@/lib/batch-workflow/skill-package'
 
 export function PackageStageControl({
@@ -18,12 +18,32 @@ export function PackageStageControl({
   onRun: (options: StageParams) => Promise<void>
 }) {
   const pkg = skill.skillPackage
+  const files = pkg?.files
+  const instructions = pkg?.instructions || files?.['SKILL.md'] || ''
+  const { required, missing: missingRequired } = useMemo(
+    () => inspectRequiredReferences(instructions, files),
+    [instructions, files],
+  )
+  const fileSignature = useMemo(() => {
+    if (!files) return ''
+    return Object.keys(files)
+      .sort()
+      .map((key) => `${key}:${Boolean(files[key]?.trim()) ? '1' : '0'}`)
+      .join('|')
+  }, [files])
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [instruction, setInstruction] = useState('')
   const [limit, setLimit] = useState(16)
-  const [required] = useState(() => requiredReferences(pkg?.instructions ?? ''))
-  const [paths, setPaths] = useState(required)
+  const [paths, setPaths] = useState<string[]>(required)
+  useEffect(() => {
+    setPaths(required)
+    setInstruction('')
+    setLimit(16)
+  }, [skill.id, skill.version, item.id, instructions, fileSignature, required])
+  useEffect(() => {
+    setOpen(false)
+  }, [item.id])
   if (
     !skill.persistedPackage ||
     !pkg ||
@@ -35,6 +55,9 @@ export function PackageStageControl({
   const report = existing?.skillId === skill.id && existing.version === skill.version ? existing : null
   const active = item.stageStates[skill.stage]?.status === 'running'
   const question = report?.question
+  const validSelectedPaths = paths.filter(
+    (path) => Boolean(files && Object.hasOwn(files, path) && files[path]?.trim()),
+  )
   const submit = async () => {
     setBusy(true)
     try {
@@ -43,7 +66,7 @@ export function PackageStageControl({
           id: skill.id,
           version: skill.version,
           limit,
-          paths: question ? report!.preloaded : paths,
+          paths: question ? report!.preloaded : validSelectedPaths,
           instruction,
           replyTo: question?.id,
         },
@@ -115,27 +138,53 @@ export function PackageStageControl({
                   </section>
                 )}
                 {question ? (
-                  <p>等待答复 · {question.text}（沿用已预载的资料，请求上限需要大于已用次数）</p>
+                  <div className="space-y-1">
+                    <p>等待答复 · {question.text}（沿用已预载的资料，请求上限需要大于已用次数）</p>
+                    {(report?.questions?.length ?? 0) > 1 && (
+                      <ul className="list-disc pl-5 text-xs opacity-80">
+                        {report!.questions!.slice(1).map((q) => (
+                          <li key={q.id}>
+                            {q.action}：{q.text}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 ) : (
                   <details>
-                    <summary>随主指令预载 {paths.length} 份资料</summary>
+                    <summary>随主指令预载 {validSelectedPaths.length} 份资料</summary>
                     <p>主指令中识别出的 {required.length} 份必读资料将自动加入。可补充其他参考文件，脚本不会执行。</p>
+                    {missingRequired.length > 0 && (
+                      <p role="alert" className="py-1 text-xs text-[var(--fos-danger-text,#f59e0b)]">
+                        以下声明的必读资料在当前安装包中缺失或为空，已自动跳过，不会阻断执行：
+                        {missingRequired.join('、')}
+                      </p>
+                    )}
                     {Object.keys(pkg.files)
                       .filter((path) => path !== 'SKILL.md')
-                      .map((path) => (
-                        <label key={path} className="block break-all py-1">
-                          <input
-                            type="checkbox"
-                            className="wf-agent-check"
-                            disabled={required.includes(path)}
-                            checked={paths.includes(path)}
-                            onChange={(e) =>
-                              setPaths(e.target.checked ? [...paths, path] : paths.filter((k) => k !== path))
-                            }
-                          />{' '}
-                          {path}{required.includes(path) ? ' · 必读' : ''}
-                        </label>
-                      ))}
+                      .map((path) => {
+                        const nonEmpty = Boolean(pkg.files[path]?.trim())
+                        const isRequired = required.includes(path)
+                        return (
+                          <label key={path} className="block break-all py-1">
+                            <input
+                              type="checkbox"
+                              className="wf-agent-check"
+                              disabled={isRequired || !nonEmpty}
+                              checked={nonEmpty && validSelectedPaths.includes(path)}
+                              onChange={(e) =>
+                                setPaths(
+                                  e.target.checked
+                                    ? Array.from(new Set([...validSelectedPaths, path]))
+                                    : validSelectedPaths.filter((k) => k !== path),
+                                )
+                              }
+                            />{' '}
+                            {path}
+                            {isRequired ? ' · 必读' : !nonEmpty ? ' · 空文件（跳过）' : ''}
+                          </label>
+                        )
+                      })}
                   </details>
                 )}
                 <label className="block">

@@ -1,9 +1,10 @@
 import { calls, digest, inspect } from '../skill-agent/runtime.mjs'
 import { convert } from '../skill-agent/artifacts.mjs'
-import { requiredReferences } from './stage-engine'
+import { inspectRequiredReferences } from './stage-engine'
 import { hasProgressiveSkillResources } from './skill-package'
 import type { WorkflowSkillDTO, BatchItemDTO, WorkflowStage } from './types'
 
+export type PackageQuestion = { id: string; text: string; action: string; inputHash: string }
 export type PackageAudit = {
   skillId: string
   version: number
@@ -12,7 +13,8 @@ export type PackageAudit = {
   events: string[]
   issues: string[]
   turns: { action: string; text: string; inputHash: string; modelKey: string; truncated?: boolean }[]
-  question?: { id: string; text: string; action: string; inputHash: string }
+  question?: PackageQuestion
+  questions?: PackageQuestion[]
   answers?: Record<string, string>
   requests: number
   limit: number
@@ -23,8 +25,58 @@ export type PackageSession = {
   prompt: string
   files: Record<string, string>
   stopped: boolean
+  paused: boolean
   cache: Map<string, PackageAudit['turns'][number]>
 }
+export class PackagePauseError extends Error {}
+export class PackageQuotaExceededError extends Error {}
+export const isPackagePauseError = (err: unknown): boolean => err instanceof PackagePauseError
+export const isNonRetryablePackageError = (err: unknown): boolean =>
+  err instanceof PackagePauseError || err instanceof PackageQuotaExceededError
+
+export type PackageUsageSnapshot = {
+  modelKey?: string
+  usage?: { inputTokens: number; outputTokens: number; calls?: number }
+  chargedCostCny?: number
+  recorded?: boolean
+}
+const PACKAGE_USAGE_KEY = Symbol.for('nori.packageRequestUsage')
+
+export function attachPackageUsageToError(err: unknown, snapshot: PackageUsageSnapshot): void {
+  if (!err || typeof err !== 'object') return
+  const carrier = err as Record<symbol, PackageUsageSnapshot | undefined>
+  const prev = carrier[PACKAGE_USAGE_KEY]
+  const prevActive = prev && !prev.recorded ? prev : undefined
+  const nextIn = (prevActive?.usage?.inputTokens ?? 0) + (snapshot.usage?.inputTokens ?? 0)
+  const nextOut = (prevActive?.usage?.outputTokens ?? 0) + (snapshot.usage?.outputTokens ?? 0)
+  const nextCalls = (prevActive?.usage?.calls ?? 0) + (snapshot.usage?.calls ?? 0)
+  const hasPrevCost = typeof prevActive?.chargedCostCny === 'number' && Number.isFinite(prevActive.chargedCostCny)
+  const hasNextCost = typeof snapshot.chargedCostCny === 'number' && Number.isFinite(snapshot.chargedCostCny)
+  const mergedCost = hasPrevCost || hasNextCost
+    ? (hasPrevCost ? prevActive!.chargedCostCny! : 0) + (hasNextCost ? snapshot.chargedCostCny! : 0)
+    : undefined
+  carrier[PACKAGE_USAGE_KEY] = {
+    modelKey: snapshot.modelKey || prevActive?.modelKey,
+    ...(nextIn > 0 || nextOut > 0 || nextCalls > 0
+      ? { usage: { inputTokens: nextIn, outputTokens: nextOut, calls: nextCalls } }
+      : {}),
+    ...(mergedCost !== undefined ? { chargedCostCny: mergedCost } : {}),
+  }
+}
+
+export function consumePackageUsageFromError(err: unknown): Omit<PackageUsageSnapshot, 'recorded'> | null {
+  if (!err || typeof err !== 'object') return null
+  const carrier = err as Record<symbol, PackageUsageSnapshot | undefined>
+  const snapshot = carrier[PACKAGE_USAGE_KEY]
+  if (!snapshot || snapshot.recorded) return null
+  snapshot.recorded = true
+  return {
+    ...(snapshot.modelKey ? { modelKey: snapshot.modelKey } : {}),
+    ...(snapshot.usage ? { usage: snapshot.usage } : {}),
+    ...(snapshot.chargedCostCny !== undefined ? { chargedCostCny: snapshot.chargedCostCny } : {}),
+  }
+}
+
 const sessions = new WeakMap<WorkflowSkillDTO, PackageSession>()
 export const currentPackageSession = (skill?: WorkflowSkillDTO | null) =>
   skill ? sessions.get(skill) : undefined
@@ -70,7 +122,7 @@ export function preparePackageSession(
   )
     throw Error('安装包执行参数无效')
   const files = pkg.files
-  const required = requiredReferences(pkg.instructions || files['SKILL.md'])
+  const { required, missing } = inspectRequiredReferences(pkg.instructions || files['SKILL.md'] || '', files)
   const preloaded = Array.from(new Set(['SKILL.md', ...required, ...options.paths]))
   const body = preloaded
     .map((path) => {
@@ -86,7 +138,9 @@ export function preparePackageSession(
     hash: inspect(files).hash,
     preloaded,
     events: [],
-    issues: [],
+    issues: missing.length
+      ? [`主指令声明的必读资料在安装包中缺失或为空，已跳过预载：${missing.join('、')}`]
+      : [],
     turns: [],
     requests: 0,
     limit: options.limit,
@@ -94,9 +148,12 @@ export function preparePackageSession(
   }
   const cache: PackageSession['cache'] = new Map()
   if (options.replyTo) {
+    const matchesPendingQuestion =
+      previous?.question?.id === options.replyTo
+      || Boolean(previous?.questions?.some((q) => q.id === options.replyTo))
     if (
       !previous?.question ||
-      previous.question.id !== options.replyTo ||
+      !matchesPendingQuestion ||
       previous.hash !== audit.hash ||
       previous.skillId !== skill.id ||
       previous.version !== skill.version ||
@@ -109,14 +166,21 @@ export function preparePackageSession(
     audit.instruction = previous.instruction
     audit.requests = previous.requests
     audit.turns = [...previous.turns]
-    audit.answers = { ...previous.answers, [previous.question.inputHash]: options.instruction }
+    const pendingQuestions = previous.questions?.length ? previous.questions : [previous.question]
+    const nextAnswers: Record<string, string> = {
+      ...previous.answers,
+      [previous.question.inputHash]: options.instruction,
+    }
+    for (const q of pendingQuestions) nextAnswers[q.inputHash] = options.instruction
+    audit.answers = nextAnswers
     audit.events = [...previous.events, '收到答复：' + options.instruction]
   }
-  const session = {
+  const session: PackageSession = {
     audit,
     cache,
     files,
     stopped: false,
+    paused: false,
     prompt: `${body}\n可用资料 ${JSON.stringify(Object.keys(files))}\n只允许只读工具。需要时单独输出 {"tool":"read_skill_file","args":{"path":"资料路径"}} 或 list_skill_files、search_skill_files(query)。禁止执行脚本。请遵照本批场次、输出契约和确认稿。需要确认时用 ask_user(question)。\n人工补充要求：${audit.instruction}`,
   }
   sessions.set(skill, session)
@@ -146,27 +210,45 @@ export async function runPackageRequest(
   }>,
   requestIdentity = '',
 ) {
+  if (session.paused) {
+    throw new PackagePauseError('等待安装包答复')
+  }
   const { audit, files } = session
   let context = user,
     cost = 0,
+    hasChargedCost = false,
     inputTokens = 0,
-    outputTokens = 0
+    outputTokens = 0,
+    uncachedCalls = 0,
+    lastModelKey = '',
+    requestStopped = false
   try {
     for (let turn = 0; turn < 8; turn++) {
       const inputHash = digest([action, requestIdentity, context])
       const saved = session.cache.get(inputHash)
-      if (session.stopped || (!saved && audit.requests >= audit.limit))
-        throw Error('安装包已暂停或达到阶段调用上限，未切换到其他 Skill。')
-      if (!saved) audit.requests++
+      if (saved) session.cache.delete(inputHash)
+      if (requestStopped) {
+        throw new PackageQuotaExceededError('安装包已暂停或达到阶段调用上限，未切换到其他 Skill。')
+      }
+      if (!saved) {
+        if (audit.requests >= audit.limit) {
+          session.stopped = true
+          throw new PackageQuotaExceededError('安装包已暂停或达到阶段调用上限，未切换到其他 Skill。')
+        }
+        audit.requests++
+      }
       const result = saved ? { ...saved, chargedCostCny: 0, usage: undefined } : await invoke(context)
       if (saved) {
-        session.cache.delete(inputHash)
         audit.events.push(`${action} · 复用已完成的请求`)
-      }
-      cost += result.chargedCostCny ?? 0
-      inputTokens += result.usage?.inputTokens ?? 0
-      outputTokens += result.usage?.outputTokens ?? 0
-      if (!saved)
+      } else {
+        uncachedCalls += 1
+        lastModelKey = result.modelKey
+        if (typeof result.chargedCostCny === 'number' && Number.isFinite(result.chargedCostCny)) {
+          cost += result.chargedCostCny
+          hasChargedCost = true
+        }
+        inputTokens += result.usage?.inputTokens ?? 0
+        outputTokens += result.usage?.outputTokens ?? 0
         audit.turns.push({
           action,
           text: result.text,
@@ -174,6 +256,7 @@ export async function runPackageRequest(
           modelKey: result.modelKey,
           ...(result.truncated ? { truncated: true } : {}),
         })
+      }
       if (result.truncated) throw Error('模型返回被截断，请减少单批内容。')
       const list = calls({ content: result.text })
       if (!list.length) {
@@ -196,11 +279,21 @@ export async function runPackageRequest(
           for (const a of json.items)
             if (a.kind === 'character' && !a.voiceProfile && typeof a.voiceTone === 'string')
               a.voiceProfile = a.voiceTone
-        return { json, modelKey: result.modelKey, usage: { inputTokens, outputTokens }, chargedCostCny: cost }
+        return {
+          json,
+          modelKey: result.modelKey,
+          usage: { inputTokens, outputTokens, calls: Math.max(1, uncachedCalls) },
+          ...(hasChargedCost ? { chargedCostCny: cost } : {}),
+        }
       }
       if (list.length > 32) throw Error('单轮文件调用过多')
       const responses = []
-      for (const { tool, args = {} } of list) {
+      for (const rawCall of list) {
+        const tool = typeof rawCall?.tool === 'string' ? rawCall.tool : ''
+        const args =
+          rawCall?.args && typeof rawCall.args === 'object' && !Array.isArray(rawCall.args)
+            ? (rawCall.args as Record<string, unknown>)
+            : {}
         const { path, query, question } = args
         let value: unknown
         if (tool === 'read_skill_file' && typeof path === 'string' && Object.hasOwn(files, path))
@@ -212,8 +305,16 @@ export async function runPackageRequest(
           const answer = audit.answers?.[inputHash]
           if (answer) value = answer
           else {
-            audit.question ??= { id: crypto.randomUUID(), text: question, action, inputHash }
-            throw Error('等待安装包答复')
+            const nextQuestion: PackageQuestion = { id: crypto.randomUUID(), text: question, action, inputHash }
+            audit.questions ??= []
+            if (!audit.questions.some((q) => q.inputHash === inputHash)) {
+              audit.questions.push(nextQuestion)
+            }
+            audit.question ??= nextQuestion
+            session.paused = true
+            session.stopped = true
+            requestStopped = true
+            throw new PackagePauseError('等待安装包答复')
           }
         } else throw Error('工具未授权或文件不存在：' + tool)
         audit.events.push(`${action} · ${tool} ${path ?? query ?? ''}`)
@@ -224,7 +325,14 @@ export async function runPackageRequest(
     }
     throw Error('单批超过八轮调用，已停止。')
   } catch (e) {
-    session.stopped = true
+    requestStopped = true
+    if (uncachedCalls > 0 || hasChargedCost || inputTokens > 0 || outputTokens > 0) {
+      attachPackageUsageToError(e, {
+        ...(lastModelKey ? { modelKey: lastModelKey } : {}),
+        usage: { inputTokens, outputTokens, calls: uncachedCalls },
+        ...(hasChargedCost ? { chargedCostCny: cost } : {}),
+      })
+    }
     throw e
   }
 }

@@ -181,6 +181,34 @@ describe('GET /api/batch-workflow/skills/[skillId] non-admin degradation', () =>
     expect(body.versions[0]).not.toHaveProperty('systemPrompt')
     expect(JSON.stringify(body)).not.toContain('SECRET_PROMPT')
   })
+
+  it('masks persistedPackage for admins other than WORKFLOW_PACKAGE_AGENT_ACTOR symmetrically with list route', async () => {
+    const prevActor = process.env.WORKFLOW_PACKAGE_AGENT_ACTOR
+    process.env.WORKFLOW_PACKAGE_AGENT_ACTOR = 'only-actor-id'
+    try {
+      const pkgSkill = { ...sampleFullSkill, persistedPackage: true }
+      mockAuth(adminUser)
+      service.getWorkflowSkillById.mockResolvedValue(pkgSkill)
+      service.listSkillVersions.mockResolvedValue([pkgSkill])
+      const nonActorRes = await skillByIdGET(new NextRequest('http://localhost/api/batch-workflow/skills/skill-1'), {
+        params: Promise.resolve({ skillId: 'skill-1' }),
+      })
+      const nonActorBody = await nonActorRes.json()
+      expect(nonActorBody.skill.persistedPackage).toBe(false)
+      expect(nonActorBody.versions[0].persistedPackage).toBe(false)
+
+      mockAuth({ ...adminUser, id: 'only-actor-id' })
+      const actorRes = await skillByIdGET(new NextRequest('http://localhost/api/batch-workflow/skills/skill-1'), {
+        params: Promise.resolve({ skillId: 'skill-1' }),
+      })
+      const actorBody = await actorRes.json()
+      expect(actorBody.skill.persistedPackage).toBe(true)
+      expect(actorBody.versions[0].persistedPackage).toBe(true)
+    } finally {
+      if (prevActor === undefined) delete process.env.WORKFLOW_PACKAGE_AGENT_ACTOR
+      else process.env.WORKFLOW_PACKAGE_AGENT_ACTOR = prevActor
+    }
+  })
 })
 
 // ============================================================

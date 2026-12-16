@@ -1,15 +1,23 @@
 import type { PackageAudit } from './package-agent'
 
+const COMMERCE_STOPWORDS = /^(?:大家|家人|家人们|姐妹|姐妹们|宝宝|宝宝们|朋友|朋友们|直播间|小黄车|购物车|商品链接|购买链接|视频|画面|镜头|价格|原价|优惠|福利|好物|链接|自己|我们|你们|他们)$/
+
+export function hasCommerceSignal(source: string): boolean {
+  if (/(?:下单|小黄车|购物车|商品链接|购买链接|到手价|包邮|拍一发|限时秒杀|挂车)/.test(source)) return true
+  return /直播间/.test(source) && /(?:带货|主播|上链接|优惠|原价|拍|买|抢购|福利|折扣)/.test(source)
+}
+
 // Only promote repeated, source-verifiable mentions. A replacement brief is never an original product.
 export function originalProducts(source: string) {
   const names = new Set<string>()
-  if (!/下单|小黄车|直播间|包邮|购物车|商品链接|购买链接/.test(source)) return []
-  for (const match of source.matchAll(/(?:这款|这袋|这瓶|这盒|手拿|一盘|一袋|一瓶|一盒|一包|一罐|一支)([\p{L}\p{N}·-]{3,32})/gu)) {
+  if (!hasCommerceSignal(source)) return []
+  for (const match of source.matchAll(/(?:这款|这袋|这瓶|这盒|这罐|这支|这包|这个|手拿|拿着|一盘|一袋|一瓶|一盒|一包|一罐|一支|同款|推荐|入手|抢购)([\p{L}\p{N}·-]{3,32})/gu)) {
     const phrase = match[1]
     for (let i = phrase.length; i >= 3; i--) {
       const name = phrase.slice(0, i)
       if (/^(?:就|能|可以|都|只要|不到|直接|的|给)|(?:的|了|就|能|是|都|还|和|给|把|得)$/.test(name)) continue
       if (/^[一二三四五六七八九十百千万零两0-9]+$/.test(name)) continue
+      if (COMMERCE_STOPWORDS.test(name)) continue
       if (source.split(name).length < 4) continue
       // Require more than one context, e.g. both 「这款…」 and 「手拿…」.
       if (source.split(name).length === source.split(match[0].slice(0, -phrase.length) + name).length) break

@@ -33,8 +33,18 @@ import { workflowErrorText } from './workflow-error-text'
 import { resolveModelSelection } from '@/lib/api-config'
 import { selectSkillSource, stageSource } from './skill-source'
 import { stageEngine, requiredReferences } from './stage-engine'
-import { originalProducts, preservationPrompt, verifyProducts, ProductProtectionError } from './product-protection'
-import { auditStage, currentPackageSession, packagePrompt, preparePackageSession, runPackageRequest } from './package-agent'
+import { originalProducts, hasCommerceSignal, preservationPrompt, verifyProducts, ProductProtectionError } from './product-protection'
+import {
+  attachPackageUsageToError,
+  auditStage,
+  consumePackageUsageFromError,
+  currentPackageSession,
+  isNonRetryablePackageError,
+  isPackagePauseError,
+  packagePrompt,
+  preparePackageSession,
+  runPackageRequest,
+} from './package-agent'
 import { getCompletionContent } from '@/lib/llm-client'
 import { runModelGatewayTextCompletion } from '@/lib/model-gateway/llm'
 import { safeParseJsonObject } from '@/lib/json-repair'
@@ -300,17 +310,45 @@ async function mapWithConcurrency<T, R>(
   worker: (value: T) => Promise<R>,
   concurrency = MEDIA_SUBMIT_CONCURRENCY,
 ): Promise<R[]> {
+  if (values.length === 0) return []
   const results = new Array<R>(values.length)
   let cursor = 0
+  let halted = false
+  let hasError = false
+  let firstError: unknown = null
+  let pauseError: unknown = null
   async function consume(): Promise<void> {
-    while (cursor < values.length) {
+    while (!halted && cursor < values.length) {
       const index = cursor++
-      results[index] = await worker(values[index])
+      try {
+        results[index] = await worker(values[index])
+      } catch (err) {
+        halted = true
+        if (!hasError) {
+          hasError = true
+          firstError = err
+        }
+        if (pauseError === null && isPackagePauseError(err)) {
+          pauseError = err
+        }
+      }
     }
   }
   const limit = Math.max(1, Math.min(concurrency, values.length))
   await Promise.all(Array.from({ length: limit }, consume))
+  if (pauseError !== null) throw pauseError
+  if (hasError) throw firstError
   return results
+}
+
+async function runAllSettledOrThrow<T>(tasks: ReadonlyArray<Promise<T>>): Promise<T[]> {
+  const settled = await Promise.allSettled(tasks)
+  const rejected = settled.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+  if (rejected.length > 0) {
+    const pauseErr = rejected.find((r) => isPackagePauseError(r.reason))
+    throw pauseErr ? pauseErr.reason : rejected[0].reason
+  }
+  return settled.map((r) => (r as PromiseFulfilledResult<T>).value)
 }
 
 function mergeSkillWithDraftPatch(
@@ -855,6 +893,17 @@ export async function callWorkflowLlmJson(params: {
   let finishReason: string | null = null
   let hadReasoningOnly = false
 
+  const attachPartialCallUsage = (err: unknown): unknown => {
+    if (usage !== undefined || chargedCostCny !== undefined) {
+      attachPackageUsageToError(err, {
+        modelKey: resolved.modelKey,
+        ...(usage ? { usage: { ...usage, calls: 1 } } : {}),
+        ...(chargedCostCny !== undefined ? { chargedCostCny } : {}),
+      })
+    }
+    return err
+  }
+
   for (let emptyRetry = 0; emptyRetry <= 1; emptyRetry += 1) {
     const attemptUserPrompt = emptyRetry === 0
       ? params.userPrompt
@@ -966,25 +1015,25 @@ export async function callWorkflowLlmJson(params: {
       hadReasoningOnly = hasReasoningContentInCompletion(completion) || finishReason === 'length'
     } catch (error) {
       if (isBillingPassthroughError(error)) {
-        throw error
+        throw attachPartialCallUsage(error)
       }
-      throw modelUnavailableError(resolved.displayName, error)
+      throw attachPartialCallUsage(modelUnavailableError(resolved.displayName, error))
     }
   }
 
   if (!content) {
-    throw new ApiError('EXTERNAL_ERROR', {
+    throw attachPartialCallUsage(new ApiError('EXTERNAL_ERROR', {
       message: hadReasoningOnly
         ? `文本大模型（${resolved.displayName}）因思考过程过长导致正文为空，请重试或切换更轻量的文本模型（如 DeepSeek v4.1 / Gemini Flash）。`
         : `文本大模型（${resolved.displayName}）返回为空，请重试或切换模型/Skill。`,
-    })
+    }))
   }
 
   if (params.packageTextOnly) {
     return { json: { text: content }, modelKey: resolved.modelKey, usage, chargedCostCny, finishReason, truncated: finishReason === 'length' }
   }
   if (isSkillToolText(content)) {
-    throw new ApiError('EXTERNAL_ERROR', { message: `文本模型（${resolved.displayName}）返回了读取 Skill 的工具指令，未生成 JSON 结果。请更换支持工具调用的文本模型后重试。` })
+    throw attachPartialCallUsage(new ApiError('EXTERNAL_ERROR', { message: `文本模型（${resolved.displayName}）返回了读取 Skill 的工具指令，未生成 JSON 结果。请更换支持工具调用的文本模型后重试。` }))
   }
   const truncated = finishReason === 'length'
 
@@ -999,9 +1048,9 @@ export async function callWorkflowLlmJson(params: {
     }
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
-    throw new ApiError('EXTERNAL_ERROR', {
+    throw attachPartialCallUsage(new ApiError('EXTERNAL_ERROR', {
       message: `模型输出未能解析为有效 JSON（${detail}），请微调 Skill 提示词或重试。`,
-    })
+    }))
   }
 }
 
@@ -2026,6 +2075,20 @@ function addChargedCost(meta: WorkflowStageExecutionMeta | undefined, cny: numbe
   meta.chargedCostCny = (meta.chargedCostCny || 0) + cny
 }
 
+function recordPackageErrorUsage(meta: WorkflowStageExecutionMeta | undefined, err: unknown): void {
+  if (!meta) return
+  const snapshot = consumePackageUsageFromError(err)
+  if (!snapshot) return
+  if (snapshot.modelKey) meta.modelKey = snapshot.modelKey
+  if (
+    snapshot.usage
+    && (snapshot.usage.inputTokens > 0 || snapshot.usage.outputTokens > 0 || (snapshot.usage.calls ?? 0) > 0)
+  ) {
+    meta.usage = addUsage(meta.usage, snapshot.usage)
+  }
+  addChargedCost(meta, snapshot.chargedCostCny)
+}
+
 async function generateStageLlmArtifactWithQc<T>(params: {
   stage: WorkflowStage
   skill: WorkflowSkillDTO
@@ -2034,7 +2097,7 @@ async function generateStageLlmArtifactWithQc<T>(params: {
   invoke: (userPrompt: string, maxTokens?: number) => Promise<{
     json: Record<string, unknown>
     modelKey: string
-    usage?: { inputTokens: number; outputTokens: number }
+    usage?: { inputTokens: number; outputTokens: number; calls?: number }
     chargedCostCny?: number
     truncated?: boolean
   }>
@@ -2046,7 +2109,14 @@ async function generateStageLlmArtifactWithQc<T>(params: {
 }): Promise<T> {
   let currentPrompt = params.userPrompt
   for (let retryCount = 0; retryCount <= 1; retryCount += 1) {
-    const { json, modelKey, usage, chargedCostCny, truncated } = await params.invoke(currentPrompt, params.maxTokens)
+    let invokeResult: Awaited<ReturnType<typeof params.invoke>>
+    try {
+      invokeResult = await params.invoke(currentPrompt, params.maxTokens)
+    } catch (err) {
+      recordPackageErrorUsage(params.executionMeta, err)
+      throw err
+    }
+    const { json, modelKey, usage, chargedCostCny, truncated } = invokeResult
     if (params.executionMeta) {
       params.executionMeta.modelKey = modelKey
       if (usage) params.executionMeta.usage = addUsage(params.executionMeta.usage, usage)
@@ -2058,16 +2128,26 @@ async function generateStageLlmArtifactWithQc<T>(params: {
       artifact = params.normalize(json)
       params.validateNormalized?.(artifact)
     } catch (error) {
-      if (error instanceof ProductProtectionError) throw error
+      const isProductProtection = error instanceof ProductProtectionError
+      if (isProductProtection && retryCount >= 1) throw error
       const report = evaluateWorkflowQuality({ stage: params.stage, artifact: json, qcRules: null, retryCount })
       report.status = 'failed'
       report.violations = [{
         rule: 'structure',
         message: error instanceof Error ? error.message : String(error),
-        path: params.stage === 'storyboard' ? 'shots' : params.stage === 'asset_extraction' ? 'items' : 'scenes',
+        path: isProductProtection
+          ? 'product'
+          : params.stage === 'storyboard' ? 'shots' : params.stage === 'asset_extraction' ? 'items' : 'scenes',
       }]
       if (params.executionMeta) params.executionMeta.qcReport = report
       if (retryCount === 0) {
+        if (isProductProtection) {
+          const audit = currentPackageSession(params.skill)?.audit
+          if (audit?.issues.length) {
+            const idx = audit.issues.lastIndexOf(error.message)
+            if (idx >= 0) audit.issues.splice(idx, 1)
+          }
+        }
         currentPrompt = `${params.userPrompt}\n\n${buildQcCorrectionPrompt(report)}`
         continue
       }
@@ -2617,7 +2697,7 @@ async function executeStage2LongFormParallelCore(params: {
   const modelKey = llmPriority.requestedModelKey
   const temperature = params.skill.modelPreferences?.temperature ?? params.modelConfig.textCreativity ?? 0.65
 
-  const recordUsage = (res: { modelKey: string; usage?: { inputTokens: number; outputTokens: number }; chargedCostCny?: number }) => {
+  const recordUsage = (res: { modelKey: string; usage?: { inputTokens: number; outputTokens: number; calls?: number }; chargedCostCny?: number }) => {
     if (!params.executionMeta) return
     params.executionMeta.modelKey = res.modelKey
     if (res.usage) {
@@ -2664,18 +2744,24 @@ async function executeStage2LongFormParallelCore(params: {
     }, null, 2)}`,
   ].filter(Boolean).join('\n\n')
 
-  const bibleRes = await callWorkflowLlmJson({
-    workspaceOwnerId: params.workspaceOwnerId,
-    actorId: params.actorId,
-    projectId: params.projectId,
-    action: 'batch-workflow.script_rewrite.bible',
-    modelKey,
-    temperature,
-    systemPrompt: bibleSystemPrompt,
-    userPrompt: bibleUserPrompt,
-    skill: params.skill,
-    maxTokens: 12000,
-  })
+  let bibleRes: Awaited<ReturnType<typeof callWorkflowLlmJson>>
+  try {
+    bibleRes = await callWorkflowLlmJson({
+      workspaceOwnerId: params.workspaceOwnerId,
+      actorId: params.actorId,
+      projectId: params.projectId,
+      action: 'batch-workflow.script_rewrite.bible',
+      modelKey,
+      temperature,
+      systemPrompt: bibleSystemPrompt,
+      userPrompt: bibleUserPrompt,
+      skill: params.skill,
+      maxTokens: 12000,
+    })
+  } catch (err) {
+    recordPackageErrorUsage(params.executionMeta, err)
+    throw err
+  }
   recordUsage(bibleRes)
   const bibleRaw = bibleRes.json
   if (params.protectedNames) verifyProducts(params.protectedNames, '总纲', bibleRaw, currentPackageSession(params.skill)?.audit)
@@ -2726,7 +2812,7 @@ async function executeStage2LongFormParallelCore(params: {
       params.stageParams.tone ? `目标语调/情绪风格：${params.stageParams.tone}` : '',
       params.productPromptBlock || (params.productBrief ? `带货/商品植入信息：\n${JSON.stringify(params.productBrief, null, 2)}` : ''),
       params.stageParams.customInstruction ? `导演特别指示：${params.stageParams.customInstruction}` : '',
-      `已锁定的全剧设定（所有角色名、场景名、道具术语与风格必须全篇严格一致，严禁原片旧名回流${params.protectedNames ? '，受保护商品和演示名称除外' : ''}）：\n${JSON.stringify({
+      `已锁定的全剧设定（所有角色名、场景名、道具术语与风格必须全篇严格一致，严禁原片旧名回流${params.protectedNames?.length ? '，受保护商品和演示名称除外' : ''}）：\n${JSON.stringify({
         title: lockedTitle,
         styleTag: lockedStyleTag,
         ...(params.targetProductName ? { targetProductName: params.targetProductName } : {}),
@@ -2766,6 +2852,8 @@ async function executeStage2LongFormParallelCore(params: {
         }
         return rawScenes
       } catch (err) {
+        recordPackageErrorUsage(params.executionMeta, err)
+        if (isNonRetryablePackageError(err)) throw err
         lastError = err
       }
     }
@@ -2855,9 +2943,11 @@ async function executeStage2ScriptRewriteCore(params: {
   const sourceForProtection = selectedChapters?.length
     ? scopedBeats.map(b => [b.visualAction, b.dialogue, b.voiceover].join('\n')).join('\n')
     : s1?.editedScriptText || s1?.fullScriptText || fallbackPasted
-  const protectedNames = params.stageParams.replaceProduct === false ||
-    (currentPackageSession(params.skill) && !productReplacement.replaceProduct && !productBrief)
-    ? originalProducts(sourceForProtection) : undefined
+  const wantsProductProtection = params.stageParams.replaceProduct === false ||
+    (Boolean(currentPackageSession(params.skill)) && !productReplacement.replaceProduct && !productBrief)
+  const detectedProducts = wantsProductProtection ? originalProducts(sourceForProtection) : []
+  const hasCommerce = wantsProductProtection && hasCommerceSignal(sourceForProtection)
+  const protectedNames = detectedProducts.length > 0 || hasCommerce ? detectedProducts : undefined
   if (protectedNames) productReplacement.promptBlock = preservationPrompt(protectedNames)
   const compactBeats = scopedBeats.length > 80
     ? scopedBeats.map((b) => ({
@@ -4230,7 +4320,7 @@ async function executeStage4LongFormParallelCore(params: {
     assets: params.assetSummaryForPrompt,
   })
 
-  const recordUsage = (res: { modelKey: string; usage?: { inputTokens: number; outputTokens: number }; chargedCostCny?: number }) => {
+  const recordUsage = (res: { modelKey: string; usage?: { inputTokens: number; outputTokens: number; calls?: number }; chargedCostCny?: number }) => {
     if (!params.executionMeta) return
     params.executionMeta.modelKey = res.modelKey
     if (res.usage) {
@@ -4317,6 +4407,8 @@ async function executeStage4LongFormParallelCore(params: {
         }
         return remappedShots
       } catch (err) {
+        recordPackageErrorUsage(params.executionMeta, err)
+        if (isNonRetryablePackageError(err)) throw err
         lastError = err
         const msg = err instanceof Error ? err.message : String(err)
         const isTruncationOrCoverage =
@@ -4325,7 +4417,7 @@ async function executeStage4LongFormParallelCore(params: {
           const [leftChunk, rightChunk] = splitStoryboardChunkInHalf(chunk)
           const leftLast = leftChunk.units[leftChunk.units.length - 1]
           const rightFirst = rightChunk.units[0]
-          const [leftShots, rightShots] = await Promise.all([
+          const [leftShots, rightShots] = await runAllSettledOrThrow([
             runChunk(leftChunk, prevUnit, rightFirst, `${totalChunkLabel}-前半段`, 1),
             runChunk(rightChunk, leftLast, nextUnit, `${totalChunkLabel}-后半段`, 1),
           ])
@@ -7462,7 +7554,10 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
   if (!isWorkerExecution && packageRequest === undefined && skill?.skillPackage &&
     stageEngine(skill, params.stage, selectedSource, manual) === 'package_agent' &&
     process.env.WORKFLOW_PACKAGE_AGENT_ACTOR === params.actorId) {
-    const paths = requiredReferences(skill.skillPackage.instructions)
+    const paths = requiredReferences(
+      skill.skillPackage.instructions || skill.skillPackage.files['SKILL.md'] || '',
+      skill.skillPackage.files,
+    )
     packageRequest = { id: skill.id, version: skill.version, limit: 16, paths, instruction: '' }
   }
   const executionEngine = packageRequest !== undefined ? 'package_agent' as const
@@ -7873,6 +7968,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
           ...(current.executionKey === executionKey ? { executionKey: null } : {}),
           stageStates: { ...current.stageStates, [params.stage]: {
             ...current.stageStates[params.stage], status: 'pending' as const, executionKey: null, error: null,
+            ...(executionMeta.modelKey ? { modelKey: executionMeta.modelKey } : {}),
             finishedAt: new Date().toISOString(), ...buildStageCostPatch(current.stageStates[params.stage], executionMeta),
           } },
           stageOutputs: { ...current.stageOutputs, packageReports: { ...current.stageOutputs.packageReports, [params.stage]: pausedReport } },

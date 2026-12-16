@@ -126,7 +126,11 @@ export function FixedInviteCodeCard({
         ) : (
           '暂无邀请码'
         )}
-        {error}
+        {error && (
+          <div role="alert" className="mt-2 text-[var(--fos-danger-text)]">
+            {error}
+          </div>
+        )}
       </section>
     )
   const link = `${typeof window === 'undefined' ? 'https://lanmiaoai.com' : window.location.origin}/${locale}/auth/signup?code=${encodeURIComponent(code.code)}`
@@ -154,7 +158,9 @@ export function FixedInviteCodeCard({
       if (trial === '1') patch.trialDurationHours = 24
       else patch.trialDurationDays = +trial
     }
-    if (label.trim() !== (code.label || '') || !Object.keys(patch).length) patch.label = label.trim() || null
+    const nextLabel = label.trim()
+    if (nextLabel !== (code.label || '').trim()) patch.label = nextLabel || null
+    if (!Object.keys(patch).length) return setError('请先修改有效期、试用期限或批次备注后再保存')
     void save(patch)
   }
   return (

@@ -50,11 +50,15 @@ export function computeLlmCostCny(modelKey: string | null | undefined, usage: Pi
   return null
 }
 
-export function addUsage(prev: WorkflowStageUsage | undefined, next: { inputTokens: number; outputTokens: number }): WorkflowStageUsage {
+export function addUsage(
+  prev: WorkflowStageUsage | undefined,
+  next: { inputTokens: number; outputTokens: number; calls?: number },
+): WorkflowStageUsage {
+  const addCalls = typeof next.calls === 'number' && Number.isFinite(next.calls) ? Math.max(0, Math.floor(next.calls)) : 1
   return {
     inputTokens: (prev?.inputTokens || 0) + Math.max(0, Math.floor(next.inputTokens || 0)),
     outputTokens: (prev?.outputTokens || 0) + Math.max(0, Math.floor(next.outputTokens || 0)),
-    calls: (prev?.calls || 0) + 1,
+    calls: (prev?.calls || 0) + addCalls,
   }
 }
 
