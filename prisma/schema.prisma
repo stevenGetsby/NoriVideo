@@ -3198,6 +3198,7 @@ model SmsGatewayConfig {
 }
 
 model PlatformAccessInviteCode {
+  legacyStudentNote String? @db.VarChar(120)
   id               String    @id @default(uuid())
   code             String    @unique @db.VarChar(32)
   issuerType       String    @default("platform") @db.VarChar(24)
@@ -3221,7 +3222,24 @@ model PlatformAccessInviteCode {
   @@map("platform_access_invite_codes")
 }
 
+model InviteBatch {
+  id                 Int      @id @default(autoincrement())
+  codeId             String   @db.VarChar(191)
+  label              String?  @db.VarChar(120)
+  expiresAt          DateTime?
+  trialDurationHours Int?
+  createdAt          DateTime @default(now())
+  redemptions        PlatformAccessInviteRedemption[]
+
+  @@index([codeId, id])
+  @@map("invite_batches")
+}
+
 model PlatformAccessInviteRedemption {
+  studentNote String? @db.VarChar(120)
+  batchId            Int?
+  batch              InviteBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  @@index([batchId])
   id                 String   @id @default(uuid())
   codeId             String   @db.VarChar(191)
   code               String   @db.VarChar(32)

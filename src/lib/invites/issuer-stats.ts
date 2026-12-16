@@ -378,6 +378,7 @@ export async function aggregateInvitedUsersStats(
 const MAX_INVITE_TREE_DEPTH = 10
 
 interface InviteGraphCodeRow {
+  legacyStudentNote?: string | null
   id: string
   code: string
   label: string | null
@@ -397,6 +398,8 @@ interface InviteGraphCodeRow {
 }
 
 interface PlatformAccessRedemptionRow {
+  studentNote?: string | null
+  batch?: {id: number; label: string | null; expiresAt: Date | null} | null
   id: string
   codeId: string
   code: string
@@ -408,6 +411,8 @@ interface PlatformAccessRedemptionRow {
 }
 
 interface UnifiedInviteRedemption {
+  studentNote?: string | null
+  batch?: PlatformAccessRedemptionRow['batch']
   id: string
   redemptionId: string | null
   codeId: string
@@ -447,7 +452,9 @@ function mergeUnifiedRedemptions(
       redemptionId: r.id,
       codeId: r.codeId,
       code: r.code,
-      label: codeMeta?.label ?? null,
+      studentNote: r.studentNote,
+      batch: r.batch,
+      label: r.batch ? r.batch.label : codeMeta?.fixedOwnerUserId ? null : codeMeta?.label ?? null,
       issuerType: r.issuerType || 'whitelisted_issuer',
       issuerUserId: r.issuerUserId ?? null,
       redeemedByUserId: r.redeemedByUserId,
@@ -462,15 +469,13 @@ function mergeUnifiedRedemptions(
   for (const c of sortedLegacy) {
     if (!c.redeemedByUserId) continue
     const existing = dedupedByUserId.get(c.redeemedByUserId)
-    if (existing) {
-      if (!existing.label && c.label) existing.label = c.label
-      continue
-    }
+    if (existing) continue
     dedupedByUserId.set(c.redeemedByUserId, {
       id: c.id,
       redemptionId: null,
       codeId: c.id,
       code: c.code,
+      studentNote: c.legacyStudentNote,
       label: c.label ?? null,
       issuerType: c.issuerType ?? 'whitelisted_issuer',
       issuerUserId: c.issuerUserId ?? null,
@@ -495,6 +500,7 @@ async function loadUnifiedRedemptionsForIssuers(
   const redemptionApi = getRedemptionClient()
   const redemptionRows = typeof redemptionApi?.findMany === 'function'
     ? await redemptionApi.findMany({
+        include: {batch: true},
         where: {
           issuerUserId: uniqueIssuerIds.length === 1 ? uniqueIssuerIds[0] : { in: uniqueIssuerIds },
         },
@@ -935,6 +941,7 @@ export async function listIssuerInviteCodes(params: {
   issuerUserId: string
   status?: string | null
   accessStatus?: string | null
+  batchId?: string | null
   roleFilter?: string | null
   q?: string | null
   range: ResolvedStatsRange
@@ -967,6 +974,8 @@ export async function listIssuerInviteCodes(params: {
   const nowMs = Date.now()
 
   type IssuerCodeListItem = {
+    studentNote?: string | null
+    batchId?: number | null
     id: string
     redemptionId: string | null
     codeId: string
@@ -997,13 +1006,15 @@ export async function listIssuerInviteCodes(params: {
       redemptionId: rec.redemptionId,
       codeId: rec.codeId,
       code: rec.code,
-      label: rec.label ?? codeMeta?.label ?? null,
+      label: rec.label,
+      studentNote: rec.studentNote,
+      batchId: rec.batch?.id ?? null,
       status: 'redeemed',
       bonusPoints: rec.bonusPoints,
       maxUses: codeMeta?.maxUses ?? (fixedCode?.id === rec.codeId ? fixedCode.maxUses : 1),
       usedCount: codeMeta?.usedCount ?? (fixedCode?.id === rec.codeId ? fixedCode.usedCount : 1),
       createdAt: (codeMeta?.createdAt ?? rec.redeemedAt ?? new Date()).toISOString(),
-      expiresAt: codeMeta?.expiresAt ? codeMeta.expiresAt.toISOString() : null,
+      expiresAt: rec.batch ? rec.batch.expiresAt?.toISOString() ?? null : codeMeta?.fixedOwnerUserId ? null : codeMeta?.expiresAt?.toISOString() ?? null,
       redeemedAt: redeemedAtIso,
       redeemedByUserId: rec.redeemedByUserId,
       account,
@@ -1040,8 +1051,24 @@ export async function listIssuerInviteCodes(params: {
       }
     })
 
+  const history = fixedCode ? await prisma.inviteBatch.findMany({
+    where: {codeId: fixedCode.id}, orderBy: {id: 'desc'},
+  }) : []
+  const totals = new Map<number, {count: number; consumed: number; period: number}>()
+  for (const item of invitedItems) {
+    const id = item.batchId ?? 0
+    const sum = totals.get(id) ?? {count: 0, consumed: 0, period: 0}
+    sum.count++
+    sum.consumed += item.account?.totalConsumedPoints ?? 0
+    sum.period += item.account?.periodConsumedPoints ?? 0
+    totals.set(id, sum)
+  }
+  const batches = history.map(batch => ({
+    ...batch, ...(totals.get(batch.id) ?? {count: 0, consumed: 0, period: 0}),
+  }))
+  const selected = (item: IssuerCodeListItem) => !params.batchId || String(item.batchId ?? 0) === params.batchId
   const accessSummary = {
-    totalStudents: invitedItems.length,
+    totalStudents: invitedItems.filter(selected).length,
     permanentCount: 0,
     trialActiveCount: 0,
     expiringSoonCount: 0,
@@ -1050,6 +1077,7 @@ export async function listIssuerInviteCodes(params: {
     subAgentCount: 0,
   }
   for (const item of invitedItems) {
+    if (!selected(item)) continue
     if (item.subAgent?.enabled) {
       accessSummary.subAgentCount += 1
     }
@@ -1075,6 +1103,7 @@ export async function listIssuerInviteCodes(params: {
         ? legacyUnusedItems.filter((item) => item.status === 'active')
         : invitedItems
 
+  if (params.batchId) filteredItems = invitedItems.filter(selected)
   if (accessStatusFilter && accessStatusFilter !== 'all') {
     filteredItems = filteredItems.filter((item) => {
       const st = item.account?.accessStatus
@@ -1094,6 +1123,7 @@ export async function listIssuerInviteCodes(params: {
 
   if (queryLower) {
     filteredItems = filteredItems.filter((item) => {
+      if (item.studentNote?.toLowerCase().includes(queryLower)) return true
       if (item.code.toLowerCase().includes(queryLower)) return true
       if (item.label && item.label.toLowerCase().includes(queryLower)) return true
       if (item.account?.nicknameMasked && item.account.nicknameMasked.toLowerCase().includes(queryLower)) return true
@@ -1106,6 +1136,8 @@ export async function listIssuerInviteCodes(params: {
   const pagedItems = filteredItems.slice((page - 1) * pageSize, page * pageSize)
 
   return {
+    batches,
+    legacyBatch: totals.get(0) ?? null,
     fixedCode,
     accessSummary,
     summary: {
@@ -1168,7 +1200,7 @@ export async function getIssuerCodeUsageBreakdown(params: {
   // 1) Resolve via explicit redemptionId or codeId matching a PlatformAccessInviteRedemption.id
   if (typeof redemptionApi?.findUnique === 'function') {
     const redLookupId = requestedRedemptionId || params.codeId
-    const redRow = await redemptionApi.findUnique({ where: { id: redLookupId } })
+    const redRow = await redemptionApi.findUnique({ where: { id: redLookupId }, include: {batch: true} })
     if (redRow && (await isAuthorizedIssuer(redRow.issuerUserId))) {
       if (!requestedUserId || redRow.redeemedByUserId === requestedUserId) {
         const meta = await prisma.platformAccessInviteCode.findUnique({ where: { id: redRow.codeId } })
@@ -1176,7 +1208,7 @@ export async function getIssuerCodeUsageBreakdown(params: {
         resolvedCode = {
           id: redRow.codeId,
           code: redRow.code,
-          label: meta?.label ?? null,
+          label: redRow.batch?.label ?? null,
           status: meta?.status ?? 'redeemed',
           redeemedAt: redRow.redeemedAt,
         }
@@ -1187,7 +1219,7 @@ export async function getIssuerCodeUsageBreakdown(params: {
   // 2) Resolve via explicit userId (for multi-user fixed codes where many redemptions share codeId)
   if (!resolvedCode && requestedUserId) {
     if (typeof redemptionApi?.findUnique === 'function') {
-      const redByUser = await redemptionApi.findUnique({ where: { redeemedByUserId: requestedUserId } })
+      const redByUser = await redemptionApi.findUnique({ where: { redeemedByUserId: requestedUserId }, include: {batch: true} })
       if (
         redByUser
         && (await isAuthorizedIssuer(redByUser.issuerUserId))
@@ -1199,7 +1231,7 @@ export async function getIssuerCodeUsageBreakdown(params: {
         resolvedCode = {
           id: redByUser.codeId,
           code: redByUser.code,
-          label: meta?.label ?? null,
+          label: redByUser.batch?.label ?? null,
           status: meta?.status ?? 'redeemed',
           redeemedAt: redByUser.redeemedAt,
         }

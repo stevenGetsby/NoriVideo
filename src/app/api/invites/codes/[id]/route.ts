@@ -80,6 +80,24 @@ export const PATCH = apiHandler(async (
     (existing as { fixedOwnerUserId?: string | null }).fixedOwnerUserId === principal.userId,
   )
 
+  if (action === 'student-note') {
+    const {studentNote, redemptionId, studentUserId} = body
+    if (typeof studentNote !== 'string' || studentNote.length > 120 || typeof studentUserId !== 'string' || !studentUserId) {
+      throw new ApiError('INVALID_PARAMS', {message: '请指定受邀人，备注最多 120 个字。'})
+    }
+    const note = studentNote.trim() || null
+    const owner = {issuerUserId: principal.userId, redeemedByUserId: studentUserId}
+    const result = typeof redemptionId === 'string' && redemptionId
+      ? await prisma.platformAccessInviteRedemption.updateMany({
+          where: {...owner, id: redemptionId, codeId: id}, data: {studentNote: note},
+        })
+      : await prisma.platformAccessInviteCode.updateMany({
+          where: {...owner, id, fixedOwnerUserId: null}, data: {legacyStudentNote: note},
+        })
+    if (result.count !== 1) throw new ApiError('NOT_FOUND', {message: '未找到你直接邀请的用户。'})
+    return NextResponse.json({success: true, studentNote: note})
+  }
+
   if (action === 'disable') {
     if (isFixedCode) {
       const fixedCode = await updateIssuerFixedInviteCode({

@@ -608,6 +608,7 @@ export async function redeemPersonalAccessInviteCode(params: {
 
   try {
     await prisma.$transaction(async (tx) => {
+      let batchId: number | null = null
       let effectiveMaxUses = inviteRow.maxUses
       if (inviteRow.issuerType === 'whitelisted_issuer' && inviteRow.fixedOwnerUserId) {
         if (typeof (tx as unknown as { $queryRaw?: unknown }).$queryRaw === 'function') {
@@ -642,6 +643,7 @@ export async function redeemPersonalAccessInviteCode(params: {
             message: '该邀请码已过期，请联系邀请人获取新邀请码。',
           })
         }
+        batchId = await recordInviteBatch(tx, freshCode)
         effectiveMaxUses = freshCode.maxUses
         effectiveTrialDurationHours = (freshCode as { trialDurationHours?: number | null }).trialDurationHours ?? null
         grantedAccessExpiresAt =
@@ -729,6 +731,7 @@ export async function redeemPersonalAccessInviteCode(params: {
         platformAccessInviteRedemption?: {
           create?: (args: {
             data: {
+              batchId: number | null
               codeId: string
               code: string
               issuerType: string
@@ -745,6 +748,7 @@ export async function redeemPersonalAccessInviteCode(params: {
       if (typeof redemptionApi?.create === 'function') {
         await redemptionApi.create({
           data: {
+            batchId,
             codeId: inviteRow.id,
             code: inviteRow.code,
             issuerType: inviteRow.issuerType || 'platform',
@@ -1292,6 +1296,19 @@ export async function ensureFixedInviteCodeForIssuer(input: {
   }
 }
 
+// Call only while holding the issuer lock shared by saving and redemption.
+async function recordInviteBatch(tx: Prisma.TransactionClient, code: {
+  id: string; label: string | null; expiresAt: Date | null; trialDurationHours: number | null
+}, force = false) {
+  const {id: codeId, label, expiresAt, trialDurationHours} = code
+  if (!force) {
+    const last = await tx.inviteBatch.findFirst({where: {codeId}, orderBy: {id: 'desc'}})
+    if (last && last.label === label && last.expiresAt?.getTime() === expiresAt?.getTime()
+      && last.trialDurationHours === trialDurationHours) return last.id
+  }
+  return (await tx.inviteBatch.create({data: {codeId, label, expiresAt, trialDurationHours}})).id
+}
+
 export async function updateIssuerFixedInviteCode(input: {
   issuerUserId: string
   codeId?: string
@@ -1316,7 +1333,7 @@ export async function updateIssuerFixedInviteCode(input: {
   } else if (input.expiresInDays !== undefined && input.expiresInDays !== null) {
     const rawDays = Number(input.expiresInDays)
     const days = Math.floor(rawDays)
-    if (!Number.isFinite(rawDays) || rawDays < 1 || days < 1 || days > 3650) {
+    if (!Number.isInteger(rawDays) || rawDays < 1 || days < 1 || days > 3650) {
       throw new ApiError('INVALID_PARAMS', { message: '有效期天数需在 1 至 3650 天之间（或留空永久有效）。' })
     }
     nextExpiresAt = new Date(Date.now() + days * 86_400_000)
@@ -1378,6 +1395,9 @@ export async function updateIssuerFixedInviteCode(input: {
       where: { id: fixed.id },
       data: updateData,
     })
+    if (nextExpiresAt !== undefined || nextTrialDurationHours !== undefined || nextLabel !== undefined) {
+      await recordInviteBatch(tx, updated, true)
+    }
     return formatFixedInviteCode(updated)
   })
 }

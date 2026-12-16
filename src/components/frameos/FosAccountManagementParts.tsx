@@ -95,7 +95,7 @@ export function DailyUsageCell({ usage }: { usage?: DailyUsagePayload | null }) 
     return (
       <span className="grid gap-1 text-[10px] text-[var(--fos-text-3)]">
         <span>今日 <strong className="text-[12px] text-[var(--fos-text-1)]">{formatPointsValue(usedPoints)}</strong> 积分</span>
-        <small className="text-[var(--fos-success)]">unlimited · 不限量</small>
+        <small className="text-[var(--fos-success)]">不限量</small>
       </span>
     )
   }
@@ -334,7 +334,7 @@ export function AccountDialog({
                 value={draft.dailyPointLimit === 'unlimited' ? 'unlimited' : draft.dailyPointLimit === '0' ? 'blocked' : 'limited'}
                 onChange={(event) => onDraft({ ...draft, dailyPointLimit: event.target.value === 'unlimited' ? 'unlimited' : event.target.value === 'blocked' ? '0' : '1000' })}
               >
-                <option value="unlimited">unlimited · 不限量</option>
+                <option value="unlimited">不限量</option>
                 <option value="blocked">0 · 禁止生成</option>
                 <option value="limited">设置每日积分上限</option>
               </select>
@@ -347,11 +347,11 @@ export function AccountDialog({
               disabled={draft.dailyPointLimit === 'unlimited'}
               value={draft.dailyPointLimit === 'unlimited' ? '' : draft.dailyPointLimit}
               onChange={(event) => onDraft({ ...draft, dailyPointLimit: event.target.value.replace(/[^\d]/g, '') })}
-              placeholder={draft.dailyPointLimit === 'unlimited' ? 'unlimited · 不限量' : '0 禁止生成，正数为每日额度'}
+              placeholder={draft.dailyPointLimit === 'unlimited' ? '不限量' : '0 禁止生成，正数为每日额度'}
             />
             </label>
             <span className="mt-1.5 block text-[10px] leading-4 text-[var(--fos-text-3)]">
-              100 积分 = ¥1。0 禁止生成；unlimited 不限量；正数按上海时间每天 00:00 重置。
+              额度为 0 时禁止生成。每日额度按上海时间 00:00 重置。
               保存后立即生效，不清空已用积分、不补充余额；已提交的任务不会被强制取消。
             </span>
           </div>
