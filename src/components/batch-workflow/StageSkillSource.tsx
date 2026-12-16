@@ -5,7 +5,8 @@ import { apiFetch } from '@/lib/api-fetch'
 import { ViewportDialogLayer } from '@/components/frameos/ViewportDialogLayer'
 import { STEP_SKILL_LABELS } from '@/lib/batch-workflow/skill-source'
 import { MAX_SKILL_FILE_CHARS } from '@/lib/batch-workflow/skill-package'
-import type { SkillSourceMode, WorkflowSkillDTO } from '@/lib/batch-workflow/types'
+import { ENGINE_LABELS, type StageEngine } from '@/lib/batch-workflow/stage-engine'
+import type { BatchStageState, SkillSourceMode, WorkflowSkillDTO } from '@/lib/batch-workflow/types'
 import { SkillPackageUploadControl } from './skill-studio/SkillPackageUploadControl'
 
 export function SkillSourcePicker({
@@ -32,13 +33,15 @@ export function SkillSourcePicker({
 type Props = {
   stage: keyof typeof STEP_SKILL_LABELS
   source?: SkillSourceMode
+  engine?: StageEngine
+  lastRun?: BatchStageState
   current: WorkflowSkillDTO | null
   skills: WorkflowSkillDTO[]
   manage: boolean
   onApply: (mode: SkillSourceMode, skill?: WorkflowSkillDTO) => Promise<void>
   notify: (text: string, tone?: 'error' | 'info' | 'success') => void
 }
-export function StageSkillSource({ stage, source, current, skills, manage, onApply, notify }: Props) {
+export function StageSkillSource({ stage, source, engine, lastRun, current, skills, manage, onApply, notify }: Props) {
   const initial =
     source ??
     (current?.packageOrigin === 'stored' || current?.packageOrigin === 'builtin' || current?.persistedPackage
@@ -100,7 +103,7 @@ export function StageSkillSource({ stage, source, current, skills, manage, onApp
         }}
       >
         <AppIcon name="folder" className="h-3.5 w-3.5 wf-ctrl-icon" />
-        <span>{source ? (initial === 'skill_package' ? '标准 Skill 包' : 'System Prompt') : '执行方式'}</span>
+        <span>{engine ? ENGINE_LABELS[engine] : '执行方式'}</span>
         {manage && <span className="wf-source-action">{initial === 'skill_package' ? '上传 / 切换' : '填写 / 切换'}</span>}
         <AppIcon name="chevronDown" className="h-3 w-3 wf-ctrl-caret" />
       </button>
@@ -132,7 +135,12 @@ export function StageSkillSource({ stage, source, current, skills, manage, onApp
                     setCreating(false)
                   }}
                 />
-                <p>仅修改当前工作流的{label}步骤，已生成的内容保持不变。保存后回到本步点击运行。</p>
+                <p>仅修改当前工作流的{label}步骤，保存设置不会重新生成。</p>
+                {lastRun?.startedAt && <section className="wf-engine-summary">
+                  <strong>{lastRun.status === 'running' ? '本次执行' : '上次执行'} · {lastRun.executionEngine ? ENGINE_LABELS[lastRun.executionEngine] : '历史任务未记录引擎'}</strong>
+                  <p>{lastRun.skillName} · {lastRun.modelKey || '模型未记录'} · {lastRun.usage?.calls ?? '未记录'} 次调用</p>
+                  <p>平台质检 · {lastRun.qcStatus === 'passed' ? '通过' : lastRun.qcStatus === 'failed' ? '未通过' : '未记录'}</p>
+                </section>}
                 {manage && (
                   <label>
                     本步使用的技巧

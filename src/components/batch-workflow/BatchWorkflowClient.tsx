@@ -4,6 +4,7 @@ import './batch-workflow.css'
 import './skill-source.css'
 import './workflow-layout.css'
 import { StageSkillSource, SkillSourcePicker } from './StageSkillSource'
+import { stageEngine } from '@/lib/batch-workflow/stage-engine'
 import { newSkillPreferences, stageSource } from '@/lib/batch-workflow/skill-source'
 import type { SkillSourceMode } from '@/lib/batch-workflow/types'
 import { workflowErrorText } from '@/lib/batch-workflow/workflow-error-text'
@@ -1425,6 +1426,9 @@ export function BatchWorkflowClient({
     () => resolveStageSkill(activeStage),
     [activeStage, resolveStageSkill],
   )
+  const activeSource = stageSource(activeRun?.templateSnapshot.stageParams, activeStage)
+  const manualStage = activeRun?.runMode === 'gated' && activeRun.templateSnapshot.stages.some(s => s.stage === activeStage && s.gateMode === 'manual_review')
+  const nextEngine = stageEngine(activeStageSkill, activeStage, activeSource, manualStage)
   const resolvedStoryboardSkill = useMemo(() => {
     const base = resolveStageSkill('storyboard')
     if (!base) return null
@@ -4450,7 +4454,9 @@ export function BatchWorkflowClient({
               <StageSkillSource
                 key={`${activeRun.id}:${activeStage}:${activeStageSkill?.id}`}
                 stage={activeStage}
-                source={stageSource(activeRun.templateSnapshot.stageParams, activeStage)}
+                source={activeSource}
+                engine={nextEngine}
+                lastRun={activeItem.stageStates[activeStage]}
                 current={activeStageSkill}
                 skills={stageSkillsByStage[activeStage]}
                 manage={canManageSkills}
@@ -4476,12 +4482,12 @@ export function BatchWorkflowClient({
                 }}
               />
             )}
-            {activeRun && activeItem && stageSource(activeRun.templateSnapshot.stageParams,activeStage) !== 'system_prompt' && activeStageSkill?.persistedPackage && activeStageSkill.stage === activeStage && (
+            {activeItem && nextEngine === 'package_agent' && activeStageSkill && (
               <PackageStageControl
                 key={`${activeItem.id}:${activeStage}:${activeStageSkill.id}:${activeStageSkill.version}`}
                 item={activeItem}
                 skill={activeStageSkill}
-                manual={activeRun.runMode === 'gated' && activeRun.templateSnapshot.stages.some((s) => s.stage === activeStage && s.gateMode === 'manual_review')}
+                manual={manualStage}
                 onRun={async (stageParamsOverride) => {
                   await handleRunStage(activeStage, {
                     skillIdOverride: activeStageSkill.id,

@@ -32,6 +32,8 @@ import { resolveModelDisplayNameMapForKeys } from './model-display-names'
 import { workflowErrorText } from './workflow-error-text'
 import { resolveModelSelection } from '@/lib/api-config'
 import { selectSkillSource, stageSource } from './skill-source'
+import { stageEngine, requiredReferences } from './stage-engine'
+import { originalProducts, preservationPrompt, verifyProducts, ProductProtectionError } from './product-protection'
 import { auditStage, currentPackageSession, packagePrompt, preparePackageSession, runPackageRequest } from './package-agent'
 import { getCompletionContent } from '@/lib/llm-client'
 import { runModelGatewayTextCompletion } from '@/lib/model-gateway/llm'
@@ -2056,6 +2058,7 @@ async function generateStageLlmArtifactWithQc<T>(params: {
       artifact = params.normalize(json)
       params.validateNormalized?.(artifact)
     } catch (error) {
+      if (error instanceof ProductProtectionError) throw error
       const report = evaluateWorkflowQuality({ stage: params.stage, artifact: json, qcRules: null, retryCount })
       report.status = 'failed'
       report.violations = [{
@@ -2588,6 +2591,7 @@ async function executeStage2LongFormParallelCore(params: {
   intensityLabel: string
   productBrief?: ScriptRewriteStageParams['productBrief']
   productPromptBlock?: string
+  protectedNames?: string[]
   targetProductName?: string | null
   visualStyle: ReturnType<typeof resolveEffectiveWorkflowVisualStyle>
   hasStructuredDialogueLines: boolean
@@ -2635,7 +2639,9 @@ async function executeStage2LongFormParallelCore(params: {
     buildSystemPromptWithExamples(params.skill),
     '---',
     '【长剧并行改编 · 阶段一：全剧总纲与统一角色表】',
-    '当前为中长剧本并行洗稿的阶段一，你**只需输出全剧元数据与统一换皮角色表**（严禁在此步输出 scenes 或 fullScriptText，请保持内部思考极简、勿逐场推演正文，直接输出精简合法的 JSON 以便极速返回）。',
+    currentPackageSession(params.skill)
+      ? '请先按安装包规定完成本阶段的事实核对和总纲设计。本轮交付全剧元数据与角色表，场次正文由后续分段提交。商品保护优先于换皮。'
+      : '当前为中长剧本并行洗稿的阶段一，你**只需输出全剧元数据与统一换皮角色表**（严禁在此步输出 scenes 或 fullScriptText，请保持内部思考极简、勿逐场推演正文，直接输出精简合法的 JSON 以便极速返回）。',
     '严格只输出如下 JSON 对象：',
     '{ "title": "新剧标题", "styleTag": "风格标签", "rewriteSummary": "一句话改编总纲", "changeHighlights": ["亮点1", "亮点2", "亮点3", "亮点4"], "hookLine3s": "开场3秒钩子台词", "conflictArc": { "hook": "", "escalation": "", "twistOrReveal": "", "climaxOrDemo": "", "ctaOrEnding": "" }, "characters": [{ "name": "新角色名", "role": "主角/反派/配角", "persona": "人设性格", "voiceTone": "声线语气" }], "characterRenameMap": { "原角色名": "新角色名" }, "locationRenameMap": { "原场景名": "新场景名" }, "propRenameMap": { "原道具或术语": "新道具或术语" } }',
   ].join('\n\n')
@@ -2672,6 +2678,7 @@ async function executeStage2LongFormParallelCore(params: {
   })
   recordUsage(bibleRes)
   const bibleRaw = bibleRes.json
+  if (params.protectedNames) verifyProducts(params.protectedNames, '总纲', bibleRaw, currentPackageSession(params.skill)?.audit)
 
   const lockedTitle = cleanText(bibleRaw.title, params.s1.title || params.item.title)
   const lockedStyleTag = cleanText(bibleRaw.styleTag, params.skill.name)
@@ -2719,7 +2726,7 @@ async function executeStage2LongFormParallelCore(params: {
       params.stageParams.tone ? `目标语调/情绪风格：${params.stageParams.tone}` : '',
       params.productPromptBlock || (params.productBrief ? `带货/商品植入信息：\n${JSON.stringify(params.productBrief, null, 2)}` : ''),
       params.stageParams.customInstruction ? `导演特别指示：${params.stageParams.customInstruction}` : '',
-      `已锁定的全剧设定（所有角色名、场景名、道具术语与风格必须全篇严格一致，严禁原片旧名回流）：\n${JSON.stringify({
+      `已锁定的全剧设定（所有角色名、场景名、道具术语与风格必须全篇严格一致，严禁原片旧名回流${params.protectedNames ? '，受保护商品和演示名称除外' : ''}）：\n${JSON.stringify({
         title: lockedTitle,
         styleTag: lockedStyleTag,
         ...(params.targetProductName ? { targetProductName: params.targetProductName } : {}),
@@ -2785,6 +2792,7 @@ async function executeStage2LongFormParallelCore(params: {
 
   assertStrictWorkflowArtifact('script_rewrite', combinedRaw)
   const artifact = normalizeStage2RewrittenScript(combinedRaw, params.item, params.skill, params.stageParams)
+  if (params.protectedNames) verifyProducts(params.protectedNames, '终稿', { scenes: artifact.scenes }, currentPackageSession(params.skill)?.audit)
   assertNormalizedWorkflowArtifact('script_rewrite', artifact)
   const report = evaluateWorkflowQuality({
     stage: 'script_rewrite',
@@ -2844,6 +2852,13 @@ async function executeStage2ScriptRewriteCore(params: {
         ? s1.beats.filter((b) => selectedChapters.some((ch) => b.beatIndex >= ch.beatStartIndex && b.beatIndex <= ch.beatEndIndex))
         : s1.beats)
     : []
+  const sourceForProtection = selectedChapters?.length
+    ? scopedBeats.map(b => [b.visualAction, b.dialogue, b.voiceover].join('\n')).join('\n')
+    : s1?.editedScriptText || s1?.fullScriptText || fallbackPasted
+  const protectedNames = params.stageParams.replaceProduct === false ||
+    (currentPackageSession(params.skill) && !productReplacement.replaceProduct && !productBrief)
+    ? originalProducts(sourceForProtection) : undefined
+  if (protectedNames) productReplacement.promptBlock = preservationPrompt(protectedNames)
   const compactBeats = scopedBeats.length > 80
     ? scopedBeats.map((b) => ({
         beatIndex: b.beatIndex,
@@ -2917,6 +2932,7 @@ async function executeStage2ScriptRewriteCore(params: {
       resolvedDuration,
       intensityLabel,
       productBrief,
+      protectedNames,
       productPromptBlock: productReplacement.promptBlock,
       targetProductName: productReplacement.replaceProduct ? productReplacement.targetProductName : null,
       visualStyle,
@@ -3024,7 +3040,11 @@ async function executeStage2ScriptRewriteCore(params: {
       })
     },
     validateRaw: (json) => assertStrictWorkflowArtifact('script_rewrite', json),
-    normalize: (json) => normalizeStage2RewrittenScript(json, params.item, params.skill, params.stageParams),
+    normalize: (json) => {
+      const artifact = normalizeStage2RewrittenScript(json, params.item, params.skill, params.stageParams)
+      if (protectedNames) verifyProducts(protectedNames, '终稿', { ...json, scenes: artifact.scenes }, currentPackageSession(params.skill)?.audit)
+      return artifact
+    },
     validateNormalized: (artifact) => assertNormalizedWorkflowArtifact('script_rewrite', artifact),
     executionMeta: params.executionMeta,
   })
@@ -7437,13 +7457,16 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
       })
     : null
   skill = selectSkillSource(skill, selectedSource)
-  if (selectedSource === 'skill_package' && packageRequest === undefined && skill?.persistedPackage && skill.skillPackage
-    && params.stage !== 'script_analysis' && run.runMode === 'gated' && stageConfig.gateMode === 'manual_review'
-    && process.env.WORKFLOW_PACKAGE_AGENT_ACTOR === params.actorId) {
-    const { files, instructions } = skill.skillPackage
-    const paths = Object.keys(files).filter((key) => key.startsWith('references/') && instructions.split(/[。；\n]/).some((line) => line.includes(key) && /必读|必须(?:先)?读取|强制(?:先)?读取|must read/i.test(line)))
+  const manual = run.runMode === 'gated' && stageConfig.gateMode === 'manual_review'
+  // Resolve once at submission. A worker must not silently upgrade a previously queued task.
+  if (!isWorkerExecution && packageRequest === undefined && skill?.skillPackage &&
+    stageEngine(skill, params.stage, selectedSource, manual) === 'package_agent' &&
+    process.env.WORKFLOW_PACKAGE_AGENT_ACTOR === params.actorId) {
+    const paths = requiredReferences(skill.skillPackage.instructions)
     packageRequest = { id: skill.id, version: skill.version, limit: 16, paths, instruction: '' }
   }
+  const executionEngine = packageRequest !== undefined ? 'package_agent' as const
+    : selectedSource === 'system_prompt' ? 'system_prompt' as const : 'legacy' as const
   if (skill && packageRequest !== undefined) skill = { ...skill }
   if (!isWorkerExecution && packageRequest !== undefined) {
     if (run.runMode !== 'gated' || stageConfig.gateMode !== 'manual_review') {
@@ -7571,6 +7594,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
             ...item.stageStates[params.stage],
             status: 'running',
             executionKey,
+            ...(params.stage !== 'video_gen' ? { executionEngine } : {}),
             skillSlug: skill?.slug || '',
             skillId: skill?.id ?? null,
             skillName: skill?.name ?? null,
@@ -7772,6 +7796,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
         executionMeta,
         ...(isPastedScriptS1 ? { skipReview: true, nextStageOverride: requestedTargetStage } : {}),
       })
+      if (params.stage !== 'video_gen') transition.stageStates[params.stage].executionEngine = executionEngine
       if (packageAudit || current.stageOutputs.packageReports?.[params.stage]) {
         const reports = { ...current.stageOutputs.packageReports }
         if (packageAudit) reports[params.stage] = packageAudit
@@ -7833,8 +7858,10 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
       ? (error.message && error.message.trim() ? error.message.trim() : '质量检查失败')
       : error instanceof Error ? error.message : String(error)
     const rawQc = isQcFailed ? asRecord(error.details || {}).qc : null
-    const qcReport = normalizeWorkflowQcReport(rawQc)
-      || (isQcFailed ? normalizeWorkflowQcReport(executionMeta.qcReport) : null)
+    const qcReport = error instanceof ProductProtectionError
+      ? { status: 'failed' as const, checkedAt: new Date().toISOString(), retryCount: 0,
+          violations: [{ rule: 'structure' as const, path: 'product', message }] }
+      : normalizeWorkflowQcReport(rawQc) || (isQcFailed ? normalizeWorkflowQcReport(executionMeta.qcReport) : null)
     const pausedReport = currentPackageSession(skill)?.audit
     if (pausedReport?.question) {
       const paused = await updateBatchItemWithRetry(item.id, (latest) => {

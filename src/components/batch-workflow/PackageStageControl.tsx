@@ -3,6 +3,7 @@ import { AppIcon } from '@/components/ui/icons'
 import { useState } from 'react'
 import { ViewportDialogLayer } from '@/components/frameos/ViewportDialogLayer'
 import type { BatchItemDTO, WorkflowSkillDTO, StageParams } from '@/lib/batch-workflow/types'
+import { requiredReferences } from '@/lib/batch-workflow/stage-engine'
 import { hasProgressiveSkillResources } from '@/lib/batch-workflow/skill-package'
 
 export function PackageStageControl({
@@ -21,15 +22,8 @@ export function PackageStageControl({
   const [busy, setBusy] = useState(false)
   const [instruction, setInstruction] = useState('')
   const [limit, setLimit] = useState(16)
-  const [paths, setPaths] = useState(() =>
-    Object.keys(pkg?.files ?? {}).filter(
-      (key) =>
-        key.startsWith('references/') &&
-        pkg?.instructions
-          .split(/[。；\n]/)
-          .some((line) => line.includes(key) && /必读|必须(?:先)?读取|强制(?:先)?读取|must read/i.test(line)),
-    ),
-  )
+  const [required] = useState(() => requiredReferences(pkg?.instructions ?? ''))
+  const [paths, setPaths] = useState(required)
   if (
     !skill.persistedPackage ||
     !pkg ||
@@ -67,7 +61,7 @@ export function PackageStageControl({
       <button type="button" className={`wf-ctrl-chip is-package-report${question || report?.issues.length ? ' needs-review' : ''}`}
         aria-haspopup="dialog" aria-expanded={open} title="查看核对提示、选择参考资料或运行安装包" onClick={() => setOpen(true)}>
         <AppIcon name={question || report?.issues.length ? 'alert' : 'folder'} className="h-3.5 w-3.5" />
-        {question ? '回答问题' : report?.issues.length ? `${report.issues.length} 项待核对` : '安装包执行'}
+        {question ? '回答问题' : report?.issues.length ? `${report.issues.length} 项待核对` : report ? '执行记录' : '资料与执行'}
       </button>
       {open && (
         <ViewportDialogLayer>
@@ -91,9 +85,15 @@ export function PackageStageControl({
                 {report && (
                   <section className="space-y-2">
                     <strong>
-                      最近一次执行 · {report.requests} 次请求 · {report.preloaded.length} 个预载文件
+                      {report.requests ? `安装包 Agent · ${report.requests} 次请求 · ${report.preloaded.length} 个预载文件` : '历史回放 · 无请求记录'}
                     </strong>
-                    <p>预载表示已加入请求。以下程序提示需要人工核对，语速按 6 字/秒初筛。</p>
+                    <p>预载表示资料已加入上下文。文件调用和程序检查以记录为准，不代表已完成独立专业审核。</p>
+                    {report.requests > 0 && <div className="wf-engine-summary">
+                      <strong>执行步骤</strong>
+                      {[...new Set(report.turns.map(turn => turn.action))].map(action => <p key={action}>{action} · {report.turns.filter(turn => turn.action === action).length} 次返回</p>)}
+                      {report.events.map((event, index) => <p key={index}>{event}</p>)}
+                      {skill.stage === 'script_rewrite' && /G1/.test(pkg.instructions) && <p>G1–G4 独立审核 · 无独立审核记录，请人工复核。</p>}
+                    </div>}
                     {report.issues.map((line, i) => (
                       <p key={i}>{line}</p>
                     ))}
@@ -119,19 +119,21 @@ export function PackageStageControl({
                 ) : (
                   <details>
                     <summary>随主指令预载 {paths.length} 份资料</summary>
-                    <p>按主指令措辞初选，请核对条件资料。其余文件可按需读取，脚本不会执行。</p>
+                    <p>主指令中识别出的 {required.length} 份必读资料将自动加入。可补充其他参考文件，脚本不会执行。</p>
                     {Object.keys(pkg.files)
                       .filter((path) => path !== 'SKILL.md')
                       .map((path) => (
                         <label key={path} className="block break-all py-1">
                           <input
                             type="checkbox"
+                            className="wf-agent-check"
+                            disabled={required.includes(path)}
                             checked={paths.includes(path)}
                             onChange={(e) =>
                               setPaths(e.target.checked ? [...paths, path] : paths.filter((k) => k !== path))
                             }
                           />{' '}
-                          {path}
+                          {path}{required.includes(path) ? ' · 必读' : ''}
                         </label>
                       ))}
                   </details>

@@ -1,5 +1,6 @@
 import { calls, digest, inspect } from '../skill-agent/runtime.mjs'
 import { convert } from '../skill-agent/artifacts.mjs'
+import { requiredReferences } from './stage-engine'
 import { hasProgressiveSkillResources } from './skill-package'
 import type { WorkflowSkillDTO, BatchItemDTO, WorkflowStage } from './types'
 
@@ -69,7 +70,8 @@ export function preparePackageSession(
   )
     throw Error('安装包执行参数无效')
   const files = pkg.files
-  const preloaded = Array.from(new Set(['SKILL.md', ...options.paths]))
+  const required = requiredReferences(pkg.instructions || files['SKILL.md'])
+  const preloaded = Array.from(new Set(['SKILL.md', ...required, ...options.paths]))
   const body = preloaded
     .map((path) => {
       if (typeof path !== 'string' || !Object.hasOwn(files, path) || !files[path].trim())
@@ -235,6 +237,7 @@ export function auditStage(
   const upstream = item.stageOutputs
   const project = { scenes: upstream.script_rewrite?.scenes, items: upstream.asset_extraction?.items }
   const result = convert(stage, output, project)
+  session.audit.events.push(`阶段成果 · ${stage} 结构检查完成，${result.issues.length} 项提示`)
   session.audit.issues.push(...result.issues)
   return session.audit
 }

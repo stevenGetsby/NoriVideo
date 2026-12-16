@@ -1131,6 +1131,7 @@ export interface VideoGenArtifact {
 // ============================================================
 
 export interface BatchStageState {
+  executionEngine?: import('./stage-engine').StageEngine
   status: BatchStageExecutionStatus
   skillSlug: string
   skillId?: string | null

@@ -24,6 +24,37 @@
   border-radius: var(--wf-control-radius);
 }
 .wf-studio.is-unified .wf-shot-meta .wf-select[aria-invalid='true'] { color: var(--fos-primary-text); }
+.wf-engine-summary {
+  padding: 12px 14px;
+  border: 1px solid var(--fos-border-soft);
+  border-radius: 10px;
+  background: var(--fos-bg-1);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.wf-engine-summary p { color: var(--fos-text-2); margin-top: 6px; font-size: 12px; }
+.wf-agent-check {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  vertical-align: middle;
+  height: 16px;
+  width: 16px;
+  border-radius: 4px;
+  border: 1px solid var(--fos-border-strong);
+  color: var(--fos-primary-text);
+}
+.wf-agent-check:checked { background: var(--workspace-selected); border-color: currentColor; }
+.wf-agent-check:checked::before {
+  content: '';
+  width: 5px;
+  height: 9px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+.wf-agent-check:disabled { opacity: .7; }
+.wf-agent-check:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .wf-step-hint { display: none; }
 @media (min-width: 850px) and (min-height: 640px) {
   .wf-studio.is-unified > .wf-ribbon.is-compact .wf-stage-node {

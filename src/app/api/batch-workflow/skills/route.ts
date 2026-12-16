@@ -82,7 +82,9 @@ export const GET = apiHandler(async (request: NextRequest) => {
   })
 
   return NextResponse.json({
-    skills: wantSummary ? skills.map(toWorkflowSkillSummary) : skills,
+    skills: wantSummary ? skills.map(toWorkflowSkillSummary) : skills.map(skill =>
+      skill.persistedPackage && actor.actorId !== process.env.WORKFLOW_PACKAGE_AGENT_ACTOR
+        ? { ...skill, persistedPackage: false } : skill),
     canManageSkills: admin,
   })
 })

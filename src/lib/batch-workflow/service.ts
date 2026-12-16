@@ -397,6 +397,8 @@ export function mapBatchItemRow(row: {
     const normalizedQcReport = normalizeWorkflowQcReport(entry.qcReport)
     stageStates[stage] = {
       status: (typeof entry.status === 'string' ? entry.status : 'pending') as BatchStageState['status'],
+      ...(entry.executionEngine === 'legacy' || entry.executionEngine === 'system_prompt' || entry.executionEngine === 'package_agent'
+        ? { executionEngine: entry.executionEngine } : {}),
       skillSlug: typeof entry.skillSlug === 'string' ? entry.skillSlug : '',
       skillId: typeof entry.skillId === 'string' ? entry.skillId : null,
       skillName: typeof entry.skillName === 'string' ? entry.skillName : null,
