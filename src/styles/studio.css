@@ -684,6 +684,25 @@ html .works-view .ps-root .ps-toolbar {
   border-radius: 0;
   box-shadow: none;
 }
+/* Reserve headroom across the row so single and stacked covers stay aligned.
+   Only the individual frames clip images; the two rear layers extend above the tile. */
+.works-view .ps-root .ps-grid:has(.cv-frame[data-layer='middle']) .ps-tile {
+  margin-top: 18px;
+}
+.works-view .ps-root .ps-grid .ps-open:has(.cv-frame[data-layer='middle']),
+.works-view .ps-root .ps-grid .cv-stack:has(.cv-frame[data-layer='middle']) {
+  overflow: visible;
+}
+.works-view .ps-root .ps-grid .cv-stack:has(.cv-frame[data-layer='middle']),
+.works-view .ps-root .ps-grid .cv-stack:has(.cv-frame[data-layer='middle']) .cv-frame[data-layer='front'] {
+  border-radius: 15px 15px 0 0;
+}
+.works-view .ps-root .ps-grid .cv-stack .cv-frame:is([data-layer='middle'], [data-layer='back']) {
+  border-radius: 15px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--workspace-muted) 65%, var(--workspace-border)), 0 -2px 5px #0002;
+}
+.works-view .ps-root .ps-grid .cv-stack .cv-frame[data-layer='middle'] { translate: 0 -2px; }
+.works-view .ps-root .ps-grid .cv-stack .cv-frame[data-layer='back'] { translate: 0 -5px; }
 .works-view .ps-root .ps-grid .ps-open strong {
   display: block;
   margin: 13px 42px 4px 15px;
