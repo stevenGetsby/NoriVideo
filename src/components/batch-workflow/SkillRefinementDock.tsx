@@ -633,6 +633,7 @@ export function SkillRefinementDock({
         fewShotExamples: nextProposal.nextFewShotExamples,
         qcRules: nextProposal.nextQcRules,
         modelPreferences: nextProposal.nextModelPreferences,
+        ...(nextProposal.nextSkillPackage ? { skillPackage: nextProposal.nextSkillPackage } : {}),
       }
       setActiveDraftPatch(draftPatch)
 
@@ -701,6 +702,7 @@ export function SkillRefinementDock({
           fewShotExamples: patch.fewShotExamples ?? currentSkill.fewShotExamples,
           qcRules: patch.qcRules !== undefined ? patch.qcRules : currentSkill.qcRules,
           modelPreferences: patch.modelPreferences !== undefined ? patch.modelPreferences : currentSkill.modelPreferences,
+          ...(patch.skillPackage ? { skillPackage: patch.skillPackage } : {}),
         }),
       })
       if (!response.ok) {
@@ -753,6 +755,7 @@ export function SkillRefinementDock({
           fewShotExamples: patch.fewShotExamples ?? currentSkill.fewShotExamples,
           qcRules: patch.qcRules !== undefined ? patch.qcRules : currentSkill.qcRules,
           modelPreferences: patch.modelPreferences !== undefined ? patch.modelPreferences : currentSkill.modelPreferences,
+          ...(patch.skillPackage ? { skillPackage: patch.skillPackage } : {}),
           cloneFromSkillId: currentSkill.id,
           parentSkillId: currentSkill.id,
           changeNote: changeNote.trim() || proposal?.changeNote || feedback.trim().slice(0, 140) || `基于 ${currentSkill.name} v${currentSkill.version} 调优创建`,

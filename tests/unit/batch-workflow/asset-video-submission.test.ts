@@ -84,7 +84,7 @@ describe('S5 skill precedence and bounded submission', () => {
     expect(result.outcome).toBe('running')
     expect(submitMock.submitTask).toHaveBeenCalledOnce()
     const request = submitMock.submitTask.mock.calls[0][0]
-    expect(request.payload).toMatchObject({ prompt: 'override', aspectRatio: '16:9', resolution: '480p', inputMode: 'text', videoModel: 'run-video', duration: 15 })
+    expect(request.payload).toMatchObject({ prompt: 'override\n禁止生成字幕、花字或其他叠加文字。对白和旁白仅作声音及口型参考，保留场景中原有的实物文字。', aspectRatio: '16:9', resolution: '480p', inputMode: 'text', videoModel: 'run-video', duration: 15 })
     expect(result.item.stageOutputs.video_gen?.shots[0]).toMatchObject({ durationSec: 15, prompt: 'override' })
   })
   it('honors user modelConfig videoResolution/aspectRatio/generateAudio over stale template 720p stageParams', async () => {
@@ -144,7 +144,7 @@ describe('S5 skill precedence and bounded submission', () => {
     setup(2, { storyboard: { shots: [shot(1), shot(2)], aspectRatio: '9:16' }, video_gen: { shots: [{ shotId: 's1', takes: [{ takeIndex: 0, status: 'ready', videoUrl: 'old' }], selectedTakeIndex: 0 }, { shotId: 's2', takes: [], selectedTakeIndex: -1 }] } })
     await expect(videos()).rejects.toMatchObject({ code: 'INVALID_PARAMS' })
     const result = await videos({ shotIds: ['s1'] })
-    expect(submitMock.submitTask).toHaveBeenCalledOnce(); expect(submitMock.submitTask.mock.calls[0][0].payload.prompt).toBe('prompt-1')
+    expect(submitMock.submitTask).toHaveBeenCalledOnce(); expect(submitMock.submitTask.mock.calls[0][0].payload.prompt).toBe('prompt-1\n禁止生成字幕、花字或其他叠加文字。对白和旁白仅作声音及口型参考，保留场景中原有的实物文字。')
     expect(result.item.stageOutputs.video_gen?.shots[0].takes).toHaveLength(2)
   })
   it('passes regenerateAll to the S5 core when ready takes exist, while the default remains rejected', async () => {
@@ -162,7 +162,7 @@ describe('S5 skill precedence and bounded submission', () => {
       active++; peak = Math.max(peak, active)
       await new Promise((r) => setTimeout(r, 5))
       active--
-      if (payload.prompt === 'prompt-2') throw new Error('one failure')
+      if (payload.prompt.split('\n')[0] === 'prompt-2') throw new Error('one failure')
       db.tasks.push({})
       return { taskId: `task-${calls}` }
     })

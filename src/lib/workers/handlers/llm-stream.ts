@@ -39,6 +39,7 @@ export function createWorkerLLMStreamCallbacks(
   job: Job<TaskJobData>,
   streamContext: WorkerLLMStreamContext,
   activeController?: WorkerLLMActiveController,
+  options?: { progressOnly?: boolean; packageProgress?: () => boolean },
 ): WorkerInternalLLMStreamCallbacks {
   const maxChunkChars = 128
   const activeProbeIntervalMs = 600
@@ -115,6 +116,7 @@ export function createWorkerLLMStreamCallbacks(
     onStage: ({ stage, provider, step }) => {
       ensureActiveOrThrow(`worker_llm_stage:${stage}`)
       scheduleActiveProbe()
+      if (options?.packageProgress?.()) return
       const stageLabel =
         stage === 'submit'
           ? 'progress.runtime.stage.llmSubmit'
@@ -157,7 +159,7 @@ export function createWorkerLLMStreamCallbacks(
     onChunk: ({ kind, delta, lane, step }) => {
       ensureActiveOrThrow('worker_llm_stream')
       scheduleActiveProbe()
-      if (!delta) return
+      if (!delta || options?.progressOnly) return
       const stepId = typeof step?.id === 'string' && step.id.trim() ? step.id.trim() : null
       const stepAttempt =
         typeof step?.attempt === 'number' && Number.isFinite(step.attempt)
@@ -202,6 +204,7 @@ export function createWorkerLLMStreamCallbacks(
     },
     onComplete: (text, step) => {
       ensureActiveOrThrow('worker_llm_complete')
+      if (options?.packageProgress?.()) { scheduleActiveProbe(); return }
       const stepId = typeof step?.id === 'string' && step.id.trim() ? step.id.trim() : null
       const stepAttempt =
         typeof step?.attempt === 'number' && Number.isFinite(step.attempt)
@@ -237,6 +240,7 @@ export function createWorkerLLMStreamCallbacks(
         throw error
       }
       ensureActiveOrThrow('worker_llm_error')
+      if (options?.packageProgress?.()) { scheduleActiveProbe(); return }
       const stepId = typeof step?.id === 'string' && step.id.trim() ? step.id.trim() : null
       const stepAttempt =
         typeof step?.attempt === 'number' && Number.isFinite(step.attempt)

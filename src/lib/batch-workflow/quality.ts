@@ -171,6 +171,7 @@ export function assertNormalizedWorkflowArtifact(stage: WorkflowStage, artifact:
 export function assertStoryboardCoverage(params: {
   shots: ReadonlyArray<{ sceneIndex?: unknown; sceneEndIndex?: unknown; durationSec?: unknown }>
   expectedUnitIndices: readonly number[]
+  requireExplicitCoverage?: boolean
   truncated?: boolean
   contextLabel?: string
 }): void {
@@ -210,6 +211,10 @@ export function assertStoryboardCoverage(params: {
     if (endIdx > maxCovered) maxCovered = endIdx
   }
 
+  if (params.requireExplicitCoverage) {
+    const missing = unitIndices.filter(index=>!coveredSet.has(index))
+    if (missing.length) throw new Error(`S4 分镜未覆盖第 ${missing.join('、')} 场。合并场次请标明 sceneIndex 和 sceneEndIndex。`)
+  }
   const distinctCovered = coveredSet.size
 
   if (params.truncated) {

@@ -7,6 +7,7 @@ import {
 } from '@/lib/batch-workflow/types'
 import {
   canvasImageAspectRatioOptions,
+  isOpenLuxImageModelKey,
   supportsAdaptiveAspectRatioForVideoModel,
   type CanvasImageAspectRatio,
 } from '@/lib/canvas/generator-options'
@@ -226,6 +227,17 @@ export function normalizeVideoResolutionForOptions(
   return supportedOptions[0] || fallback
 }
 
+export function modelDeclaresNoImageResolution(model?: AspectRatioModelOptionLike | null): boolean {
+  if (!model) return false
+  const effectiveKey = getEffectiveModelKey(model)
+  if (isOpenLuxImageModelKey(effectiveKey)) return true
+  const opts = getModelOptions(model, 'image')
+  if (!opts) return false
+  if (Array.isArray(opts.resolution) && opts.resolution.length === 0) return true
+  if (Array.isArray(opts.resolutionOptions) && opts.resolutionOptions.length === 0) return true
+  return false
+}
+
 export interface ImageDraftSlice {
   imageAspectRatio: ImageAspectRatio
   imageResolution: string
@@ -236,6 +248,7 @@ export interface ImageModelCapabilities {
   aspectRatioOptions: readonly string[]
   resolutionOptions: readonly string[]
   qualityOptions: readonly ImageQualityLevel[]
+  supportsResolution?: boolean
 }
 
 export function normalizeImageDraftForModel(
@@ -252,9 +265,11 @@ export function normalizeImageDraftForModel(
   const matchedResolution = resolutionOptions.find(
     (option) => option.toLowerCase() === prev.imageResolution.toLowerCase(),
   )
-  const imageResolution = resolutionOptions.length > 0
-    ? (matchedResolution || (resolutionOptions.includes('2K') ? '2K' : resolutionOptions[0]))
-    : prev.imageResolution
+  const imageResolution = caps.supportsResolution === false
+    ? 'auto'
+    : resolutionOptions.length > 0
+      ? (matchedResolution || (resolutionOptions.includes('2K') ? '2K' : resolutionOptions[0]))
+      : prev.imageResolution
   const imageQuality = qualityOptions.length === 0 || qualityOptions.includes(prev.imageQuality)
     ? prev.imageQuality
     : qualityOptions[0]

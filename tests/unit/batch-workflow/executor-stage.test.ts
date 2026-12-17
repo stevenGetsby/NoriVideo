@@ -49,6 +49,7 @@ vi.mock('@/lib/model-capabilities/lookup', () => ({
 }))
 
 import { advanceBatchRun, reviewBatchItemStage, runBatchItemStage, selectShotTake, syncBatchItemTaskStatuses } from '@/lib/batch-workflow/executor'
+import { reviewKey } from '@/lib/batch-workflow/rewrite-review'
 import { WORKFLOW_STAGES, type WorkflowStage } from '@/lib/batch-workflow/types'
 
 function itemRow(index = 0, overrides: Record<string, unknown> = {}) {
@@ -123,6 +124,540 @@ describe('workflow execution queue and recovery', () => {
   function runWorkerForRace() {
     return runBatchItemStage({ workspaceOwnerId: 'ws-1', actorId: 'ws-1', batchRunId: 'run-1', itemId: 'item-0', stage: 'script_rewrite', executionKey: 'exec', taskId: 'task-1' })
   }
+
+  it.each(['storyboard','script_rewrite'] as const)('keeps %s alive while its worker is processing and expires a stopped heartbeat', async stage=>{
+    db.items=[itemRow(0,{currentStage:stage,status:'running',executionKey:'exec',stageStates:{[stage]:{status:'running',taskIds:['job'],executionKey:'exec',startedAt:new Date(Date.now()-24*60000).toISOString()}}})]
+    db.tasks=[{id:'job',status:'processing',heartbeatAt:new Date()}]
+    const sync=()=>syncBatchItemTaskStatuses({workspaceOwnerId:'ws-1',batchRunId:'run-1'})
+    await sync()
+    expect(db.items[0].executionKey).toBe('exec')
+    db.tasks[0].heartbeatAt=new Date(Date.now()-11*60000)
+    await sync()
+    expect(db.items[0].status).toBe('failed')
+  })
+
+  it('checkpoints out-of-order S4 batches and resumes only the missing first batch',async()=>{
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_ACTOR','ws-1');vi.stubEnv('WORKFLOW_PACKAGE_AGENT_IDS','skill-1')
+    try {
+      const instructions='Scene directions'
+      serviceMock.resolveWorkflowSkill.mockResolvedValue({...skill('storyboard'),version:1,persistedPackage:true,packageOrigin:'stored',skillPackage:{files:{'SKILL.md':instructions},instructions,frontmatter:{}}})
+      const scenes=Array.from({length:20},(_,i)=>({...scene('人物走向小桌'),sceneIndex:i+1,location:`room ${Math.floor(i/4)}`,durationSec:12}))
+      db.items=[itemRow(0,{currentStage:'storyboard',stageStates:{storyboard:{status:'pending'},script_rewrite:{status:'approved'},asset_extraction:{status:'approved'}},stageOutputs:{script_rewrite:{title:'测试',scenes,fullScriptText:'测试',estimatedDurationSec:240},asset_extraction:{items:[]}}})]
+      const args={workspaceOwnerId:'ws-1',actorId:'ws-1',batchRunId:'run-1',itemId:'item-0',stage:'storyboard' as const,skillIdOverride:'skill-1'}
+      const paid:number[]=[]
+      let resume=false
+      llmMock.runModelGatewayTextCompletion.mockImplementation(async ({messages})=>{
+        const units=JSON.parse(messages.at(-1).content.split('\n').find((l:string)=>l.startsWith('[{"sceneIndex"')))
+        const start=units[0].sceneIndex
+        paid.push(start)
+        if (!resume && start===1) return {content:'{"shots":[]}'}
+        return {content:JSON.stringify({shots:units.map(({sceneIndex:n}:any)=>({shotId:`s${n}`,shotIndex:n,sceneIndex:n,durationSec:12,videoPrompt:`人物走向小桌，镜尾实拍交接点${n}。`,referencedAssetIds:[]}))})}
+      })
+      async function run(limit=30){
+        await runBatchItemStage({...args,stageParamsOverride:{packageAgentV2:{id:'skill-1',version:1,limit,paths:[],instruction:'',...(resume?{resume:true}:{}),...(limit!==30?{assembleOnly:true}:{})}} as any})
+        const {id,payload}=db.tasks.at(-1)
+        return runBatchItemStage({...args,taskId:id,executionKey:payload.executionKey,stageParamsOverride:payload.stageParamsOverride})
+      }
+      const failed=await run()
+      expect(failed.outcome).toBe('failed')
+      expect(prismaMock.batchItem.updateMany.mock.calls.some(([q])=>q.data.stageOutputs?.packageFailures?.storyboard?.segments?.length)).toBe(true)
+      resume=true;paid.length=0
+      const ok=await run()
+      expect(ok.item.errorMessage).toBeFalsy()
+      expect(ok.outcome).toBe('waiting_review')
+      expect(paid).toEqual([1])
+      expect(ok.item.stageOutputs.storyboard?.shots).toHaveLength(20)
+      expect(ok.item.stageOutputs.packageFailures?.storyboard).toBeUndefined()
+      const complete = prismaMock.batchItem.updateMany.mock.calls.map(([q])=>q.data.stageOutputs?.packageFailures?.storyboard).find(a=>a?.segmentCount && a.segments?.length===a.segmentCount)
+      expect(complete).toBeDefined()
+      expect(ok.item.stageOutputs.packageReports?.storyboard?.segments).toBeUndefined()
+      db.items[0].stageOutputs.packageFailures={storyboard:JSON.parse(JSON.stringify(complete))}
+      paid.length=0
+      await expect(run(complete.requests+1)).rejects.toThrow()
+      const assembled=await run(complete.requests)
+      expect(assembled.outcome).toBe('waiting_review')
+      expect(assembled.item.stageOutputs.storyboard?.shots.map(s=>s.videoPrompt)).toEqual(ok.item.stageOutputs.storyboard?.shots.map(s=>s.videoPrompt))
+      expect(paid).toEqual([])
+      expect(assembled.item.stageStates.storyboard.costCny).toBe(0)
+      db.items[0].stageOutputs.packageFailures={storyboard:complete}
+      db.items[0].stageOutputs.script_rewrite.scenes[0].visualAction='Different action'
+      await expect(run(complete.requests)).rejects.toThrow(/变化|INVALID_PARAMS/)
+      expect(paid).toEqual([])
+    } finally {vi.unstubAllEnvs()}
+  })
+
+  it('does not silently rebill an empty package review',async()=>{
+    const {callWorkflowLlmJson}=await import('@/lib/batch-workflow/executor')
+    const {consumePackageUsageFromError}=await import('@/lib/batch-workflow/package-agent')
+    llmMock.runModelGatewayTextCompletion.mockResolvedValueOnce({content:'',usage:{prompt_tokens:30,completion_tokens:8}})
+    const error=await callWorkflowLlmJson({workspaceOwnerId:'ws-1',actorId:'ws-1',projectId:'proj-1',modelKey:'model-1',packageTextOnly:true,enableSkillTools:false,action:'batch-workflow.storyboard.board_review',systemPrompt:'Review',userPrompt:'Document',temperature:0.2} as any).catch(e=>e)
+    expect(error.message).toContain('为空')
+    expect(llmMock.runModelGatewayTextCompletion).toHaveBeenCalledTimes(1)
+    expect(consumePackageUsageFromError(error)?.usage).toEqual({inputTokens:30,outputTokens:8,calls:1})
+    expect(consumePackageUsageFromError(error)).toBeNull()
+  })
+
+  it.each(['failed','completed','canceled','processing'])('restores the saved board and retains the checkpoint once for a %s worker with no pulse',async status=>{
+    const saved={status:'waiting_review',skillId:'test',skillVersion:1,costCnyTotal:1}
+    const progress={skillId:'test',version:1,checkpointExecution:'job',failureCostCny:0.2,segmentCount:2,segments:[{index:2}]}
+    db.items=[itemRow(0,{currentStage:'storyboard',status:'running',executionKey:'job',stageStates:{storyboard:{status:'running',executionKey:'job',costCnyTotal:1,startedAt:new Date(Date.now()-14*60000).toISOString(),taskIds:['ended']}},stageOutputs:{storyboard:{shots:[]},packageReports:{storyboard:{skillId:'test',version:1}},packageFallback:{storyboard:{executionKey:'job',state:saved}},packageFailures:{storyboard:progress}}})]
+    db.tasks=[{id:'ended',status,heartbeatAt:status==='processing'?null:new Date()}]
+    const sync=()=>syncBatchItemTaskStatuses({workspaceOwnerId:'ws-1',batchRunId:'run-1'})
+    await sync();await sync()
+    expect(db.items[0].stageStates.storyboard).toMatchObject({status:'waiting_review',costCnyTotal:1.2})
+    expect(db.items[0].stageOutputs.packageFailures.storyboard.segments).toEqual(progress.segments)
+    expect(db.items[0].executionKey).toBeNull()
+  })
+
+  it('renews a long storyboard only on actual progress and expires after ten idle minutes',async()=>{
+    const {isTimedOutStageExecution}=await import('@/lib/batch-workflow/executor')
+    const {mapBatchItemRow}=await import('@/lib/batch-workflow/service')
+    const now=Date.now()
+    const current=mapBatchItemRow(itemRow(0,{stageStates:{storyboard:{status:'running',startedAt:new Date(now-25*60000).toISOString(),storyboardProgressAt:new Date(now-180000).toISOString()}}}) as any)
+    expect(isTimedOutStageExecution(current,'storyboard',now)).toBe(false)
+    expect(isTimedOutStageExecution(current,'storyboard',now+8*60000)).toBe(true)
+  })
+
+  it('shares the plan and actual prior closing shot across billed S4 batches', async()=>{
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_ACTOR','ws-1');vi.stubEnv('WORKFLOW_PACKAGE_AGENT_IDS','skill-1')
+    try {
+      const instructions='Scene directions'
+      serviceMock.resolveWorkflowSkill.mockResolvedValue({...skill('storyboard'),version:1,persistedPackage:true,packageOrigin:'stored',skillPackage:{files:{'SKILL.md':instructions},instructions,frontmatter:{}}})
+      const scenes=Array.from({length:20},(_,i)=>({...scene('人物走向小桌'),sceneIndex:i+1,location:`room ${Math.floor(i/4)}`,durationSec:12,onscreenText:'POST_ONLY'}))
+      db.items=[itemRow(0,{currentStage:'storyboard',stageStates:{storyboard:{status:'pending'},script_rewrite:{status:'approved'},asset_extraction:{status:'approved'}},stageOutputs:{script_rewrite:{title:'测试',scenes,fullScriptText:'POST_ONLY',estimatedDurationSec:240},asset_extraction:{items:[]}}})]
+      let ranges:any[]=[];let pos=0
+      const sent:string[]=[]
+      llmMock.runModelGatewayTextCompletion.mockImplementation(async ({messages})=>{
+        sent.push(JSON.stringify(messages))
+        if (sent.length===1) {
+          ranges=JSON.parse(messages.at(-1).content).ranges
+          return {content:JSON.stringify({plan:ranges.map(({start,end})=>({start,end,opening:'持笔面向窗户',closing:'背对柜台站好',design:'推近人物侧脸',quote:'人物走向小桌'}))})}
+        }
+        const range=ranges[pos++]
+        return {content:JSON.stringify({shots:range.units.map(({sceneIndex:n}:any)=>({shotId:`s${n}`,shotIndex:n,sceneIndex:n,durationSec:12,videoPrompt:`人物走向小桌，镜尾实拍交接点${n}。`,referencedAssetIds:[]}))})}
+      })
+      const args={workspaceOwnerId:'ws-1',actorId:'ws-1',batchRunId:'run-1',itemId:'item-0',stage:'storyboard' as const,skillIdOverride:'skill-1'}
+      await runBatchItemStage({...args,stageParamsOverride:{packageAgentV2:{id:'skill-1',version:1,limit:16,paths:[],instruction:'',planBoard:true}} as any})
+      const {id,payload}=db.tasks[0]
+      const done=await runBatchItemStage({...args,taskId:id,executionKey:payload.executionKey,stageParamsOverride:payload.stageParamsOverride})
+      expect(done.item.errorMessage).toBeFalsy(); expect(done.outcome).toBe('waiting_review')
+      expect(ranges.length).toBeGreaterThan(1);expect(sent.length).toBe(1+ranges.length)
+      expect(sent.join()).not.toContain('POST_ONLY')
+      for (let i=1;i<ranges.length;i++) {
+        expect(sent[i+1]).toContain('推近人物侧脸');expect(sent[i+1]).toContain(`实拍交接点${ranges[i-1].end}。`)
+      }
+      expect(done.item.stageOutputs.packageReports?.storyboard?.boundaries).toEqual(ranges.slice(0,-1).map(r=>r.end))
+    } finally {vi.unstubAllEnvs()}
+  })
+
+  it('reviews the saved board then verifies a bounded patch without overwriting the draft, asset choices or generation report',async()=>{
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_ACTOR','ws-1')
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_IDS','skill-1')
+    try {
+      const {boardKey,readyEdits}=await import('@/lib/batch-workflow/board-direction')
+      const instructions='Follow stage direction.'
+      serviceMock.resolveWorkflowSkill.mockResolvedValue({...skill('storyboard'),version:1,persistedPackage:true,packageOrigin:'stored',skillPackage:{files:{'SKILL.md':instructions},instructions,frontmatter:{}}})
+      const board={shots:[{shotId:'a',shotIndex:1,sceneIndex:1,videoPrompt:'人物走向小桌，左手持笔，背对窗户，镜尾右手放下笔。',durationSec:6,referencedAssetIds:[]}]}
+      const report={skillId:'skill-1',version:1,events:[],turns:[{text:'original'}]}
+      db.items=[itemRow(0,{currentStage:'storyboard',status:'waiting_review',stageStates:{storyboard:{status:'waiting_review'},script_rewrite:{status:'approved'},asset_extraction:{status:'approved'}},stageOutputs:{script_rewrite:{fullScriptText:'剧本',scenes:[{...scene('人物走向小桌'),onscreenText:'HIDDEN_POST_TEXT'}]},storyboard:board,packageReports:{storyboard:report}}})]
+      const args={workspaceOwnerId:'ws-1',actorId:'ws-1',batchRunId:'run-1',itemId:'item-0',stage:'storyboard' as const,forceRerun:true,skillIdOverride:'skill-1'}
+      const key=boardKey(db.items[0])
+      const run=async (boardCheck:object,limit=1)=>{
+        await runBatchItemStage({...args,stageParamsOverride:{packageAgentV2:{id:'skill-1',version:1,limit,paths:[],instruction:'',boardCheck}} as any})
+        const {payload,id}=db.tasks.at(-1)
+        return (await runBatchItemStage({...args,taskId:id,executionKey:payload.executionKey,stageParamsOverride:payload.stageParamsOverride})).item.stageOutputs
+      }
+      const checks=(pass:boolean)=>({checks:[{shot:1,result:pass?'pass':'issue',opening:'人物走向小桌',closing:pass?'左手放下笔':'右手放下笔',finding:'检查前后持笔手是否一致'}]})
+      const respond=(data:object)=>llmMock.runModelGatewayTextCompletion.mockResolvedValueOnce({content:JSON.stringify(data),usage:{prompt_tokens:12,completion_tokens:8}})
+      await expect(run({key:'stale'})).rejects.toThrow()
+      respond(checks(false))
+      const first=await run({key})
+      expect(first.boardReview?.error).toBeUndefined()
+      expect(first.boardReview?.checks[0].result).toBe('issue')
+      const request={key,targets:[1],review:first.boardReview?.createdAt}
+      await expect(run({...request,targets:[2]},2)).rejects.toThrow()
+      respond({edits:[{shot:1,before:'右手放下笔',after:'左手放下笔'}]});respond(checks(true))
+      const second=await run(request,2)
+      expect(second.boardReviewHistory).toEqual([first.boardReview])
+      expect(second.boardReview?.error).toBeUndefined()
+      expect(readyEdits(second.boardReview!)).toBe(true)
+      expect(second.storyboard).toEqual(board)
+      expect(second.packageReports?.storyboard).toEqual(report)
+      expect(llmMock.runModelGatewayTextCompletion).toHaveBeenCalledTimes(3)
+      expect(JSON.stringify(llmMock.runModelGatewayTextCompletion.mock.calls[2][0].messages)).toContain('左手放下笔')
+      expect(JSON.stringify(llmMock.runModelGatewayTextCompletion.mock.calls.map(c=>c[0].messages))).not.toContain('HIDDEN_POST_TEXT')
+    } finally {vi.unstubAllEnvs()}
+  })
+
+  it.each(['pass','missing'])('runs ordered package steps in the original queue with independent evidence (%s)',async mode=>{
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_ACTOR','ws-1')
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_IDS','skill-1')
+    try {
+      const instructions='## Workflow\n1. Extract dates\n2. Verify dates'
+      serviceMock.resolveWorkflowSkill.mockResolvedValue({...skill(),version:1,persistedPackage:true,packageOrigin:'stored',skillPackage:{files:{'SKILL.md':instructions},instructions,frontmatter:{}}})
+      const args={workspaceOwnerId:'ws-1',actorId:'ws-1',batchRunId:'run-1',itemId:'item-0',stage:'script_rewrite' as const,forceRerun:true,skillIdOverride:'skill-1'}
+      const request={id:'skill-1',version:1,limit:5,paths:[],instruction:'',steps:['Extract dates','Verify dates']}
+      await expect(runBatchItemStage({...args,stageParamsOverride:{packageAgentV2:{...request,steps:['invented']}} as any})).rejects.toThrow()
+      await runBatchItemStage({...args,stageParamsOverride:{packageAgentV2:request} as any})
+      const {payload,id}=db.tasks[0]
+      for (const finding of (mode==='pass'?['first finding','second finding']:['first finding'])) llmMock.runModelGatewayTextCompletion.mockResolvedValueOnce({content:JSON.stringify({finding,result:'pass',quote:mode==='pass'?'原始文本':'其他文本'}),usage:{prompt_tokens:12,completion_tokens:8}})
+      const done=await runBatchItemStage({...args,taskId:id,executionKey:payload.executionKey,stageParamsOverride:payload.stageParamsOverride})
+      const report=done.item.stageOutputs.packageReports?.script_rewrite
+      expect(done.outcome).toBe(mode==='pass'?'waiting_review':'failed')
+      expect(report?.requests).toBe(mode==='pass'?3:1)
+      expect(report?.stepResults).toHaveLength(mode==='pass'?2:0)
+      if(mode==='pass') {
+        expect(JSON.stringify(llmMock.runModelGatewayTextCompletion.mock.calls[1][0].messages)).toContain('first finding')
+        expect(JSON.stringify(llmMock.runModelGatewayTextCompletion.mock.calls[2][0].messages)).toContain('second finding')
+      }
+    } finally {vi.unstubAllEnvs()}
+  })
+
+  it('routes an existing manual project through Agent on ordinary rerun and persists actual execution evidence', async () => {
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_ACTOR', 'ws-1')
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_IDS', 'skill-1')
+    try {
+      const instructions = '强制先读取 `references/rules.md`，再读取 `references/check.md`。'
+      const files = { 'SKILL.md': instructions, 'references/rules.md': '原稿核对协议', 'references/check.md': '审核记录规范' }
+      serviceMock.resolveWorkflowSkill.mockResolvedValue({ ...skill(), persistedPackage: true, packageOrigin: 'stored',
+        skillPackage: { files, instructions, skillMd: instructions, dirName: 'test', frontmatter: { name: 'test', stage: 'script_rewrite' } },
+      })
+      const args = { workspaceOwnerId: 'ws-1', actorId: 'ws-1', batchRunId: 'run-1', itemId: 'item-0', stage: 'script_rewrite' as const, skillIdOverride: 'skill-1', forceRerun: true }
+      await runBatchItemStage(args)
+      const { payload, id } = db.tasks[0]
+      expect(payload.stageParamsOverride.packageAgentV2.paths).toEqual(['references/rules.md','references/check.md'])
+      const done = await runBatchItemStage({ ...args, taskId: id, executionKey: payload.executionKey, stageParamsOverride: payload.stageParamsOverride })
+      expect(done.outcome).toBe('waiting_review')
+      expect(done.item.stageStates.script_rewrite.executionEngine).toBe('package_agent')
+      const report = done.item.stageOutputs.packageReports?.script_rewrite
+      expect(report?.preloaded).toEqual(['SKILL.md','references/rules.md','references/check.md'])
+      expect(report?.requests).toBe(1)
+      expect(llmMock.runModelGatewayTextCompletion.mock.calls[0][0].messages[0].content).toContain('审核记录规范')
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it.each(['valid', 'invalid', 'error'])('reviews saved Agent scenes in a separate request without rerunning or replacing them (%s)', async mode => {
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_ACTOR', 'ws-1')
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_IDS', 'skill-1')
+    try {
+      const instructions = '必读 `references/rules.md`'
+      serviceMock.resolveWorkflowSkill.mockResolvedValue({ ...skill(), persistedPackage: true, packageOrigin: 'stored',
+        skillPackage: { files: { 'SKILL.md': instructions, 'references/rules.md': '核对资料' }, instructions, frontmatter: {} } })
+      const args = { workspaceOwnerId: 'ws-1', actorId: 'ws-1', batchRunId: 'run-1', itemId: 'item-0', stage: 'script_rewrite' as const, forceRerun: true }
+      await runBatchItemStage(args)
+      const worker = (task: any) => runBatchItemStage({ ...args, taskId: task.id, executionKey: task.payload.executionKey, stageParamsOverride: task.payload.stageParamsOverride })
+      const first = await worker(db.tasks[0])
+      const saved = first.item.stageOutputs.script_rewrite!
+      const submit = (key: string) => runBatchItemStage({ ...args, stageParamsOverride: { reviewSavedRewrite: key } as any })
+      await expect(submit('invalid-key')).rejects.toMatchObject({ code: 'INVALID_PARAMS' })
+      await submit(reviewKey('原始文本', saved))
+      const raw = JSON.stringify({ checks: [{ rule: '跨场道具与动作', scenes: [1], result: 'issue', evidence: '道具没有交接动作' }], edits: [] })
+      if (mode === 'error') llmMock.runModelGatewayTextCompletion.mockRejectedValue(new Error('模型不可用'))
+      else llmMock.runModelGatewayTextCompletion.mockResolvedValueOnce({ content: mode === 'valid' ? raw : 'bad json', usage: { inputTokens: 150, outputTokens: 60 } })
+      const done = await worker(db.tasks[1])
+      expect(done.outcome).toBe('waiting_review')
+      expect(done.item.stageOutputs.script_rewrite).toEqual(saved)
+      expect(done.item.stageStates.asset_extraction).toEqual(first.item.stageStates.asset_extraction)
+      expect(done.item.stageStates.script_rewrite.qcStatus).toEqual(first.item.stageStates.script_rewrite.qcStatus)
+      expect(done.item.stageOutputs.packageReports).toEqual(first.item.stageOutputs.packageReports)
+      expect(done.item.stageOutputs.rewriteReview?.checks).toHaveLength(mode === 'valid' ? 1 : 0)
+      expect(done.item.stageOutputs.rewriteReview?.issues.length).toBeGreaterThan(0)
+      expect(llmMock.runModelGatewayTextCompletion).toHaveBeenCalledTimes(2)
+      expect(llmMock.runModelGatewayTextCompletion.mock.calls[1][0].messages[0].content).toContain('核对资料')
+      expect(llmMock.runModelGatewayTextCompletion.mock.calls[1][0].messages[1].content).toContain('原始文本')
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it.each(['ok','commercial','badEvidence','unresolved','offScope','failure'])('revises only the selected saved issues and never overwrites the script (%s)', async mode => {
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_ACTOR','ws-1')
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_IDS','skill-1')
+    try {
+      serviceMock.resolveWorkflowSkill.mockResolvedValue({ ...skill(), persistedPackage:true, packageOrigin:'stored', skillPackage:{ files:{ 'SKILL.md':'原说明','references/rules.md':'资料' }, instructions:'原说明', frontmatter:{} } })
+      const args = {workspaceOwnerId:'ws-1',actorId:'ws-1',batchRunId:'run-1',itemId:'item-0',stage:'script_rewrite' as const,forceRerun:true}
+      async function execute(options?:unknown) {
+        await runBatchItemStage({...args,stageParamsOverride:options as any})
+        const task = db.tasks.at(-1)!
+        return runBatchItemStage({...args,taskId:task.id,executionKey:task.payload.executionKey,stageParamsOverride:task.payload.stageParamsOverride})
+      }
+      const first=await execute()
+      const saved=first.item.stageOutputs.script_rewrite!
+      const reviewSavedRewrite=reviewKey('原始文本',saved)
+      const rule='跨场道具与动作'
+      const respond=(value:unknown)=>llmMock.runModelGatewayTextCompletion.mockResolvedValueOnce({ content:JSON.stringify(value), usage:{prompt_tokens:130,completion_tokens:55} })
+      respond({checks:[{rule,scenes:[1],result:'issue',evidence:'缺少道具交接动作'}],edits:[]})
+      const review=(await execute({reviewSavedRewrite})).item.stageOutputs.rewriteReview!
+      const request={review:review.createdAt,rules:[rule],limit:2}
+      for (const invalid of [{...request,review:'old'},{...request,rules:['G1']},{...request,limit:1}]) {
+        await expect(execute({reviewSavedRewrite,reviseSavedRewrite:invalid})).rejects.toMatchObject({code:'INVALID_PARAMS'})
+      }
+      const edit={scene:mode==='offScope'?2:1,field:'visualAction',before:saved.scenes[0].visualAction,after:mode==='commercial'?'今天包邮':'从桌上拿起包袱，再递给母亲。',reason:'交代来源'}
+      respond({edits:[edit]})
+      const stopped = mode==='offScope'||mode==='commercial'
+      if (mode==='failure') llmMock.runModelGatewayTextCompletion.mockRejectedValueOnce(new Error('复查不可用'))
+      else if (!stopped) respond({verification:[rule,'1/visualAction'].map(rule=>({rule,scene:1,result:mode==='unresolved'?'issue':'fixed',quote:mode==='badEvidence'?'无效的原文':'从桌上拿起包袱',finding:'已补齐包袱的交接动作'}))})
+      const done=await execute({reviewSavedRewrite,reviseSavedRewrite:request})
+      expect(done.outcome).toBe('waiting_review')
+      expect(done.item.stageOutputs.script_rewrite).toEqual(saved)
+      expect(done.item.stageOutputs.rewriteReview).toEqual(review)
+      expect(done.item.stageStates.asset_extraction).toEqual(first.item.stageStates.asset_extraction)
+      const revision=done.item.stageOutputs.rewriteRevision!
+      expect(revision.calls).toBe(stopped?1:2)
+      expect(revision.edits).toEqual(mode==='ok'?[edit]:[])
+      expect(revision.issues.length>0).toBe(mode!=='ok')
+      if (mode==='unresolved') {
+        const previous=revision.createdAt
+        const repaired={...edit,after:'母亲从桌上拿起包袱，交给女儿。'}
+        respond({edits:[repaired]})
+        respond({verification:[rule,'1/visualAction'].map(rule=>({rule,scene:1,source:'change',result:'fixed',quote:'母亲从桌上拿起包袱',finding:'动作与交接顺序一致'}))})
+        const retried=await execute({reviewSavedRewrite,reviseSavedRewrite:{...request,continueFrom:previous}})
+        expect(retried.item.stageOutputs.rewriteRevision).toMatchObject({calls:2,edits:[repaired],issues:[]})
+        expect(retried.item.stageOutputs.script_rewrite).toEqual(saved)
+        expect(retried.item.stageOutputs.rewriteHistory?.at(-1)?.revisionResult).toEqual(revision)
+        expect(retried.item.stageStates.script_rewrite.usage).toMatchObject({calls:2,inputTokens:260,outputTokens:110})
+      }
+      if (mode==='failure' || mode==='badEvidence') {
+        expect(revision.proposals).toEqual([edit])
+        const calls=llmMock.runModelGatewayTextCompletion.mock.calls.length
+        const previous=revision.createdAt
+        const options={...request,continueFrom:previous,recheck:true}
+        await expect(execute({reviewSavedRewrite,reviseSavedRewrite:{...options,continueFrom:'stale'}})).rejects.toMatchObject({code:'INVALID_PARAMS'})
+        respond({verification:[rule,'1/visualAction'].map(rule=>({rule,scene:1,source:'change',result:'fixed',quote:'从桌上拿起包袱',finding:'已补齐包袱的交接动作'}))})
+        const checked=await execute({reviewSavedRewrite,reviseSavedRewrite:options})
+        expect(llmMock.runModelGatewayTextCompletion.mock.calls.length).toBe(calls+1)
+        expect(checked.item.stageOutputs.rewriteRevision).toMatchObject({calls:1,edits:[edit],recheck:true,issues:[]})
+        expect(checked.item.stageOutputs.rewriteHistory?.at(-1)?.revisionResult).toEqual(revision)
+        expect(checked.item.stageOutputs.script_rewrite).toEqual(saved)
+        expect(checked.item.stageStates.script_rewrite.usage).toMatchObject({calls:1,inputTokens:130,outputTokens:55})
+      }
+      if (mode==='ok') {
+        expect(done.item.stageStates.script_rewrite.usage).toMatchObject({calls:2,inputTokens:260,outputTokens:110})
+        expect(llmMock.runModelGatewayTextCompletion.mock.calls[2][0].messages[1].content).toContain('缺少道具交接动作')
+        expect(llmMock.runModelGatewayTextCompletion.mock.calls[3][0].messages[1].content).toContain(edit.after)
+        const next=await execute()
+        expect(next.item.stageOutputs.rewriteHistory?.at(-1)).toMatchObject({script:saved,review,revisionResult:revision})
+        expect(next.item.stageOutputs.rewriteRevision).toBeUndefined()
+        expect(next.item.stageOutputs.rewriteReview).toBeUndefined()
+      }
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it('retains the last reviewable result, records a failed attempt separately and resumes exactly once', async()=>{
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_ACTOR','ws-1')
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_IDS','skill-1')
+    try {
+      serviceMock.resolveWorkflowSkill.mockResolvedValue({...skill(),persistedPackage:true,packageOrigin:'stored',
+        skillPackage:{files:{'SKILL.md':'Output short scenes.'},instructions:'Output short scenes.',frontmatter:{}}})
+      const args={workspaceOwnerId:'ws-1',actorId:'ws-1',batchRunId:'run-1',itemId:'item-0',stage:'script_rewrite' as const,forceRerun:true}
+      const execute=async (resume=false)=>{
+        const opts={id:'skill-1',version:3,instruction:'',paths:[],limit:resume?3:1,...(resume?{resume:true}:{})}
+        await runBatchItemStage({...args,stageParamsOverride:{packageAgentV2:opts} as any})
+        const {payload,id}=db.tasks.at(-1)!
+        return runBatchItemStage({...args,taskId:id,executionKey:payload.executionKey,stageParamsOverride:payload.stageParamsOverride})
+      }
+      const first=await execute()
+      expect(first.outcome).toBe('waiting_review')
+      llmMock.runModelGatewayTextCompletion.mockResolvedValueOnce({content:'{"tool":"list_skill_files","args":{}}',usage:{prompt_tokens:50,completion_tokens:20}})
+      const failed=await execute()
+      expect(failed.outcome).toBe('failed')
+      expect(failed.item.stageStates.script_rewrite.status).toBe('waiting_review')
+      expect(failed.item.stageOutputs.packageReports).toEqual(first.item.stageOutputs.packageReports)
+      expect(failed.item.stageOutputs.script_rewrite).toEqual(first.item.stageOutputs.script_rewrite)
+      expect(failed.item.stageOutputs.packageFailures?.script_rewrite?.requests).toBe(1)
+      llmMock.runModelGatewayTextCompletion.mockResolvedValueOnce({content:JSON.stringify({scenes:[scene('重试完成')]}),usage:{prompt_tokens:80,completion_tokens:50}})
+      const resumed=await execute(true)
+      expect(resumed.outcome).toBe('waiting_review')
+      expect(resumed.item.stageOutputs.packageFailures?.script_rewrite).toBeUndefined()
+      expect(resumed.item.stageOutputs.packageReports?.script_rewrite?.requests).toBe(2)
+      expect(resumed.item.stageStates.script_rewrite.usage).toEqual({calls:1,inputTokens:80,outputTokens:50})
+      expect(llmMock.runModelGatewayTextCompletion.mock.calls.at(-1)![0].messages[1].content).toContain('上轮资料请求的结果')
+      expect(llmMock.runModelGatewayTextCompletion).toHaveBeenCalledTimes(3)
+    } finally {vi.unstubAllEnvs()}
+  })
+
+  it.each(['pass', 'repair', 'blocked', 'missing', 'budget', 'resume'])('runs opted-in S2 gates through the queued package and keeps previous work on failure (%s)', async mode => {
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_ACTOR', 'ws-1')
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_IDS', 'skill-1')
+    try {
+      const beats = Array.from({ length: 20 }, (_, i) => ({ beatIndex: i + 1, visualAction: `源动作第${i + 1}拍`, dialogue: '进屋坐坐吧', durationSec: 12 }))
+      const old = { title: '原有成果', scenes: [scene('不应变动')] }
+      db.items = [itemRow(0, { stageOutputs: { script_analysis: { fullScriptText: '旧稿', beats, estimatedDurationSec: 240 }, script_rewrite: old } })]
+      const instructions = 'G1 G2 G3 G4 FD01 FD12 五视角\n- 洗稿：references/A.md'
+      serviceMock.resolveWorkflowSkill.mockResolvedValue({ ...skill(), persistedPackage: true, packageOrigin: 'stored',
+        skillPackage: { files: { 'SKILL.md': instructions, 'references/A.md': '审核资料', 'tests/fixtures/s2-batch.json': '场次示例' }, instructions, frontmatter: {} } })
+      const args = { workspaceOwnerId: 'ws-1', actorId: 'ws-1', batchRunId: 'run-1', itemId: 'item-0', stage: 'script_rewrite' as const }
+      const option = { id: 'skill-1', version: 3, paths: [], instruction: '', stagedReview: true, limit: mode === 'budget' ? 7 : 16 }
+      await runBatchItemStage({ ...args, stageParamsOverride: { targetDurationSec: 240, packageAgentV2: option } as any })
+      const { payload, id } = db.tasks[0]
+      const handoffs = [{ afterPart: 1, state: '苏晚已把花束交给婆婆。' }, { afterPart: 2, state: '陆沉带着蛋糕回家了。' }]
+      let usedTool = false
+      let firstAttempt = true
+      llmMock.runModelGatewayTextCompletion.mockImplementation(async ({ messages }) => {
+        const text = messages[1].content as string
+        if (mode==='resume' && firstAttempt && text.includes('原剧本总览')) {
+          firstAttempt=false
+          return {content:'{"planning":"broken'}
+        }
+        const match = text.match(/rule 必须逐字对应 (\[.*?\])。/)
+        const gate = text.match(/(G[1-4]) 第 (\d+) 次审核/)
+        const result = (json: unknown) => ({ content: JSON.stringify(json), usage: { inputTokens: 10, outputTokens: 20 } })
+        if (match && gate) {
+          const rules = JSON.parse(match[1]) as string[]
+          return result({ checks: rules.map((rule, i) => {
+            const issue = (mode === 'repair' || mode === 'blocked') && gate[1] === 'G4' && gate[2] === '1' && i === 0
+            return { rule, scene: gate[1] === 'G3' ? i + 1 : 1, result: issue ? 'issue' : 'pass', severity: issue ? 'P1' : 'none',
+              finding: `${rule}核验交接物件的场次`, quote: mode === 'missing' ? '凭空捏造' : gate[1] === 'G1' ? '源动作第' : gate[1] === 'G2' ? '花束交给' : '把花递给婆婆' }
+          }) })
+        }
+        if (text.includes('只修订指明场次')) return result({ edits: [{ scene: mode === 'blocked' ? 2 : 1, field: 'visualAction', before: '把花递给婆婆', after: '起身把花递给婆婆' }] })
+        if (text.includes('原剧本总览')) return result({ title: '改编', stagingPlan: '交接花束', handoffs })
+        if (!usedTool) { usedTool = true; return { content: '\n\nread_skill_file\n{"path":"tests/fixtures/s2-batch.json"}' } }
+        return result({ scenes: [{ ...scene('把花递给婆婆'), dialogue: '苏晚（dialogue）：进屋坐坐吧' }] })
+      })
+      let done = await runBatchItemStage({ ...args, taskId: id, executionKey: payload.executionKey, stageParamsOverride: payload.stageParamsOverride })
+      if (mode==='resume') {
+        expect(done.outcome).toBe('failed')
+        const failed = db.items[0].stageOutputs.packageReports.script_rewrite
+        expect(failed.requests).toBe(2)
+        // Simulate a persisted pre-recovery response with one missing delimiter.
+        failed.turns[1].text = JSON.stringify({title:'改编',handoffs,stagingPlan:'交接花束'}).slice(0,-2)+'\n}'
+        const opts={...option,resume:true,paths:failed.preloaded}
+        await expect(runBatchItemStage({...args,stageParamsOverride:{targetDurationSec:120,packageAgentV2:opts} as any})).rejects.toMatchObject({code:'INVALID_PARAMS'})
+        await runBatchItemStage({...args,stageParamsOverride:{targetDurationSec:240,packageAgentV2:opts} as any})
+        const next=db.tasks.at(-1)!
+        done=await runBatchItemStage({...args,taskId:next.id,executionKey:next.payload.executionKey,stageParamsOverride:next.payload.stageParamsOverride})
+        const audit=done.item.stageOutputs.packageReports?.script_rewrite
+        expect(done.outcome).toBe('waiting_review')
+        expect(audit?.requests).toBe(9)
+        expect(audit?.gates?.map(g=>g.gate)).toEqual(['G1','G2','G3','G4'])
+        expect(audit?.events.filter(e=>e.includes('复用已完成'))).toHaveLength(2)
+        expect(llmMock.runModelGatewayTextCompletion.mock.calls[2][0].messages[1].content).toContain('G2 第 1 次审核')
+        expect(llmMock.runModelGatewayTextCompletion).toHaveBeenCalledTimes(9)
+        return
+      }
+      const report = done.item.stageOutputs.packageReports?.script_rewrite
+      if (mode === 'pass' || mode === 'repair') {
+        expect(done.item.errorMessage).toBeFalsy()
+        expect(done.outcome).toBe('waiting_review')
+        expect(report?.requests).toBe(mode === 'pass' ? 9 : 12)
+        expect(report?.gates?.map(g => g.gate)).toEqual(mode === 'pass' ? ['G1','G2','G3','G4'] : ['G1','G2','G3','G4','G3','G4'])
+        expect(report?.gates?.at(-1)?.results).toHaveLength(21)
+        expect(report?.events.join(' ')).toContain('read_skill_file tests/fixtures/s2-batch.json')
+        expect(llmMock.runModelGatewayTextCompletion.mock.calls.some(([call]) => call.messages[1].content.includes('场次示例'))).toBe(true)
+        const saved = done.item.stageOutputs.script_rewrite!
+        expect(saved.fullScriptText).not.toContain('dialogue')
+        expect(saved.scenes[0].visualAction).toBe(mode === 'pass' ? '把花递给婆婆' : '起身把花递给婆婆')
+        expect(saved.scenes[1].visualAction).toBe('把花递给婆婆')
+      } else {
+        expect(done.outcome).toBe('failed')
+        expect(done.item.stageOutputs.script_rewrite).toEqual(old)
+        expect(report?.requests).toBe(mode === 'budget' ? 0 : mode === 'missing' ? 1 : 10)
+        await expect(reviewBatchItemStage({ ...args, action: 'approve' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' })
+      }
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it('shares each outline handoff with its two adjacent writers and keeps long Agent requests bounded', async () => {
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_ACTOR', 'ws-1')
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_IDS', 'skill-1')
+    try {
+      const beats = Array.from({ length: 20 }, (_, i) => ({ beatIndex: i + 1, visualAction: `源动作第${i + 1}拍`, dialogue: '进屋坐坐吧', durationSec: 12 }))
+      db.items = [itemRow(0, { stageOutputs: { script_analysis: { fullScriptText: '旧稿', beats, estimatedDurationSec: 240 } } })]
+      serviceMock.resolveWorkflowSkill.mockResolvedValue({ ...skill(), persistedPackage: true, packageOrigin: 'stored',
+        skillPackage: { files: { 'SKILL.md': 'prompt', 'references/A.md': 'ref' }, instructions: 'prompt', frontmatter: {} } })
+      const args = { workspaceOwnerId: 'ws-1', actorId: 'ws-1', batchRunId: 'run-1', itemId: 'item-0', stage: 'script_rewrite' as const }
+      await runBatchItemStage({ ...args, stageParamsOverride: { targetDurationSec: 240 } })
+      const { payload, id } = db.tasks[0]
+      const handoffs = [{ afterPart: 1, state: '苏晚已把花束交给婆婆。' }, { afterPart: 2, state: '陆沉带着蛋糕回家了。' }]
+      llmMock.runModelGatewayTextCompletion.mockResolvedValueOnce({ content: JSON.stringify({ title: '新稿', handoffs }) })
+      const done = await runBatchItemStage({ ...args, taskId: id, executionKey: payload.executionKey, stageParamsOverride: payload.stageParamsOverride })
+      const prompts = llmMock.runModelGatewayTextCompletion.mock.calls.map(call => call[0].messages[1].content)
+      expect(prompts).toHaveLength(4)
+      expect(prompts[0]).toContain('源动作第20拍')
+      for (const h of handoffs) expect(prompts.slice(1).map(p => p.includes(h.state))).toEqual(h.afterPart === 1 ? [true, true, false] : [false, true, true])
+      expect(done.item.stageOutputs.packageReports?.script_rewrite?.events.join(' ')).toContain('2/2 条段落交接说明')
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it.each([false, true])('blocks a product swap at outline or after a single short-form correction (long=%s)', async (long) => {
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_ACTOR', 'ws-1')
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_IDS', 'skill-1')
+    try {
+      const script = '撕开一袋清香蒸炒酱，拿起这款清香蒸炒酱，手拿清香蒸炒酱，点小黄车下单。'
+      const beats = Array.from({ length: long ? 20 : 1 }, (_, i) => ({ beatIndex: i + 1, visualAction: '拿出酱包', dialogue: script, durationSec: 12 }))
+      db.items = [itemRow(0, { stageOutputs: { script_analysis: { fullScriptText: script, beats, estimatedDurationSec: beats.length * 12 }, script_rewrite: { title: '保留旧稿', scenes: [scene('清香蒸炒酱')] } } })]
+      serviceMock.resolveWorkflowSkill.mockResolvedValue({ ...skill(), persistedPackage: true, packageOrigin: 'stored',
+        skillPackage: { files: { 'SKILL.md': 'prompt', 'references/A.md': 'ref' }, instructions: 'prompt', frontmatter: {} } })
+      const args = { workspaceOwnerId: 'ws-1', actorId: 'ws-1', batchRunId: 'run-1', itemId: 'item-0', stage: 'script_rewrite' as const, forceRerun: true }
+      await runBatchItemStage({ ...args, stageParamsOverride: { replaceProduct: false, targetDurationSec: beats.length * 12 } })
+      const { payload, id } = db.tasks[0]
+      llmMock.runModelGatewayTextCompletion.mockResolvedValueOnce({ content: JSON.stringify(long ? { propRenameMap: { 清香蒸炒酱: '老鸭汤' } } : { scenes: [scene('老鸭汤')] }) })
+      const done = await runBatchItemStage({ ...args, taskId: id, executionKey: payload.executionKey, stageParamsOverride: payload.stageParamsOverride })
+      expect(done.item.errorMessage).toContain(long ? '总纲商品保护' : '终稿商品保护')
+      expect(done.item.stageStates.script_rewrite.qcStatus).toBe('failed')
+      expect(done.item.stageOutputs.packageReports?.script_rewrite?.issues[0]).toContain('清香蒸炒酱')
+      expect(done.item.stageOutputs.script_rewrite?.title).toBe('保留旧稿')
+      expect(llmMock.runModelGatewayTextCompletion).toHaveBeenCalledTimes(long ? 1 : 2)
+      expect(llmMock.runModelGatewayTextCompletion.mock.calls[0][0].messages[1].content).toContain('replaceProduct=false')
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it('keeps the original queue, model and review path for an opted-in stored package', async () => {
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_ACTOR', 'ws-1')
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_IDS', 'skill-1')
+    try {
+      const files = { 'SKILL.md': 'prompt', 'references/A.md': '必读事实', 'references/B.md': '按需事实' }
+      serviceMock.resolveWorkflowSkill.mockResolvedValue({ ...skill(), persistedPackage: true,
+        skillPackage: { files, instructions: 'prompt', skillMd: 'prompt', dirName: 'test', frontmatter: { name: 'test', stage: 'script_rewrite' } },
+      })
+      const args = { workspaceOwnerId: 'ws-1', actorId: 'ws-1', batchRunId: 'run-1', itemId: 'item-0', stage: 'script_rewrite' as const }
+      const option = { id: 'skill-1', version: 3, paths: ['references/A.md'], limit: 4, instruction: '保留商品' }
+      await expect(runBatchItemStage({ ...args, stageParamsOverride: { packageAgentV2: { ...option, version: 2 } } as any })).rejects.toMatchObject({ code: 'INVALID_PARAMS' })
+      expect(submitMock.submitTask).not.toHaveBeenCalled()
+      const start = await runBatchItemStage({ ...args, stageParamsOverride: { packageAgentV2: option } as any })
+      expect(start.outcome).toBe('running')
+      const payload = db.tasks[0].payload
+      expect(payload.stageParamsOverride.packageAgentV2).toEqual(option)
+      llmMock.runModelGatewayTextCompletion.mockResolvedValueOnce({ content: '<｜｜DSML｜｜ calls><｜｜DSML｜｜ invoke name="read_skill_file"><｜｜DSML｜｜ parameter name="path" string="true">references/B.md</｜｜DSML｜｜ parameter></｜｜DSML｜｜ invoke></｜｜DSML｜｜ calls>' })
+      const done = await runBatchItemStage({ ...args, stageParamsOverride: payload.stageParamsOverride, executionKey: payload.executionKey, taskId: db.tasks[0].id })
+      expect(done.item.errorMessage).toBeFalsy()
+      expect(done.outcome).toBe('waiting_review')
+      expect(done.item.stageOutputs.packageReports?.script_rewrite?.turns).toHaveLength(2)
+      expect(done.item.stageOutputs.script_rewrite?.scenes).toHaveLength(1)
+      expect(llmMock.runModelGatewayTextCompletion.mock.calls[0][0].messages[0].content).toContain('必读事实')
+      expect(llmMock.runModelGatewayTextCompletion.mock.calls[1][0].messages[1].content).toContain('按需事实')
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it('parks an unanswered package question without approving the previous artifact and resumes through the same worker', async () => {
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_ACTOR', 'ws-1')
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_IDS', 'skill-1')
+    try {
+      const files = { 'SKILL.md': 'prompt', 'references/A.md': '参考事实' }
+      serviceMock.resolveWorkflowSkill.mockResolvedValue({ ...skill(), persistedPackage: true,
+        skillPackage: { files, instructions: 'prompt', skillMd: 'prompt', dirName: 'test', frontmatter: { name: 'test', stage: 'script_rewrite' } },
+      })
+      const args = { workspaceOwnerId: 'ws-1', actorId: 'ws-1', batchRunId: 'run-1', itemId: 'item-0', stage: 'script_rewrite' as const }
+      const option = { id: 'skill-1', version: 3, paths: [], limit: 4, instruction: '' }
+      const work = async (opts: object) => {
+        await runBatchItemStage({ ...args, stageParamsOverride: { packageAgentV2: opts } as any })
+        const task = db.tasks.at(-1)
+        return runBatchItemStage({ ...args, stageParamsOverride: task.payload.stageParamsOverride, executionKey: task.payload.executionKey, taskId: task.id })
+      }
+      llmMock.runModelGatewayTextCompletion.mockResolvedValueOnce({ content: JSON.stringify({ tool:'ask_user', args:{question:'保留原商品吗？'} }) })
+      const paused = await work(option)
+      const report = paused.item.stageOutputs.packageReports?.script_rewrite
+      expect(report?.question?.text).toBe('保留原商品吗？')
+      expect(paused.item.stageStates.script_rewrite.status).toBe('pending')
+      expect(paused.item.stageOutputs.script_rewrite).toBeUndefined()
+      await expect(reviewBatchItemStage({ ...args,action:'approve' })).rejects.toMatchObject({code:'INVALID_PARAMS'})
+      const result = await work({...option,replyTo:report?.question?.id,instruction:'保留原商品'})
+      expect(result.item.errorMessage).toBeFalsy()
+      expect(result.item.stageStates.script_rewrite.status).toBe('waiting_review')
+      expect(result.item.stageOutputs.packageReports?.script_rewrite?.question).toBeUndefined()
+      expect(llmMock.runModelGatewayTextCompletion).toHaveBeenCalledTimes(2)
+      expect(llmMock.runModelGatewayTextCompletion.mock.calls[1][0].messages[1].content).toContain('保留原商品')
+    } finally { vi.unstubAllEnvs() }
+  })
 
   it('queues S1-S4 and returns before invoking the LLM', async () => {
     const result = await runBatchItemStage({ workspaceOwnerId: 'ws-1', actorId: 'ws-1', batchRunId: 'run-1', itemId: 'item-0', stage: 'script_rewrite' })
@@ -254,6 +789,21 @@ describe('workflow QC correction and model failures', () => {
     expect(result.item.errorMessage).toContain('缺少 beat')
     expect(llmMock.runModelGatewayTextCompletion).toHaveBeenCalledTimes(2)
     expect(db.items[0].stageOutputs.script_rewrite).toBeUndefined()
+  })
+
+  it.each(['system_prompt', 'skill_package'] as const)('passes only the selected S1 instruction source to video analysis (%s)', async (skillSource) => {
+    db.items = [itemRow(0, { executionKey: 'exec', currentStage: 'script_analysis', status: 'running', inputPayload: { sourceVideoStorageKey: 'video.mp4' }, stageStates: { script_analysis: { status: 'running', taskIds: ['task-1'] } } })]
+    db.tasks = [{ id: 'task-1', status: 'processing' }]
+    const build = () => runRow({ templateSnapshot: { ...runRow().templateSnapshot, stageParams: { script_analysis: {skillSource} } } })
+    prismaMock.batchRun.findFirst.mockImplementation(async () => build())
+    prismaMock.batchRun.findUnique.mockImplementation(async () => build())
+    serviceMock.resolveWorkflowSkill.mockResolvedValue({ ...skill('script_analysis'), systemPrompt:'纯提示词', skillPackage:{dirName:'reverse',instructions:'视频反推',skillMd:'视频反推',frontmatter:{name:'reverse',stage:'script_analysis'},files:{'SKILL.md':'视频反推','references/spec.md':'只属于包的参考规则'}} })
+    videoMock.understandStorageVideoWithSkill.mockResolvedValueOnce({json:{fullScriptText:'正确',beats:[]},text:'正确',durationSeconds:30,cutHints:[]})
+    const result = await runBatchItemStage({workspaceOwnerId:'ws-1',actorId:'ws-1',batchRunId:'run-1',itemId:'item-0',stage:'script_analysis',executionKey:'exec',taskId:'task-1'})
+    expect(result.outcome).toBe('waiting_review')
+    const sent=videoMock.understandStorageVideoWithSkill.mock.calls[0][0].systemPrompt
+    if(skillSource==='system_prompt')expect(sent).toBe('纯提示词')
+    else {expect(sent).toContain('视频反推'); expect(sent).toContain('只属于包的参考规则')}
   })
 
   it('retries S1 video analysis once with concrete QC violations', async () => {

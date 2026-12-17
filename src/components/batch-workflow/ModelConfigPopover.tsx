@@ -14,6 +14,7 @@ import {
   type WorkflowModelConfig,
 } from '@/lib/batch-workflow/types'
 import {
+  modelDeclaresNoImageResolution,
   normalizeImageAspectRatioForOptions,
   normalizeImageDraftForModel,
   normalizeVideoDraftForModel,
@@ -393,11 +394,16 @@ export function ModelConfigPopover({
     [concreteImageAspectRatioOptions],
   )
 
+  const supportsImageResolution = useMemo(
+    () => !modelDeclaresNoImageResolution(selectedModel || { modelKey: selectedModelKey, runtimeModelKey: selectedMeta.runtimeModelKey, options: selectedMeta.options as Record<string, unknown> | null }),
+    [selectedMeta.options, selectedMeta.runtimeModelKey, selectedModel, selectedModelKey],
+  )
   const imageResolutionOptions = useMemo(() => {
+    if (!supportsImageResolution) return []
     const fromModel = readModelStringOptions(selectedMeta.options, ['resolutionOptions', 'resolution'])
     if (fromModel.length > 0) return fromModel
     return ['auto', '1K', '2K']
-  }, [selectedMeta.options])
+  }, [selectedMeta.options, supportsImageResolution])
 
   const imageQualityOptions = useMemo((): ImageQualityLevel[] => {
     const fromModel = readModelStringOptions(selectedMeta.options, ['qualityOptions', 'quality'])
@@ -428,7 +434,10 @@ export function ModelConfigPopover({
         return { ...prev, textModelKey: option.modelKey }
       }
       if (kind === 'image') {
-        const nextResList = readModelStringOptions(meta.options, ['resolutionOptions', 'resolution'])
+        const nextSupportsRes = !modelDeclaresNoImageResolution(option)
+        const nextResList = nextSupportsRes
+          ? readModelStringOptions(meta.options, ['resolutionOptions', 'resolution'])
+          : []
         const nextRatioList = resolveImageAspectRatioOptions(option)
         const nextQualityList = readModelStringOptions(meta.options, ['qualityOptions', 'quality'])
           .map((value) => value.toLowerCase())
@@ -437,6 +446,7 @@ export function ModelConfigPopover({
           aspectRatioOptions: nextRatioList,
           resolutionOptions: nextResList,
           qualityOptions: nextQualityList,
+          supportsResolution: nextSupportsRes,
         }, { allowAuto: true })
         return {
           ...prev,
@@ -470,7 +480,9 @@ export function ModelConfigPopover({
     const matchedImageResolution = imageResolutionOptions.find(
       (option) => option.toLowerCase() === draft.imageResolution.toLowerCase(),
     )
-    const safeImageResolution = matchedImageResolution || imageResolutionOptions[0] || draft.imageResolution
+    const safeImageResolution = imageResolutionOptions.length === 0
+      ? 'auto'
+      : (matchedImageResolution || imageResolutionOptions[0] || draft.imageResolution)
     const normalizedVideo = normalizeVideoDraftForModel(
       draft,
       buildVideoNormalizationCaps(selectedMeta, draft.videoDurationSeconds),
@@ -695,27 +707,31 @@ export function ModelConfigPopover({
               : `所有未单独定制比例的资产图都将按 ${draft.imageAspectRatio} 比例生成`}
           </div>
 
-          <div className="wf-dock-section-title" style={{ marginTop: 4 }}>
-            <span>出图清晰度</span>
-            <span className="wf-badge is-muted wf-num">
-              {IMAGE_RESOLUTION_LABELS[draft.imageResolution] || draft.imageResolution}
-            </span>
-          </div>
-          <div className="wf-cap-grid" style={{ gridTemplateColumns: `repeat(${Math.min(4, Math.max(3, imageResolutionOptions.length))}, minmax(0, 1fr))` }}>
-            {imageResolutionOptions.map((res) => {
-              const active = draft.imageResolution.toLowerCase() === res.toLowerCase()
-              return (
-                <button
-                  key={res}
-                  type="button"
-                  className={`wf-cap-chip${active ? ' is-active' : ''}`}
-                  onClick={() => updateDraft((prev) => ({ ...prev, imageResolution: res }))}
-                >
-                  {IMAGE_RESOLUTION_LABELS[res] || res}
-                </button>
-              )
-            })}
-          </div>
+          {imageResolutionOptions.length > 0 ? (
+            <>
+              <div className="wf-dock-section-title" style={{ marginTop: 4 }}>
+                <span>出图清晰度</span>
+                <span className="wf-badge is-muted wf-num">
+                  {IMAGE_RESOLUTION_LABELS[draft.imageResolution] || draft.imageResolution}
+                </span>
+              </div>
+              <div className="wf-cap-grid" style={{ gridTemplateColumns: `repeat(${Math.min(4, Math.max(3, imageResolutionOptions.length))}, minmax(0, 1fr))` }}>
+                {imageResolutionOptions.map((res) => {
+                  const active = draft.imageResolution.toLowerCase() === res.toLowerCase()
+                  return (
+                    <button
+                      key={res}
+                      type="button"
+                      className={`wf-cap-chip${active ? ' is-active' : ''}`}
+                      onClick={() => updateDraft((prev) => ({ ...prev, imageResolution: res }))}
+                    >
+                      {IMAGE_RESOLUTION_LABELS[res] || res}
+                    </button>
+                  )
+                })}
+              </div>
+            </>
+          ) : null}
 
           {imageQualityOptions.length > 0 ? (
             <>

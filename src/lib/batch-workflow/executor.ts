@@ -31,6 +31,32 @@ import { withTextBilling } from '@/lib/billing/service'
 import { resolveModelDisplayNameMapForKeys } from './model-display-names'
 import { workflowErrorText } from './workflow-error-text'
 import { resolveModelSelection } from '@/lib/api-config'
+import { selectSkillSource, stageSource } from './skill-source'
+import { stagedChecks } from './rewrite-gates'
+import { cleanDialogueTags, outlineWarnings } from './rewrite-continuity'
+import { archiveRewrite, revisionPlan, type RevisionResult } from './rewrite-revision'
+import { compareDialogue, continuityPlan, parseReview, reviewKey, reviewPrompt, sourceText, type RewriteReview } from './rewrite-review'
+import { boardHistory, boardKey, boardWarnings, dialogueWarnings, checkBoardRequest, checkRule, directionRules, fixRule, patchedShots, planRule, readChecks, readDirections, readFixes, type BoardReview } from './board-direction'
+import { activeRewrite, assetIdentities, resolveReuse, scriptIdentity } from './stage-integrity'
+import { runSteps } from './skill-steps'
+import { continuityWarnings } from './rewrite-continuity'
+import { stageEngine, requiredReferences } from './stage-engine'
+import { keepReviewedOutput, restoreReviewedOutput } from './package-attempt'
+import { outlineText, parseArtifact } from './skill-artifact'
+import { originalProducts, hasCommerceSignal, preservationPrompt, verifyProducts, ProductProtectionError } from './product-protection'
+import {
+  attachPackageUsageToError,
+  auditStage,
+  consumePackageUsageFromError,
+  currentPackageSession,
+  isNonRetryablePackageError,
+  isPackagePauseError,
+  packagePrompt,
+  packageContextKey,
+  PackageResumeError,
+  preparePackageSession,
+  runPackageRequest,
+} from './package-agent'
 import { getCompletionContent } from '@/lib/llm-client'
 import { runModelGatewayTextCompletion } from '@/lib/model-gateway/llm'
 import { safeParseJsonObject } from '@/lib/json-repair'
@@ -57,6 +83,7 @@ import {
 import {
   isBopbopModelKey,
   isBopbopSeedanceVideoModelKey,
+  isOpenLuxImageModelKey,
   resolveVideoModelSurfaceFlags,
 } from '@/lib/canvas/generator-options'
 import {
@@ -179,11 +206,22 @@ import {
   type WorkflowSkillDTO,
   type WorkflowSkillFewShotExample,
   type WorkflowSkillModelPreferences,
+  type WorkflowSkillPackage,
   type WorkflowSkillQcRules,
   type WorkflowStage,
   type WorkflowTemplateStageConfig,
 } from './types'
 import { addUsage, buildStageCostPatch } from './cost-estimate'
+import {
+  compileSkillSystemPromptForLlm,
+  normalizeSkillPackage,
+  resolveSkillPackage,
+  trySyncStructuredAssetsFromPackage,
+} from './skill-package'
+import {
+  runCompletionWithSkillToolLoop,
+  shouldAttachSkillTools,
+} from './skill-tool-runtime'
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -227,9 +265,38 @@ function mergeOptionalRecord<T extends Record<string, unknown>>(
   return Object.keys(merged).length > 0 ? (merged as T) : null
 }
 
+type SkillPromptBuildMode = 'auto' | 'progressive_tools' | 'inline'
+
 function buildSystemPromptWithExamples(
-  skill: Pick<WorkflowSkillDTO, 'systemPrompt' | 'fewShotExamples'> & { qcRules?: WorkflowSkillDTO['qcRules'] },
+  skill: Pick<WorkflowSkillDTO, 'systemPrompt' | 'fewShotExamples'> & Partial<WorkflowSkillDTO>,
+  options: { mode?: SkillPromptBuildMode } = {},
 ): string {
+  const pkg = skill.skillPackage
+  if (skill.executionSource !== 'system_prompt' && (pkg || (options.mode && skill.slug && skill.stage))) {
+    const fullSkill = {
+      slug: skill.slug || 'custom-skill',
+      name: skill.name || 'Skill',
+      track: skill.track || 'short_drama_commerce',
+      stage: skill.stage || 'script_analysis',
+      version: skill.version ?? 1,
+      description: skill.description ?? null,
+      systemPrompt: skill.systemPrompt || '',
+      fewShotExamples: skill.fewShotExamples ?? [],
+      outputSchema: skill.outputSchema ?? null,
+      qcRules: skill.qcRules ?? null,
+      modelPreferences: skill.modelPreferences ?? null,
+      skillPackage: pkg ?? null,
+    }
+    const resolvedPkg = resolveSkillPackage(fullSkill)
+    const mode =
+      options.mode === 'inline'
+        ? 'inline'
+        : options.mode === 'progressive_tools'
+          ? 'progressive_tools'
+          : (shouldAttachSkillTools(resolvedPkg) ? 'progressive_tools' : 'inline')
+    return compileSkillSystemPromptForLlm(fullSkill, { mode })
+  }
+
   const sections: string[] = [skill.systemPrompt]
   const checklist = Array.isArray(skill.qcRules?.checklist)
     ? skill.qcRules.checklist.map((entry) => cleanText(entry)).filter(Boolean)
@@ -255,17 +322,45 @@ async function mapWithConcurrency<T, R>(
   worker: (value: T) => Promise<R>,
   concurrency = MEDIA_SUBMIT_CONCURRENCY,
 ): Promise<R[]> {
+  if (values.length === 0) return []
   const results = new Array<R>(values.length)
   let cursor = 0
+  let halted = false
+  let hasError = false
+  let firstError: unknown = null
+  let pauseError: unknown = null
   async function consume(): Promise<void> {
-    while (cursor < values.length) {
+    while (!halted && cursor < values.length) {
       const index = cursor++
-      results[index] = await worker(values[index])
+      try {
+        results[index] = await worker(values[index])
+      } catch (err) {
+        halted = true
+        if (!hasError) {
+          hasError = true
+          firstError = err
+        }
+        if (pauseError === null && isPackagePauseError(err)) {
+          pauseError = err
+        }
+      }
     }
   }
   const limit = Math.max(1, Math.min(concurrency, values.length))
   await Promise.all(Array.from({ length: limit }, consume))
+  if (pauseError !== null) throw pauseError
+  if (hasError) throw firstError
   return results
+}
+
+async function runAllSettledOrThrow<T>(tasks: ReadonlyArray<Promise<T>>): Promise<T[]> {
+  const settled = await Promise.allSettled(tasks)
+  const rejected = settled.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+  if (rejected.length > 0) {
+    const pauseErr = rejected.find((r) => isPackagePauseError(r.reason))
+    throw pauseErr ? pauseErr.reason : rejected[0].reason
+  }
+  return settled.map((r) => (r as PromiseFulfilledResult<T>).value)
 }
 
 function mergeSkillWithDraftPatch(
@@ -273,12 +368,28 @@ function mergeSkillWithDraftPatch(
   patch?: StageSkillDraftPatch | null,
 ): WorkflowSkillDTO {
   if (!patch) return baseSkill
+  const nextName = cleanText(patch.name, baseSkill.name)
+  const mergedPackage: WorkflowSkillPackage | null | undefined = patch.skillPackage
+    ? normalizeSkillPackage(patch.skillPackage, {
+        slug: baseSkill.slug,
+        name: nextName,
+        track: baseSkill.track,
+        stage: baseSkill.stage,
+        version: baseSkill.version,
+        description: baseSkill.description,
+        systemPrompt: typeof patch.systemPrompt === 'string' && patch.systemPrompt.trim()
+          ? patch.systemPrompt.trim()
+          : baseSkill.systemPrompt,
+      })
+    : baseSkill.skillPackage
+  const patchedPrompt = typeof patch.systemPrompt === 'string' && patch.systemPrompt.trim()
+    ? patch.systemPrompt.trim()
+    : (patch.skillPackage && mergedPackage ? mergedPackage.instructions : baseSkill.systemPrompt)
+
   return {
     ...baseSkill,
-    name: cleanText(patch.name, baseSkill.name),
-    systemPrompt: typeof patch.systemPrompt === 'string' && patch.systemPrompt.trim()
-      ? patch.systemPrompt.trim()
-      : baseSkill.systemPrompt,
+    name: nextName,
+    systemPrompt: patchedPrompt,
     fewShotExamples: Array.isArray(patch.fewShotExamples) ? patch.fewShotExamples : baseSkill.fewShotExamples,
     qcRules: patch.qcRules !== undefined
       ? mergeOptionalRecord(baseSkill.qcRules as Record<string, unknown> | null, patch.qcRules as Record<string, unknown> | null) as WorkflowSkillQcRules | null
@@ -286,6 +397,7 @@ function mergeSkillWithDraftPatch(
     modelPreferences: patch.modelPreferences !== undefined
       ? mergeOptionalRecord(baseSkill.modelPreferences as Record<string, unknown> | null, patch.modelPreferences as Record<string, unknown> | null) as WorkflowSkillModelPreferences | null
       : baseSkill.modelPreferences,
+    ...(mergedPackage !== undefined ? { skillPackage: mergedPackage } : {}),
   }
 }
 
@@ -567,7 +679,7 @@ export function resolveImageGenerationOptionsForCapabilities(params: {
     } else {
       resolvedResolution = allowedResolutions[0]
     }
-  } else if (preferred && preferred !== 'auto') {
+  } else if (preferred && preferred !== 'auto' && !params.capabilities?.image && !isOpenLuxImageModelKey(params.modelKey)) {
     resolvedResolution = preferred
   }
 
@@ -733,7 +845,12 @@ export async function callWorkflowLlmJson(params: {
   userPrompt: string
   /** Used only for pre-freeze billing estimation; upstream LLM output is intentionally uncapped. */
   maxTokens?: number
+  /** Internal raw turn. The outer package session owns validation and tool dispatch. */
+  packageTextOnly?: boolean
+  /** Optional active Skill DTO enabling progressive-disclosure tool calls (`read_skill_file`, `run_skill_script`). */
   skill?: WorkflowSkillDTO | null
+  /** Disable Agent Skill tool attachment even when `skill` is provided. */
+  enableSkillTools?: boolean
   /** Only set true for super-admin studio tools (e.g. refineWorkflowSkillWithAi). */
   skipBilling?: boolean
 }): Promise<{
@@ -744,6 +861,18 @@ export async function callWorkflowLlmJson(params: {
   truncated?: boolean
   finishReason?: string | null
 }> {
+  const packageSession = currentPackageSession(params.skill)
+  if (packageSession && !params.packageTextOnly && params.enableSkillTools !== false) {
+    return runPackageRequest(packageSession, params.action, params.userPrompt, async (userPrompt) => {
+      const result = await callWorkflowLlmJson({
+        ...params, skill: null, enableSkillTools: false, packageTextOnly: true,
+        systemPrompt: packagePrompt(packageSession, params.systemPrompt), userPrompt,
+      })
+      return { ...result, text: String(result.json.text) }
+    }, JSON.stringify(packageSession.audit.fingerprintVersion === 2
+      ? [params.modelKey,params.systemPrompt,params.temperature,params.maxTokens,params.explicitModel]
+      : [params.modelKey,params.systemPrompt]))
+  }
   const requestedModelKey = cleanText(params.modelKey) || undefined
   const resolved = await resolveValidatedModelForStage({
     workspaceOwnerId: params.workspaceOwnerId,
@@ -757,8 +886,18 @@ export async function callWorkflowLlmJson(params: {
     ? Math.max(0, Math.min(1.2, params.temperature))
     : 0.55
 
-  const pkg = params.skill && 'skillPackage' in params.skill ? params.skill.skillPackage : null
-  const systemPrompt = inlineAssetPrompt(params.action, resolved.actualModelKey, params.systemPrompt, pkg) ?? params.systemPrompt
+  const resolvedPkg = params.skill && params.skill.executionSource !== 'system_prompt' && params.enableSkillTools !== false
+    ? resolveSkillPackage(params.skill)
+    : null
+  const rawPkg = params.skill && 'skillPackage' in params.skill ? params.skill.skillPackage : null
+  const inlinedSystemPrompt = inlineAssetPrompt(
+    params.action,
+    resolved.actualModelKey,
+    params.systemPrompt,
+    resolvedPkg ?? rawPkg,
+  )
+  const systemPrompt = inlinedSystemPrompt ?? params.systemPrompt
+  const useSkillToolLoop = !inlinedSystemPrompt && Boolean(resolvedPkg && shouldAttachSkillTools(resolvedPkg))
   const billingFreezeOutputTokens = params.maxTokens ?? 6000
   const concurrencyUserId = cleanText(params.actorId) || params.workspaceOwnerId
   const analysisConcurrencyLimit = await resolveWorkflowAnalysisConcurrency(concurrencyUserId)
@@ -768,7 +907,21 @@ export async function callWorkflowLlmJson(params: {
   let finishReason: string | null = null
   let hadReasoningOnly = false
 
-  for (let emptyRetry = 0; emptyRetry <= 1; emptyRetry += 1) {
+  const attachPartialCallUsage = (err: unknown): unknown => {
+    if (usage !== undefined || chargedCostCny !== undefined) {
+      attachPackageUsageToError(err, {
+        modelKey: resolved.modelKey,
+        ...(usage ? { usage: { ...usage, calls: 1 } } : {}),
+        ...(chargedCostCny !== undefined ? { chargedCostCny } : {}),
+      })
+    }
+    return err
+  }
+
+  // Package attempts are already metered by the outer stage. Never initiate a
+  // second billed request underneath a one-call review or an exhausted budget.
+  const emptyRetries = params.packageTextOnly ? 0 : 1
+  for (let emptyRetry = 0; emptyRetry <= emptyRetries; emptyRetry += 1) {
     const attemptUserPrompt = emptyRetry === 0
       ? params.userPrompt
       : hadReasoningOnly
@@ -776,26 +929,48 @@ export async function callWorkflowLlmJson(params: {
         : `${params.userPrompt}\n\n【重要】上一次调用返回为空，请立即直接输出完整合法的 JSON 对象。`
 
     try {
-      const invokeGateway = () => runModelGatewayTextCompletion({
+      let aggregatedLoopUsage: { inputTokens: number; outputTokens: number } | undefined
+      const invokeGatewaySingle = (
+        messages: Parameters<typeof runModelGatewayTextCompletion>[0]['messages'],
+        tools?: NonNullable<Parameters<typeof runModelGatewayTextCompletion>[0]['options']>['tools'],
+      ) => runModelGatewayTextCompletion({
         userId: params.workspaceOwnerId,
         model: resolved.actualModelKey,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: attemptUserPrompt },
-        ],
+        messages,
         options: {
           temperature,
           reasoning: false,
           maxRetries: 1,
           projectId: params.projectId,
           action: params.action,
+          ...(tools?.length ? { tools } : {}),
           ...(cleanText(params.actorId) ? { actorId: cleanText(params.actorId) } : {}),
         },
       })
 
+      const invokeWithOptionalTools = async (): Promise<Awaited<ReturnType<typeof runModelGatewayTextCompletion>>> => {
+        if (useSkillToolLoop && resolvedPkg) {
+          const loopResult = await runCompletionWithSkillToolLoop({
+            pkg: resolvedPkg,
+            initialMessages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: attemptUserPrompt },
+            ],
+            allowUntrustedCustomScripts: params.skipBilling === true,
+            invoke: (msgs, tools) => invokeGatewaySingle(msgs, tools),
+          })
+          aggregatedLoopUsage = loopResult.aggregatedUsage
+          return loopResult.completion
+        }
+        return await invokeGatewaySingle([
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: attemptUserPrompt },
+        ])
+      }
+
       const runAttempt = async (): Promise<Awaited<ReturnType<typeof runModelGatewayTextCompletion>>> => {
         if (params.skipBilling === true) {
-          return await invokeGateway()
+          return await invokeWithOptionalTools()
         }
         const maxInputTokens = Math.max(
           1000,
@@ -819,7 +994,7 @@ export async function callWorkflowLlmJson(params: {
               chargedCostCny = (chargedCostCny || 0) + cny
             },
           },
-          invokeGateway,
+          invokeWithOptionalTools,
         )
         const activeActorCtx = getAccountActorContext()
         if (!activeActorCtx && params.actorId && params.actorId !== params.workspaceOwnerId) {
@@ -841,12 +1016,11 @@ export async function callWorkflowLlmJson(params: {
 
       content = getCompletionContent(completion).trim()
       finishReason = completion.choices?.[0]?.finish_reason ?? null
-      const rawUsage = completion.usage
-      if (rawUsage) {
-        const attemptUsage = {
-          inputTokens: Number(rawUsage.prompt_tokens) || 0,
-          outputTokens: Number(rawUsage.completion_tokens) || 0,
-        }
+      const attemptUsage = aggregatedLoopUsage || (completion.usage ? {
+        inputTokens: Number(completion.usage.prompt_tokens) || 0,
+        outputTokens: Number(completion.usage.completion_tokens) || 0,
+      } : undefined)
+      if (attemptUsage) {
         usage = usage
           ? {
             inputTokens: usage.inputTokens + attemptUsage.inputTokens,
@@ -858,22 +1032,25 @@ export async function callWorkflowLlmJson(params: {
       hadReasoningOnly = hasReasoningContentInCompletion(completion) || finishReason === 'length'
     } catch (error) {
       if (isBillingPassthroughError(error)) {
-        throw error
+        throw attachPartialCallUsage(error)
       }
-      throw modelUnavailableError(resolved.displayName, error)
+      throw attachPartialCallUsage(modelUnavailableError(resolved.displayName, error))
     }
   }
 
   if (!content) {
-    throw new ApiError('EXTERNAL_ERROR', {
+    throw attachPartialCallUsage(new ApiError('EXTERNAL_ERROR', {
       message: hadReasoningOnly
         ? `文本大模型（${resolved.displayName}）因思考过程过长导致正文为空，请重试或切换更轻量的文本模型（如 DeepSeek v4.1 / Gemini Flash）。`
         : `文本大模型（${resolved.displayName}）返回为空，请重试或切换模型/Skill。`,
-    })
+    }))
   }
 
+  if (params.packageTextOnly) {
+    return { json: { text: content }, modelKey: resolved.modelKey, usage, chargedCostCny, finishReason, truncated: finishReason === 'length' }
+  }
   if (isSkillToolText(content)) {
-    throw new ApiError('EXTERNAL_ERROR', { message: `文本模型（${resolved.displayName}）返回了读取 Skill 的工具指令，未生成 JSON 结果。请更换支持工具调用的文本模型后重试。` })
+    throw attachPartialCallUsage(new ApiError('EXTERNAL_ERROR', { message: `文本模型（${resolved.displayName}）返回了读取 Skill 的工具指令，未生成 JSON 结果。请更换支持工具调用的文本模型后重试。` }))
   }
   const truncated = finishReason === 'length'
 
@@ -888,9 +1065,9 @@ export async function callWorkflowLlmJson(params: {
     }
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
-    throw new ApiError('EXTERNAL_ERROR', {
+    throw attachPartialCallUsage(new ApiError('EXTERNAL_ERROR', {
       message: `模型输出未能解析为有效 JSON（${detail}），请微调 Skill 提示词或重试。`,
-    })
+    }))
   }
 }
 
@@ -1055,6 +1232,19 @@ function formatRewrittenScriptTextFromScenes(
   return formatRewrittenScriptSegments({ scenes: [...scenes], fullScriptText: '' }, originalBeats)
 }
 
+function packageCharacter(value: unknown) {
+  const obj = asRecord(value)
+  return {
+    name: cleanText(typeof value === 'string' ? value : obj.name ?? obj.characterName),
+    role: cleanText(obj.role ?? obj.identity),
+    description: cleanText(obj.description ?? obj.profile),
+    persona: cleanText(obj.persona ?? obj.personality),
+    appearance: cleanText(obj.appearance ?? obj.visualDescription),
+    costume: cleanText(obj.costume ?? obj.clothing),
+    voiceTone: cleanText(obj.voiceTone ?? obj.voiceStyle),
+  }
+}
+
 function normalizeStage2RewrittenScript(
   raw: Record<string, unknown>,
   item: BatchItemDTO,
@@ -1065,7 +1255,9 @@ function normalizeStage2RewrittenScript(
   const charsRaw = Array.isArray(raw.characters) ? raw.characters : []
   const scenesRaw = Array.isArray(raw.scenes) ? raw.scenes : []
 
+  const packageMode = Boolean(currentPackageSession(skill))
   const characters = charsRaw.map((entry, idx) => {
+    if (packageMode) return packageCharacter(entry)
     const obj = asRecord(entry)
     return {
       name: cleanText(obj.name, idx === 0 ? '主角' : `角色${idx + 1}`),
@@ -1083,7 +1275,7 @@ function normalizeStage2RewrittenScript(
       location: cleanText(obj.location, '核心场景'),
       beat: cleanText(obj.beat, `第${idx + 1}拍`),
       visualAction: cleanText(obj.visualAction, '人物表演动作与核心互动'),
-      dialogue: cleanText(obj.dialogue, ''),
+      dialogue: packageMode ? cleanDialogueTags(cleanText(obj.dialogue)) : cleanText(obj.dialogue, ''),
       ...(cleanText(obj.voiceover) ? { voiceover: cleanText(obj.voiceover) } : {}),
       ...(cleanText(obj.onscreenText) ? { onscreenText: cleanText(obj.onscreenText) } : {}),
       ...(cleanText(obj.highlightNote ?? obj.productHighlight) ? { highlightNote: cleanText(obj.highlightNote ?? obj.productHighlight) } : {}),
@@ -1095,7 +1287,7 @@ function normalizeStage2RewrittenScript(
   const totalSec = scenes.reduce((sum, s) => sum + s.durationSec, 0)
   const effectiveScenes: RewrittenScriptScene[] = scenes
 
-  const fullScriptText = cleanText(raw.fullScriptText)
+  const fullScriptText = (packageMode ? cleanDialogueTags(cleanText(raw.fullScriptText)) : cleanText(raw.fullScriptText))
     || formatRewrittenScriptTextFromScenes(title, effectiveScenes, item.stageOutputs.script_analysis?.beats)
 
   const changeHighlights = cleanStringArray(raw.changeHighlights)
@@ -1120,14 +1312,16 @@ function normalizeStage2RewrittenScript(
       WORKFLOW_TARGET_DURATION_MIN_SEC,
       WORKFLOW_TARGET_DURATION_MAX_SEC,
     ),
+    ...(packageMode && raw.conflictArc != null && (typeof raw.conflictArc === 'string' || Array.isArray(raw.conflictArc))
+      ? { originalConflictArc: raw.conflictArc } : {}),
     conflictArc: {
-      hook: cleanText(arcObj.hook, '前3秒制造核心冲突或悬念'),
-      escalation: cleanText(arcObj.escalation, '情绪与矛盾递进升级'),
-      twistOrReveal: cleanText(arcObj.twistOrReveal, '关键转折或反转破局'),
-      climaxOrDemo: cleanText(arcObj.climaxOrDemo ?? arcObj.productDemo, '高光表演或视觉验证'),
-      ctaOrEnding: cleanText(arcObj.ctaOrEnding ?? arcObj.cta, '强记忆点收口或转化引导'),
+      hook: cleanText(arcObj.hook, packageMode ? '' : '前3秒制造核心冲突或悬念'),
+      escalation: cleanText(arcObj.escalation, packageMode ? '' : '情绪与矛盾递进升级'),
+      twistOrReveal: cleanText(arcObj.twistOrReveal, packageMode ? '' : '关键转折或反转破局'),
+      climaxOrDemo: cleanText(arcObj.climaxOrDemo ?? arcObj.productDemo, packageMode ? '' : '高光表演或视觉验证'),
+      ctaOrEnding: cleanText(arcObj.ctaOrEnding ?? arcObj.cta, packageMode ? '' : '强记忆点收口或转化引导'),
     },
-    characters: characters.length > 0
+    characters: packageMode || characters.length > 0
       ? characters
       : [{ name: '主角', role: '主角', persona: '利落自信的核心人物', voiceTone: '清晰自然' }],
     scenes: effectiveScenes,
@@ -1498,7 +1692,6 @@ export function normalizeStage4Storyboard(params: {
       ...(cleanText(obj.firstFramePrompt) ? { firstFramePrompt: cleanText(obj.firstFramePrompt) } : {}),
       videoPrompt,
       ...(cleanText(obj.dialogue) ? { dialogue: cleanText(obj.dialogue) } : {}),
-      ...(cleanText(obj.onscreenText) ? { onscreenText: cleanText(obj.onscreenText) } : {}),
       referencedAssetIds,
       referencedAssetNames,
       inputMode,
@@ -1898,6 +2091,20 @@ function addChargedCost(meta: WorkflowStageExecutionMeta | undefined, cny: numbe
   meta.chargedCostCny = (meta.chargedCostCny || 0) + cny
 }
 
+function recordPackageErrorUsage(meta: WorkflowStageExecutionMeta | undefined, err: unknown): void {
+  if (!meta) return
+  const snapshot = consumePackageUsageFromError(err)
+  if (!snapshot) return
+  if (snapshot.modelKey) meta.modelKey = snapshot.modelKey
+  if (
+    snapshot.usage
+    && (snapshot.usage.inputTokens > 0 || snapshot.usage.outputTokens > 0 || (snapshot.usage.calls ?? 0) > 0)
+  ) {
+    meta.usage = addUsage(meta.usage, snapshot.usage)
+  }
+  addChargedCost(meta, snapshot.chargedCostCny)
+}
+
 async function generateStageLlmArtifactWithQc<T>(params: {
   stage: WorkflowStage
   skill: WorkflowSkillDTO
@@ -1906,7 +2113,7 @@ async function generateStageLlmArtifactWithQc<T>(params: {
   invoke: (userPrompt: string, maxTokens?: number) => Promise<{
     json: Record<string, unknown>
     modelKey: string
-    usage?: { inputTokens: number; outputTokens: number }
+    usage?: { inputTokens: number; outputTokens: number; calls?: number }
     chargedCostCny?: number
     truncated?: boolean
   }>
@@ -1918,7 +2125,14 @@ async function generateStageLlmArtifactWithQc<T>(params: {
 }): Promise<T> {
   let currentPrompt = params.userPrompt
   for (let retryCount = 0; retryCount <= 1; retryCount += 1) {
-    const { json, modelKey, usage, chargedCostCny, truncated } = await params.invoke(currentPrompt, params.maxTokens)
+    let invokeResult: Awaited<ReturnType<typeof params.invoke>>
+    try {
+      invokeResult = await params.invoke(currentPrompt, params.maxTokens)
+    } catch (err) {
+      recordPackageErrorUsage(params.executionMeta, err)
+      throw err
+    }
+    const { json, modelKey, usage, chargedCostCny, truncated } = invokeResult
     if (params.executionMeta) {
       params.executionMeta.modelKey = modelKey
       if (usage) params.executionMeta.usage = addUsage(params.executionMeta.usage, usage)
@@ -1930,15 +2144,26 @@ async function generateStageLlmArtifactWithQc<T>(params: {
       artifact = params.normalize(json)
       params.validateNormalized?.(artifact)
     } catch (error) {
+      const isProductProtection = error instanceof ProductProtectionError
+      if (isProductProtection && retryCount >= 1) throw error
       const report = evaluateWorkflowQuality({ stage: params.stage, artifact: json, qcRules: null, retryCount })
       report.status = 'failed'
       report.violations = [{
         rule: 'structure',
         message: error instanceof Error ? error.message : String(error),
-        path: params.stage === 'storyboard' ? 'shots' : params.stage === 'asset_extraction' ? 'items' : 'scenes',
+        path: isProductProtection
+          ? 'product'
+          : params.stage === 'storyboard' ? 'shots' : params.stage === 'asset_extraction' ? 'items' : 'scenes',
       }]
       if (params.executionMeta) params.executionMeta.qcReport = report
       if (retryCount === 0) {
+        if (isProductProtection) {
+          const audit = currentPackageSession(params.skill)?.audit
+          if (audit?.issues.length) {
+            const idx = audit.issues.lastIndexOf(error.message)
+            if (idx >= 0) audit.issues.splice(idx, 1)
+          }
+        }
         currentPrompt = `${params.userPrompt}\n\n${buildQcCorrectionPrompt(report)}`
         continue
       }
@@ -2149,7 +2374,7 @@ async function executeStage1ScriptAnalysisCore(params: {
         actorId,
         projectId: params.projectId,
         videoEngine,
-        systemPrompt: buildSystemPromptWithExamples(params.skill),
+        systemPrompt: buildSystemPromptWithExamples(params.skill, { mode: 'inline' }),
         userPrompt: promptText,
         samplingPreset: params.stageParams.samplingPreset || 'standard',
         detectSceneCuts: params.stageParams.detectSceneCuts !== false,
@@ -2457,18 +2682,22 @@ async function executeStage2LongFormParallelCore(params: {
   stageModelOverride?: string | null
   s1: OriginalScriptArtifact
   scopedBeats: OriginalScriptBeat[]
+  singlePart: boolean
   effectiveChapters?: OriginalScriptChapter[] | null
   resolvedDuration: ReturnType<typeof resolveStage2TargetDuration>
   intensityLabel: string
   productBrief?: ScriptRewriteStageParams['productBrief']
   productPromptBlock?: string
+  protectedNames?: string[]
   targetProductName?: string | null
   visualStyle: ReturnType<typeof resolveEffectiveWorkflowVisualStyle>
   hasStructuredDialogueLines: boolean
   effectiveSkillForQc: WorkflowSkillDTO
   executionMeta?: WorkflowStageExecutionMeta
 }): Promise<RewrittenScriptArtifact> {
-  const chunks = partitionBeatsForParallelRewrite(
+  const chunks = params.singlePart ? [{ chunkIndex: 0, label: '完整剧本', beats: params.scopedBeats,
+    targetSec: params.resolvedDuration.targetSec, recommendedMinScenes: 1,
+    recommendedMaxScenes: Math.max(2, Math.ceil(params.resolvedDuration.targetSec / 8)) }] : partitionBeatsForParallelRewrite(
     params.scopedBeats,
     params.effectiveChapters,
     params.resolvedDuration.targetSec,
@@ -2487,7 +2716,7 @@ async function executeStage2LongFormParallelCore(params: {
   const modelKey = llmPriority.requestedModelKey
   const temperature = params.skill.modelPreferences?.temperature ?? params.modelConfig.textCreativity ?? 0.65
 
-  const recordUsage = (res: { modelKey: string; usage?: { inputTokens: number; outputTokens: number }; chargedCostCny?: number }) => {
+  const recordUsage = (res: { modelKey: string; usage?: { inputTokens: number; outputTokens: number; calls?: number }; chargedCostCny?: number }) => {
     if (!params.executionMeta) return
     params.executionMeta.modelKey = res.modelKey
     if (res.usage) {
@@ -2505,16 +2734,47 @@ async function executeStage2LongFormParallelCore(params: {
     keyEvents: ch.beats.slice(0, 4).map((b) => (b.visualAction || b.dialogue).slice(0, 60)),
   }))
 
+  const rewriteSession = currentPackageSession(params.skill)
+  const scopedStory = rewriteSession ? JSON.stringify(params.scopedBeats.map(b => [b.beatIndex, b.sceneHeading, b.visualAction, b.dialogue, b.voiceover])) : ''
+  const includeStory = scopedStory.length > 0 && scopedStory.length <= 32000
+  const gates = rewriteSession?.audit.stagedReview ? stagedChecks(rewriteSession.audit, rewriteSession.files['SKILL.md'],
+    scopedStory, async (action, prompt) => {
+      const systemPrompt = '本次仅执行指定的剧本审核或局部修订。按照本轮 JSON 契约返回，禁止脚本。'
+      const userPrompt = [params.intensityLabel, params.productPromptBlock, params.stageParams.customInstruction,
+        `目标时长 ${params.resolvedDuration.targetSec} 秒`, prompt].filter(Boolean).join('\n')
+      if (userPrompt.length + packagePrompt(rewriteSession, systemPrompt).length > 400000) throw Error('审核内容超过上下文上限，已停止。')
+      try {
+        const result = await callWorkflowLlmJson({ workspaceOwnerId: params.workspaceOwnerId, actorId: params.actorId,
+          projectId: params.projectId, action: `batch-workflow.script_rewrite.${action}`, modelKey,
+          temperature: 0.2, systemPrompt, userPrompt, skill: params.skill, maxTokens: 16000 })
+        recordUsage(result)
+        return result.json
+      } catch (err) {
+        recordPackageErrorUsage(params.executionMeta, err)
+        throw err
+      }
+    }, [...(params.protectedNames ?? []), ...(params.targetProductName ? [params.targetProductName] : [])]) : null
+  if (gates && rewriteSession) {
+    if (!includeStory || !chunks.length) throw Error('分阶段审核需要完整源节拍，请缩小选中章节范围。')
+    if (rewriteSession.audit.limit < chunks.length + 5) throw Error(`分阶段审核至少需要 ${chunks.length + 5} 次请求，请调整上限。`)
+    await gates.check('G1', null)
+  }
+  if (rewriteSession && !includeStory) rewriteSession.audit.issues.push('总纲节拍超过 32000 字，使用段落摘要，请重点核对跨段交接。')
   const bibleSystemPrompt = [
-    params.skill.systemPrompt,
+    buildSystemPromptWithExamples(params.skill),
     '---',
     '【长剧并行改编 · 阶段一：全剧总纲与统一角色表】',
-    '当前为中长剧本并行洗稿的阶段一，你**只需输出全剧元数据与统一换皮角色表**（严禁在此步输出 scenes 或 fullScriptText，请保持内部思考极简、勿逐场推演正文，直接输出精简合法的 JSON 以便极速返回）。',
+    currentPackageSession(params.skill)
+      ? '请先按安装包规定完成本阶段的事实核对和总纲设计。本轮交付全剧元数据与角色表，场次正文由后续分段提交。商品保护优先于换皮。'
+      : '当前为中长剧本并行洗稿的阶段一，你**只需输出全剧元数据与统一换皮角色表**（严禁在此步输出 scenes 或 fullScriptText，请保持内部思考极简、勿逐场推演正文，直接输出精简合法的 JSON 以便极速返回）。',
     '严格只输出如下 JSON 对象：',
     '{ "title": "新剧标题", "styleTag": "风格标签", "rewriteSummary": "一句话改编总纲", "changeHighlights": ["亮点1", "亮点2", "亮点3", "亮点4"], "hookLine3s": "开场3秒钩子台词", "conflictArc": { "hook": "", "escalation": "", "twistOrReveal": "", "climaxOrDemo": "", "ctaOrEnding": "" }, "characters": [{ "name": "新角色名", "role": "主角/反派/配角", "persona": "人设性格", "voiceTone": "声线语气" }], "characterRenameMap": { "原角色名": "新角色名" }, "locationRenameMap": { "原场景名": "新场景名" }, "propRenameMap": { "原道具或术语": "新道具或术语" } }',
-  ].join('\n\n')
+    rewriteSession && chunks.length > 1 ? '以上总纲 JSON 还须包含 handoffs 数组，每两个相邻段之间一条，如 {"afterPart":1,"state":"第一段末和第二段初共用的时间地点、人物姿势与知情范围、关键物品位置及持有人、后续须兑现的承诺"}。使用改编后的名称，依次覆盖第 1 段至倒数第二段末尾。' : '',
+  ].filter(Boolean).join('\n\n')
 
   const bibleUserPrompt = [
+    gates ? `按以下 G1 证据规划每段的因果、人物知情范围、道具、商品与导演预演，写入总纲的 stagingPlan 字段。${JSON.stringify(rewriteSession?.audit.gates?.[0]?.results)}` : '',
+    includeStory ? `本次范围的源节拍（编号、场景、动作、对白、旁白），用于事实与因果核对：\n${scopedStory}` : '',
     `洗稿强度：${params.intensityLabel}`,
     `全剧目标总时长：约 ${params.resolvedDuration.targetSec} 秒（约 ${(params.resolvedDuration.targetSec / 60).toFixed(1)} 分钟，共分 ${chunks.length} 段并行改编）`,
     params.visualStyle.prompt ? `项目锁定画面风格（${params.visualStyle.name || '指定画风'}）：${params.visualStyle.prompt}` : '',
@@ -2532,23 +2792,42 @@ async function executeStage2LongFormParallelCore(params: {
     }, null, 2)}`,
   ].filter(Boolean).join('\n\n')
 
-  const bibleRes = await callWorkflowLlmJson({
-    workspaceOwnerId: params.workspaceOwnerId,
-    actorId: params.actorId,
-    projectId: params.projectId,
-    action: 'batch-workflow.script_rewrite.bible',
-    modelKey,
-    temperature,
-    systemPrompt: bibleSystemPrompt,
-    userPrompt: bibleUserPrompt,
-    maxTokens: 12000,
-  })
+  let bibleRes: Awaited<ReturnType<typeof callWorkflowLlmJson>>
+  try {
+    bibleRes = await callWorkflowLlmJson({
+      workspaceOwnerId: params.workspaceOwnerId,
+      actorId: params.actorId,
+      projectId: params.projectId,
+      action: 'batch-workflow.script_rewrite.bible',
+      modelKey,
+      temperature,
+      systemPrompt: bibleSystemPrompt,
+      userPrompt: bibleUserPrompt,
+      skill: params.skill,
+      maxTokens: 12000,
+    })
+  } catch (err) {
+    recordPackageErrorUsage(params.executionMeta, err)
+    throw err
+  }
   recordUsage(bibleRes)
   const bibleRaw = bibleRes.json
+  if (params.protectedNames) verifyProducts(params.protectedNames, '总纲', bibleRaw, currentPackageSession(params.skill)?.audit)
 
+  const plan = continuityPlan(bibleRaw.handoffs, chunks.length)
+  if (rewriteSession) {
+    rewriteSession.audit.events.push(`总纲${includeStory ? '已附全部选中节拍' : '使用摘要'}，收到 ${plan.boundaries.size}/${chunks.length - 1} 条段落交接说明`)
+    if (plan.missing.length) rewriteSession.audit.issues.push(`第 ${plan.missing.join('、')} 段末缺少有效交接说明，需人工核对。`)
+  }
+  if (gates) {
+    if (plan.missing.length || !bibleRaw.stagingPlan) throw Error('缺少总纲预演计划或跨段交接，已在正文生成前停止。')
+    await gates.check('G2', bibleRaw)
+  }
+  if (rewriteSession && !gates) rewriteSession.audit.issues.push(...outlineWarnings(bibleRaw.handoffs))
   const lockedTitle = cleanText(bibleRaw.title, params.s1.title || params.item.title)
   const lockedStyleTag = cleanText(bibleRaw.styleTag, params.skill.name)
   const lockedCharacters = (Array.isArray(bibleRaw.characters) ? bibleRaw.characters : []).map((entry, idx) => {
+    if (currentPackageSession(params.skill)) return packageCharacter(entry)
     const obj = asRecord(entry)
     return {
       name: cleanText(obj.name, idx === 0 ? '主角' : `角色${idx + 1}`),
@@ -2560,11 +2839,11 @@ async function executeStage2LongFormParallelCore(params: {
   const lockedRenameMap = asRecord(bibleRaw.characterRenameMap)
   const lockedLocationRenameMap = asRecord(bibleRaw.locationRenameMap)
   const lockedPropRenameMap = asRecord(bibleRaw.propRenameMap)
-  const lockedArc = asRecord(bibleRaw.conflictArc)
+  const lockedArc = currentPackageSession(params.skill) ? bibleRaw.conflictArc : asRecord(bibleRaw.conflictArc)
 
   // Phase 2: Parallel chunk scene rewrites (concurrency 4 -> 4x-5x wall-clock speedup!)
   const chunkSystemPrompt = [
-    params.skill.systemPrompt,
+    buildSystemPromptWithExamples(params.skill),
     '---',
     '【长剧并行改编 · 阶段二：分段场次精写】',
     '你正在负责整部长剧中的其中一个连续段落，必须严格沿用已锁定的全剧角色名、人设、画风与冲突弧线，确保前后无缝衔接。',
@@ -2580,10 +2859,19 @@ async function executeStage2LongFormParallelCore(params: {
     const prevTail = prevChunk?.beats[prevChunk.beats.length - 1]
     const nextHead = nextChunk?.beats[0]
 
+    const enforceSceneBudget = rewriteSession?.audit.sceneBudget && chunk.targetSec>=10
+    const upper = enforceSceneBudget ? Math.max(1,Math.min(chunk.recommendedMaxScenes,Math.floor(chunk.targetSec/10))) : chunk.recommendedMaxScenes
+    const lower = Math.min(chunk.recommendedMinScenes,upper)
     const chunkUserPrompt = [
+      ...(enforceSceneBudget ? [
+        '本段按剧情场次组织，短动作合并在同一连续场次内，合并来源用范围或逗号列出。不能跨地点硬合并。按本段秒数先分配各场时间，再核对对白、动作、停顿能否演完。',
+        '依照总纲的事件顺序和结尾安排。若有商业内容，展示、集中报价、购买引导须服从约定的情绪节点。同一卖点、呼吁、情绪总结避免跨段重复。交代离场与回归、双手占用、物品位置与交接、耗时操作的过渡，动作完成后不要无故重演。',
+      ] : []),
+      gates ? `依照总纲预演计划和 G2 审核结论写作，逐场自查。${JSON.stringify([bibleRaw.stagingPlan, rewriteSession?.audit.gates?.[1]?.results])}` : '',
+      rewriteSession ? '发声方式 dialogue 不得写入对白，注意留言前后的知情变化、楼层和时间跳转，语速尽量不超过每秒 5.5 字。' : '',
       `正在改编全剧第 ${chunk.chunkIndex + 1}/${chunks.length} 段（${chunk.label}）：`,
       `洗稿强度：${params.intensityLabel}`,
-      `本段目标时长：约 ${chunk.targetSec} 秒，请展开为 ${chunk.recommendedMinScenes}-${chunk.recommendedMaxScenes} 场（各场 durationSec 之和应落在 ${Math.round(chunk.targetSec * 0.85)}-${Math.round(chunk.targetSec * 1.15)} 秒之间）。`,
+      `本段目标时长：约 ${chunk.targetSec} 秒，请展开为 ${lower}-${upper} 场（各场 durationSec 之和应落在 ${Math.round(chunk.targetSec * 0.85)}-${Math.round(chunk.targetSec * 1.15)} 秒之间）。`,
       params.hasStructuredDialogueLines
         ? '台词结构说明：本段 beats 中的 dialogueLines 已区分说话人（speaker）、发声方式（dialogue/offscreen/voiceover/inner_monologue/group）及跨镜衔接（span），请忠实承接。'
         : '',
@@ -2591,7 +2879,7 @@ async function executeStage2LongFormParallelCore(params: {
       params.stageParams.tone ? `目标语调/情绪风格：${params.stageParams.tone}` : '',
       params.productPromptBlock || (params.productBrief ? `带货/商品植入信息：\n${JSON.stringify(params.productBrief, null, 2)}` : ''),
       params.stageParams.customInstruction ? `导演特别指示：${params.stageParams.customInstruction}` : '',
-      `已锁定的全剧设定（所有角色名、场景名、道具术语与风格必须全篇严格一致，严禁原片旧名回流）：\n${JSON.stringify({
+      `已锁定的全剧设定（所有角色名、场景名、道具术语与风格必须全篇严格一致，严禁原片旧名回流${params.protectedNames?.length ? '，受保护商品和演示名称除外' : ''}）：\n${JSON.stringify({
         title: lockedTitle,
         styleTag: lockedStyleTag,
         ...(params.targetProductName ? { targetProductName: params.targetProductName } : {}),
@@ -2601,6 +2889,8 @@ async function executeStage2LongFormParallelCore(params: {
         ...(Object.keys(lockedLocationRenameMap).length > 0 ? { locationRenameMap: lockedLocationRenameMap } : {}),
         ...(Object.keys(lockedPropRenameMap).length > 0 ? { propRenameMap: lockedPropRenameMap } : {}),
       }, null, 2)}`,
+      rewriteSession && plan.boundaries.has(chunk.chunkIndex) ? `开场必须承接的状态，不重复上一段已完成的动作：${plan.boundaries.get(chunk.chunkIndex)}` : '',
+      rewriteSession && plan.boundaries.has(chunk.chunkIndex + 1) ? `本段结尾必须达到的交接状态，需要移动、交接、起身或转场时写明过程：${plan.boundaries.get(chunk.chunkIndex + 1)}` : '',
       prevTail ? `上一段结尾衔接（仅供参考，勿重复改写）：${prevTail.sceneHeading} — ${(prevTail.dialogue || prevTail.visualAction).slice(0, 120)}` : '',
       nextHead ? `下一段开头走向（仅供参考，勿提前写完）：${nextHead.sceneHeading} — ${(nextHead.dialogue || nextHead.visualAction).slice(0, 120)}` : '',
       `本段必须完整改编的 S1 原剧本节拍（共 ${chunk.beats.length} 拍）：\n${JSON.stringify(chunk.beats, null, 2)}`,
@@ -2621,6 +2911,7 @@ async function executeStage2LongFormParallelCore(params: {
           userPrompt: attempt === 0
             ? chunkUserPrompt
             : `${chunkUserPrompt}\n\n上一次输出缺少有效 scenes JSON 数组，请严格只输出 { "scenes": [...] }，不要解释。`,
+          skill: params.skill,
           maxTokens: chunkMaxTokens,
         })
         recordUsage(res)
@@ -2628,8 +2919,11 @@ async function executeStage2LongFormParallelCore(params: {
         if (rawScenes.length === 0) {
           throw new Error(`第 ${chunk.chunkIndex + 1} 段返回空 scenes`)
         }
+        await rewriteSession?.onChunk?.(chunk.chunkIndex + 1, chunks.length)
         return rawScenes
       } catch (err) {
+        recordPackageErrorUsage(params.executionMeta, err)
+        if (isNonRetryablePackageError(err)) throw err
         lastError = err
       }
     }
@@ -2637,6 +2931,7 @@ async function executeStage2LongFormParallelCore(params: {
   })
 
   // Phase 3: Stitch chunks in order, renumber 1..N, normalize, and run QC
+  if (rewriteSession && chunkScenesList.flat().length > WORKFLOW_MAX_SHOTS) throw Error('场次数超过平台上限，不能截断后审核。')
   const stitchedRawScenes = chunkScenesList
     .flat()
     .slice(0, WORKFLOW_MAX_SHOTS)
@@ -2656,6 +2951,22 @@ async function executeStage2LongFormParallelCore(params: {
 
   assertStrictWorkflowArtifact('script_rewrite', combinedRaw)
   const artifact = normalizeStage2RewrittenScript(combinedRaw, params.item, params.skill, params.stageParams)
+  if (gates) {
+    if (params.protectedNames) verifyProducts(params.protectedNames, '终稿', { scenes: artifact.scenes }, rewriteSession?.audit)
+    artifact.scenes = await gates.finish(bibleRaw, artifact.scenes)
+    artifact.fullScriptText = formatRewrittenScriptTextFromScenes(artifact.title, artifact.scenes, params.s1.beats)
+  }
+  if (rewriteSession) {
+    const outside = artifact.scenes.filter(s => s.durationSec < 10 || s.durationSec > 60)
+    if (outside.length) {
+      rewriteSession.audit.durationExceptions=outside.map(s=>s.sceneIndex)
+      rewriteSession.audit.issues.push(`第 ${outside.map(s=>s.sceneIndex).join('、')} 场未满足本次分段指令的 10–60 秒要求。`)
+    }
+    for (const warning of continuityWarnings(artifact.scenes,sourceText(params.item),bibleRaw)) {
+      rewriteSession.audit.issues.push(`第 ${warning.scenes.join('、')} 场 · ${warning.message}`)
+    }
+  }
+  if (params.protectedNames) verifyProducts(params.protectedNames, '终稿', { scenes: artifact.scenes }, currentPackageSession(params.skill)?.audit)
   assertNormalizedWorkflowArtifact('script_rewrite', artifact)
   const report = evaluateWorkflowQuality({
     stage: 'script_rewrite',
@@ -2690,12 +3001,14 @@ async function executeStage2ScriptRewriteCore(params: {
     throw new ApiError('INVALID_PARAMS', { message: '请先完成 S1 剧本解析（或粘贴导入原剧本），再执行 S2 剧本洗稿。' })
   }
 
-  const intensityLabel =
+  const intensityLabel = (
     params.stageParams.rewriteIntensity === 'light'
       ? 'light（轻度润色：保留原剧情主线，优化节奏与前3秒台词）'
       : params.stageParams.rewriteIntensity === 'heavy'
         ? 'heavy（深度翻拍：仅保留爆款情绪骨架，彻底重构人设、世界观与视觉桥段）'
         : 'medium（结构改编：复用节奏骨架，原创换皮角色、场景与核心台词）'
+  ) + (currentPackageSession(params.skill) && params.stageParams.rewriteIntensity !== 'light'
+    ? '\n剧情对白按人物动机、语气和信息差重新组织，不能只换人名道具，避免逐句照搬。商业事实与用户锁定原句除外。逐场核对人物姿势、道具归属、空间交接与承诺兑现，避免相邻段落重复收尾。' : '')
 
   const productReplacement = buildStage2ProductReplacementInstruction({
     stageParams: params.stageParams,
@@ -2715,6 +3028,15 @@ async function executeStage2ScriptRewriteCore(params: {
         ? s1.beats.filter((b) => selectedChapters.some((ch) => b.beatIndex >= ch.beatStartIndex && b.beatIndex <= ch.beatEndIndex))
         : s1.beats)
     : []
+  const sourceForProtection = selectedChapters?.length
+    ? scopedBeats.map(b => [b.visualAction, b.dialogue, b.voiceover].join('\n')).join('\n')
+    : s1?.editedScriptText || s1?.fullScriptText || fallbackPasted
+  const wantsProductProtection = params.stageParams.replaceProduct === false ||
+    (Boolean(currentPackageSession(params.skill)) && !productReplacement.replaceProduct && !productBrief)
+  const detectedProducts = wantsProductProtection ? originalProducts(sourceForProtection) : []
+  const hasCommerce = wantsProductProtection && hasCommerceSignal(sourceForProtection)
+  const protectedNames = detectedProducts.length > 0 || hasCommerce ? detectedProducts : undefined
+  if (protectedNames) productReplacement.promptBlock = preservationPrompt(protectedNames)
   const compactBeats = scopedBeats.length > 80
     ? scopedBeats.map((b) => ({
         beatIndex: b.beatIndex,
@@ -2768,12 +3090,12 @@ async function executeStage2ScriptRewriteCore(params: {
       : params.skill
 
   // Fast parallel chunked rewrite for long multi-chapter/multi-beat scripts (>= 180s and >= 16 beats or >= 3 chapters)
-  if (
-    s1
-    && resolvedDuration.targetSec >= 180
-    && (scopedBeats.length >= 16 || (effectiveChapters && effectiveChapters.length >= 3))
-  ) {
+  const parallel = resolvedDuration.targetSec >= 180 && (scopedBeats.length >= 16 || (effectiveChapters && effectiveChapters.length >= 3))
+  const staged = currentPackageSession(params.skill)?.audit.stagedReview
+  if (staged && (!s1 || !scopedBeats.length)) throw Error('分阶段审核需要 S1 的源节拍，请先完成剧本解析。')
+  if (s1 && (parallel || staged)) {
     return await executeStage2LongFormParallelCore({
+      singlePart: !parallel,
       workspaceOwnerId: params.workspaceOwnerId,
       actorId: params.actorId,
       projectId: params.projectId,
@@ -2788,6 +3110,7 @@ async function executeStage2ScriptRewriteCore(params: {
       resolvedDuration,
       intensityLabel,
       productBrief,
+      protectedNames,
       productPromptBlock: productReplacement.promptBlock,
       targetProductName: productReplacement.replaceProduct ? productReplacement.targetProductName : null,
       visualStyle,
@@ -2890,11 +3213,16 @@ async function executeStage2ScriptRewriteCore(params: {
         temperature: params.skill.modelPreferences?.temperature ?? params.modelConfig.textCreativity ?? 0.65,
         systemPrompt: buildSystemPromptWithExamples(params.skill),
         userPrompt: prompt,
+        skill: params.skill,
         ...(tokenBudget !== undefined ? { maxTokens: tokenBudget } : {}),
       })
     },
     validateRaw: (json) => assertStrictWorkflowArtifact('script_rewrite', json),
-    normalize: (json) => normalizeStage2RewrittenScript(json, params.item, params.skill, params.stageParams),
+    normalize: (json) => {
+      const artifact = normalizeStage2RewrittenScript(json, params.item, params.skill, params.stageParams)
+      if (protectedNames) verifyProducts(protectedNames, '终稿', { ...json, scenes: artifact.scenes }, currentPackageSession(params.skill)?.audit)
+      return artifact
+    },
     validateNormalized: (artifact) => assertNormalizedWorkflowArtifact('script_rewrite', artifact),
     executionMeta: params.executionMeta,
   })
@@ -2911,7 +3239,7 @@ async function executeStage3AssetExtractLlmCore(params: {
   stageModelOverride?: string | null
   executionMeta?: WorkflowStageExecutionMeta
 }): Promise<AssetsArtifact> {
-  const s2 = params.item.stageOutputs.script_rewrite
+  const s2 = activeRewrite(params.item)
   const s1 = params.item.stageOutputs.script_analysis
   if (!s2 && !s1 && !cleanText(params.item.inputPayload.pastedScript)) {
     throw new ApiError('INVALID_PARAMS', { message: '请先完成 S2 剧本洗稿（或导入原剧本），再执行 S3 资产解析。' })
@@ -2990,12 +3318,12 @@ async function executeStage3AssetExtractLlmCore(params: {
         actorId: params.actorId,
         projectId: params.projectId,
         action: 'batch-workflow.asset_extraction',
-        skill: params.skill,
         modelKey: llmPriority.requestedModelKey,
         explicitModel: llmPriority.explicitRequested,
         temperature: params.skill.modelPreferences?.temperature ?? Math.min(0.45, params.modelConfig.textCreativity ?? 0.35),
         systemPrompt: buildSystemPromptWithExamples(params.skill),
         userPrompt: prompt,
+        skill: params.skill,
         ...(tokenBudget !== undefined ? { maxTokens: tokenBudget } : {}),
       })
     },
@@ -3416,6 +3744,8 @@ export interface Stage4StoryboardChunk {
   recommendedMaxShots: number
 }
 
+const cleanVideoRule = '禁止生成字幕、花字或其他叠加文字。对白和旁白仅作声音及口型参考，保留场景中原有的实物文字。'
+
 /**
  * Strips empty / unused fields from an upstream S2 scene or S1 beat before sending to S4
  * to shrink prompt token footprint and speed up storyboard generation.
@@ -3433,6 +3763,7 @@ export function compactStage4UnitPayload(unit: Stage4UpstreamUnit): Record<strin
   if (Array.isArray(rec.dialogueLines) && rec.dialogueLines.length > 0) out.dialogueLines = rec.dialogueLines
   else if (cleanText(rec.dialogue)) out.dialogue = cleanText(rec.dialogue)
   if (cleanText(rec.voiceover)) out.voiceover = cleanText(rec.voiceover)
+  for (const key of ['highlightNote', 'sourceBeatId']) if (cleanText(rec[key])) out[key] = cleanText(rec[key])
   if (cleanText(rec.sfxOrMusic)) out.sfxOrMusic = cleanText(rec.sfxOrMusic)
   const effectiveDuration = Number.isFinite(unit.durationSec) && unit.durationSec > 0 ? unit.durationSec : Number(rec.durationSec)
   if (effectiveDuration > 0) out.durationSec = effectiveDuration
@@ -3901,7 +4232,7 @@ function formatCompactClipDurationRange(maxShotDuration: number): string {
 }
 
 export function buildStage4ParallelChunkPrompts(params: {
-  skill: Pick<WorkflowSkillDTO, 'systemPrompt' | 'fewShotExamples'> & { qcRules?: WorkflowSkillDTO['qcRules'] }
+  skill: Pick<WorkflowSkillDTO, 'systemPrompt' | 'fewShotExamples'> & Partial<WorkflowSkillDTO>
   maxShotDuration: number
   videoModelKey: string
   videoCaps: Pick<VideoCapabilitiesSummary, 'durationRange' | 'supportsFirstLastFrame'>
@@ -3925,11 +4256,15 @@ export function buildStage4ParallelChunkPrompts(params: {
   const allowedDurationsLabel = (allowedDurations.length > 0 ? allowedDurations : [params.maxShotDuration]).join(', ')
   const unitNoun = params.upstreamSourceKind === 'scenes' ? '场次' : '节拍'
   const budget = formatStage4DurationBudgetRange(params.chunk.targetSec)
-  const skillUsesSixSectionTemplate = (params.skill.systemPrompt || '').includes('[出镜角色-物品-场景]')
+  const skillUsesSixSectionTemplate =
+    (params.skill.systemPrompt || '').includes('[出镜角色-物品-场景]')
+    || (params.skill.skillPackage?.skillMd || '').includes('[出镜角色-物品-场景]')
 
   const systemPrompt = [
     buildSystemPromptWithExamples(params.skill),
     '---',
+    cleanVideoRule,
+    directionRules,
     '【长剧并行分镜 · 结合单镜上限按场景与景别切镜硬性要求】',
     `当前为中长剧并行分镜的一个连续场景段落，单镜时长上限为 ${params.maxShotDuration} 秒（常规参考 ${durationGuide.preferredRange}，镜头较多时优先 ${compactRange}，内部按景别编排 ${durationGuide.subCutRange}），只需为本段指定的剧本内容编排连贯分镜，完整覆盖至本段结尾且严禁细碎拆镜，同时严格守住本段总时长预算。`,
     '严格要求：',
@@ -3965,7 +4300,7 @@ export function buildStage4ParallelChunkPrompts(params: {
 }
 
 export function buildStage4SingleStoryboardPrompts(params: {
-  skill: Pick<WorkflowSkillDTO, 'systemPrompt' | 'fewShotExamples'> & { qcRules?: WorkflowSkillDTO['qcRules'] }
+  skill: Pick<WorkflowSkillDTO, 'systemPrompt' | 'fewShotExamples'> & Partial<WorkflowSkillDTO>
   maxShotDuration: number
   videoModelKey: string
   videoCaps: Pick<VideoCapabilitiesSummary, 'durationRange' | 'supportsFirstLastFrame'>
@@ -3991,6 +4326,9 @@ export function buildStage4SingleStoryboardPrompts(params: {
 
   const systemPrompt = [
     buildSystemPromptWithExamples(params.skill),
+    cleanVideoRule,
+    directionRules,
+    '不输出 onscreenText 字段。',
     ...(hasBudget
       ? [
           '---',
@@ -4078,7 +4416,7 @@ async function executeStage4LongFormParallelCore(params: {
     assets: params.assetSummaryForPrompt,
   })
 
-  const recordUsage = (res: { modelKey: string; usage?: { inputTokens: number; outputTokens: number }; chargedCostCny?: number }) => {
+  const recordUsage = (res: { modelKey: string; usage?: { inputTokens: number; outputTokens: number; calls?: number }; chargedCostCny?: number }) => {
     if (!params.executionMeta) return
     params.executionMeta.modelKey = res.modelKey
     if (res.usage) {
@@ -4097,6 +4435,23 @@ async function executeStage4LongFormParallelCore(params: {
     return `${unitNoun}#${unit.unitIndex} ${heading}${snippet ? ` — ${snippet}` : ''}`
   }
 
+  const boardSession = currentPackageSession(params.skill)
+  const planning = boardSession?.audit.planBoard
+  const progress = boardSession?.audit
+  const resumingSegments = !!progress?.segmentPlanKey && !!boardSession?.replay
+  if (progress) {
+    const planKey = packageContextKey([progress.contextKey,boardSession?.prompt,modelKey,temperature,params.maxShotDuration,params.videoModelKey,params.aspectRatio,params.visualStyle,params.assetSummaryForPrompt,chunks])
+    if (resumingSegments && progress.segmentPlanKey!==planKey) throw new PackageResumeError('分镜模型、素材或分段已变化，无法续跑。')
+    if (resumingSegments && progress.segments?.length===chunks.length && params.executionMeta && !params.executionMeta.usage?.calls) {
+      params.executionMeta.chargedCostCny ??= 0
+    }
+    progress.segmentPlanKey = planKey
+    if (progress.segmentCount && progress.segmentCount !== chunks.length) throw new PackageResumeError('分段已变化，无法续跑。')
+    progress.segmentCount = chunks.length
+    progress.segments ??= []
+  }
+  const handoff = (shot?:Record<string,unknown>) => !shot ? '' : `\n上一段真实末镜（只作承接依据，不得重复动作或台词，若跳时跳景须明确过渡）：${JSON.stringify({scene:shot.sceneIndex,prompt:shot.videoPrompt,camera:shot.cameraMovement})}`
+  let previousShot: Record<string,unknown> | undefined
   const runChunk = async (
     chunk: Stage4StoryboardChunk,
     prevUnit: Stage4UpstreamUnit | undefined,
@@ -4105,7 +4460,7 @@ async function executeStage4LongFormParallelCore(params: {
     depth: number,
   ): Promise<Array<Record<string, unknown>>> => {
     const expectedUnitIndices = chunk.units.map((u) => u.unitIndex)
-    const { systemPrompt: chunkSystemPrompt, userPrompt: baseUserPrompt } = buildStage4ParallelChunkPrompts({
+    const { systemPrompt: chunkSystemPrompt, userPrompt: segmentPrompt } = buildStage4ParallelChunkPrompts({
       skill: params.skill,
       maxShotDuration: params.maxShotDuration,
       videoModelKey: params.videoModelKey,
@@ -4122,7 +4477,23 @@ async function executeStage4LongFormParallelCore(params: {
       nextUnitSummary: summarizeNeighborUnit(nextUnit) || undefined,
     })
 
+    const baseUserPrompt = segmentPrompt + handoff(previousShot)
     const chunkMaxTokens = Math.min(20000, Math.max(8000, 2500 + chunk.recommendedMaxShots * 900))
+    const key = packageContextKey([progress?.contextKey,boardSession?.prompt,modelKey,temperature,chunkSystemPrompt,baseUserPrompt,chunkMaxTokens])
+    if (progress && depth === 0) {
+      const saved = progress.segments?.find(s => s.index === chunk.chunkIndex + 1)
+      if (saved) {
+        if (saved.key !== key) throw new PackageResumeError('分段输入发生变化，无法复用分镜。')
+        assertStrictWorkflowArtifact('storyboard', {shots:saved.shots}, availableAssetIds)
+        assertStoryboardCoverage({shots:saved.shots,expectedUnitIndices,requireExplicitCoverage:true,truncated:false,contextLabel:chunk.label})
+        if (!capturedPacingStyle) capturedPacingStyle = saved.pacingStyle
+        progress.events.push(`第 ${saved.index} 段复用已校验分镜，未发起模型请求。`)
+        return saved.shots
+      }
+      if (resumingSegments && boardSession?.replay && progress.contextKey) {
+        boardSession.replay.set(`batch-workflow.storyboard.chunk_${chunk.chunkIndex+1}`,new Set())
+      }
+    }
     let currentPrompt = baseUserPrompt
     let lastError: unknown = null
 
@@ -4137,6 +4508,7 @@ async function executeStage4LongFormParallelCore(params: {
           temperature,
           systemPrompt: chunkSystemPrompt,
           userPrompt: currentPrompt,
+          skill: params.skill,
           maxTokens: chunkMaxTokens,
         })
         recordUsage(res)
@@ -4149,6 +4521,7 @@ async function executeStage4LongFormParallelCore(params: {
         assertStoryboardCoverage({
           shots: remappedShots,
           expectedUnitIndices,
+          requireExplicitCoverage: !!progress,
           truncated: res.truncated,
           contextLabel: chunk.label,
         })
@@ -4162,21 +4535,34 @@ async function executeStage4LongFormParallelCore(params: {
             `本段产出 ${remappedShots.length} 条分镜过于细碎（超过建议上限 ${chunk.recommendedMaxShots} 条），请结合模型时长上限 ${params.maxShotDuration} 秒把相邻短拍合并为 ${durationGuide.preferredRange} 连贯多切镜片段，严格控制在 ${chunk.recommendedMinShots}–${chunk.recommendedMaxShots} 条内，且本段总时长守恒在 ${retryBudget.minTotalSec}–${retryBudget.maxTotalSec} 秒（目标约 ${retryBudget.targetSec} 秒，±15%）内。`,
           )
         }
+        if (progress && depth === 0) progress.segments!.push({index:chunk.chunkIndex+1,key,shots:remappedShots,pacingStyle:capturedPacingStyle})
         return remappedShots
       } catch (err) {
+        recordPackageErrorUsage(params.executionMeta, err)
+        if (isNonRetryablePackageError(err)) throw err
         lastError = err
         const msg = err instanceof Error ? err.message : String(err)
+        if (progress) progress.events.push(`第 ${chunk.chunkIndex+1} 段 · 第 ${attempt+1} 次未通过 · ${msg.slice(0,300)}`)
         const isTruncationOrCoverage =
           msg.includes('截断') || msg.includes('未覆盖') || msg.includes('覆盖率过低')
         if (depth === 0 && isTruncationOrCoverage && chunk.units.length >= 4) {
           const [leftChunk, rightChunk] = splitStoryboardChunkInHalf(chunk)
           const leftLast = leftChunk.units[leftChunk.units.length - 1]
           const rightFirst = rightChunk.units[0]
-          const [leftShots, rightShots] = await Promise.all([
-            runChunk(leftChunk, prevUnit, rightFirst, `${totalChunkLabel}-前半段`, 1),
-            runChunk(rightChunk, leftLast, nextUnit, `${totalChunkLabel}-后半段`, 1),
-          ])
-          return [...leftShots, ...rightShots]
+          let joined:Record<string,unknown>[]
+          if (planning) {
+            const left = await runChunk(leftChunk,prevUnit,rightFirst,`${totalChunkLabel}-前半段`,1)
+            previousShot = left.at(-1)
+            joined = [...left,...await runChunk(rightChunk,leftLast,nextUnit,`${totalChunkLabel}-后半段`,1)]
+          } else {
+            const halves = await runAllSettledOrThrow([
+              runChunk(leftChunk, prevUnit, rightFirst, `${totalChunkLabel}-前半段`, 1),
+              runChunk(rightChunk, leftLast, nextUnit, `${totalChunkLabel}-后半段`, 1),
+            ])
+            joined = halves.flat()
+          }
+          progress?.segments?.push({index:chunk.chunkIndex+1,key,shots:joined,pacingStyle:capturedPacingStyle})
+          return joined
         }
         if (attempt === 0) {
           currentPrompt = `${baseUserPrompt}\n\n【上一次分段输出校验未通过，请严格修正后重新输出完整 JSON】：\n- 失败原因：${msg}\n- 要求：只输出合法 JSON { "shots": [...] }，必须完整覆盖第 ${chunk.startUnitIndex}–${chunk.endUnitIndex} ${unitNoun}（每条 shot 填写对应 sceneIndex），语言精炼避免冗长超限。`
@@ -4211,15 +4597,26 @@ async function executeStage4LongFormParallelCore(params: {
     const nextChunk = chunks[chunk.chunkIndex + 1]
     const prevUnit = prevChunk?.units[prevChunk.units.length - 1]
     const nextUnit = nextChunk?.units[0]
-    return await runChunk(
+    const shots = await runChunk(
       chunk,
       prevUnit,
       nextUnit,
       `第 ${chunk.chunkIndex + 1}/${chunks.length} 段`,
       0,
     )
-  }, STAGE4_PARALLEL_CHUNK_CONCURRENCY)
+    if (planning) previousShot = shots.at(-1)
+    await currentPackageSession(params.skill)?.onChunk?.(chunk.chunkIndex + 1, chunks.length)
+    return shots
+  }, planning ? 1 : STAGE4_PARALLEL_CHUNK_CONCURRENCY)
 
+  const audit = currentPackageSession(params.skill)?.audit
+  if (audit) {
+    let count=0
+    audit.boundaries=chunkShotLists.slice(0,-1).map(list=>count+=list.length)
+    audit.events.push(`分段交接 · ${planning?'逐段传入实际末镜':'并行生成'} · ${audit.boundaries.map(n=>`${n}→${n+1}`).join('、')}`)
+  }
+
+  if (audit && chunkShotLists.flat().length > WORKFLOW_MAX_SHOTS) throw Error('合并分镜超过镜头上限，已保留各段，未截断交付。')
   const stitchedRawShots = stitchParallelStoryboardShots(chunkShotLists)
   const combinedRaw: Record<string, unknown> = {
     aspectRatio: params.aspectRatio,
@@ -4245,6 +4642,7 @@ async function executeStage4LongFormParallelCore(params: {
   assertStoryboardCoverage({
     shots: artifact.shots,
     expectedUnitIndices: params.upstreamUnits.map((u) => u.unitIndex),
+    requireExplicitCoverage: !!audit,
     contextLabel: '全剧并行分镜',
   })
 
@@ -4275,7 +4673,7 @@ async function executeStage4StoryboardCore(params: {
   stageModelOverride?: string | null
   executionMeta?: WorkflowStageExecutionMeta
 }): Promise<StoryboardArtifact> {
-  const s2 = params.item.stageOutputs.script_rewrite
+  const s2 = activeRewrite(params.item)
   const s1 = params.item.stageOutputs.script_analysis
   if (!s2 && !s1) {
     throw new ApiError('INVALID_PARAMS', { message: '请先完成 S2 洗稿剧本（或 S1 剧本解析），再执行 S4 处理分镜。' })
@@ -4295,13 +4693,23 @@ async function executeStage4StoryboardCore(params: {
   })
   const videoCaps = resolveVideoCapabilitiesSummary(effectiveRuntimeVideoKey)
 
-  const s3 = params.item.stageOutputs.asset_extraction
+  const session = currentPackageSession(params.skill)
+  const { selected, config, cast } = resolveReuse(params.item,session?.audit.reuse)
+  const sourceAssets = params.item.stageOutputs.asset_extraction
+  const s3 = sourceAssets && { ...sourceAssets, items: selected }
+  const storyboardItem = config.excluded.length ? {...params.item,stageOutputs:{...params.item.stageOutputs,asset_extraction:s3}} : params.item
+  if (session) {
+    session.prompt += `\n已确认剧本优先。当前人物 ${JSON.stringify(cast)}。资产名仅作 @ 绑定，严禁将旧角色名、商品、菜品或场次写回新剧情。currentRole 表示本次指定造型，未匹配的角色不要猜测绑定。道具不一致时保留剧本事实，不强套近似资产。完整保留台词，参考导演提示处理连续性。`
+    if (session.audit.reuse) session.audit.events.push(`本次指定 ${Object.keys(config.roles).length} 个造型，排除 ${config.excluded.length} 项参考资产。`)
+  }
   const assetSummaryForPrompt = (s3?.items || []).map((a) => ({
+    ...(Object.hasOwn(config.roles,a.id) ? {currentRole:config.roles[a.id],aliases:[config.roles[a.id]]} : {
+      ...(a.aliases?.length ? {aliases:a.aliases} : {}),
+      ...(a.roleOrUsage ? {roleOrUsage:a.roleOrUsage} : {}),
+    }),
     id: a.id,
     kind: a.kind,
     name: a.name,
-    ...(a.aliases && a.aliases.length > 0 ? { aliases: a.aliases } : {}),
-    ...(a.roleOrUsage ? { roleOrUsage: a.roleOrUsage } : {}),
     ...(a.sourceAssetId ? { sourceAssetId: a.sourceAssetId } : {}),
     ...(a.kind === 'character' && a.voiceProfile ? { voiceProfile: a.voiceProfile } : {}),
   }))
@@ -4346,6 +4754,29 @@ async function executeStage4StoryboardCore(params: {
         }
       : params.skill
 
+  if (session?.audit.planBoard) {
+    const split = upstreamUnits.length >= 10 || (upstreamUnits.length >= 8 && upstreamDurationSec >= 100)
+    const segments = split ? partitionUpstreamUnitsForParallelStoryboard({ sourceKind:upstreamSourceKind,units:upstreamUnits,maxShotDuration,requestedTotalShots:effectiveRequestedShotCount || undefined }).map(c=>c.units) : [upstreamUnits]
+    if (!upstreamUnits.length || (!session.audit.resumedFrom && !session.audit.answers && session.audit.requests+segments.length+1>session.audit.limit)) throw Error(`请确认分场完整，并为预规划与 ${segments.length} 段生成留足请求次数。`)
+    const ranges=segments.map(units=>({start:units[0].unitIndex,end:units[units.length-1].unitIndex,units:units.map(compactStage4UnitPayload)}))
+    const priority = resolveStageLlmModelPriority({stageModelOverride:params.stageModelOverride,userSelectedTextModelKey:params.modelConfig.textModelKey,
+      platformDefaultLlmModelKey:resolvePlatformDefaultForExecutor(getPlatformServiceConfigResponse(),'llm',{userId:params.actorId,actorId:params.actorId,workspaceOwnerId:params.workspaceOwnerId}),skillLlmModelKey:params.skill.modelPreferences?.llmModelKey})
+    const action='batch-workflow.storyboard.direction_plan'
+    session.audit.failedAction=action
+    const response=await callWorkflowLlmJson({workspaceOwnerId:params.workspaceOwnerId,actorId:params.actorId,projectId:params.projectId,skill:params.skill,action,
+      modelKey:priority.requestedModelKey,explicitModel:priority.explicitRequested,temperature:0.2,maxTokens:14000,
+      systemPrompt:[cleanVideoRule,directionRules,planRule].join('\n'),userPrompt:JSON.stringify({ranges,assets:assetSummaryForPrompt,maxShotDuration,style:visualStyle.prompt})})
+    if (params.executionMeta) {
+      params.executionMeta.modelKey=response.modelKey
+      if (response.usage) params.executionMeta.usage=addUsage(params.executionMeta.usage,response.usage)
+      addChargedCost(params.executionMeta,response.chargedCostCny)
+    }
+    const plan=readDirections(response.json,ranges)
+    session.audit.directions=plan
+    delete session.audit.failedAction
+    session.prompt+=`\n全剧分段设计，按场号取相应项，实际末镜优先于计划：${JSON.stringify(plan)}`
+  }
+
   // Parallel chunked storyboard generation for mid/long-form scripts (>= 10 scenes/beats or >= 8 units & >= 100s)
   // Runs up to STAGE4_PARALLEL_CHUNK_CONCURRENCY chunks concurrently for fast full-story coverage.
   if (upstreamUnits.length >= 10 || (upstreamUnits.length >= 8 && upstreamDurationSec >= 100)) {
@@ -4354,7 +4785,7 @@ async function executeStage4StoryboardCore(params: {
       actorId: params.actorId,
       projectId: params.projectId,
       modelConfig: params.modelConfig,
-      item: params.item,
+      item: storyboardItem,
       skill: params.skill,
       effectiveSkillForQc,
       stageParams: params.stageParams,
@@ -4440,6 +4871,7 @@ async function executeStage4StoryboardCore(params: {
         temperature: params.skill.modelPreferences?.temperature ?? Math.min(0.55, params.modelConfig.textCreativity ?? 0.4),
         systemPrompt: singleSystemPrompt,
         userPrompt: prompt,
+        skill: params.skill,
         ...(tokenBudget !== undefined ? { maxTokens: tokenBudget } : {}),
       })
     },
@@ -4455,7 +4887,7 @@ async function executeStage4StoryboardCore(params: {
     },
     normalize: (json) => normalizeStage4Storyboard({
       raw: json,
-      item: params.item,
+      item: storyboardItem,
       modelConfig: params.modelConfig,
       videoModelKey: videoResolved.modelKey,
       videoCaps,
@@ -4909,7 +5341,9 @@ export function buildStage5ShotSubmissionPlan<
     finalAudioEntries,
     finalVideoEntries,
     mentionReferences,
-    compiledPrompt: compiled.prompt,
+    compiledPrompt: !compiled.prompt.trim() || compiled.prompt.includes(cleanVideoRule)
+      ? compiled.prompt
+      : `${compiled.prompt}\n${cleanVideoRule}`,
     unresolvedMentions: compiled.unresolved,
     shotDuration,
     shotGenerateAudio,
@@ -6401,6 +6835,11 @@ function isActiveTaskStatus(status: string | null | undefined): boolean {
   return status === TASK_STATUS.QUEUED || status === TASK_STATUS.PROCESSING
 }
 
+function liveTextWorker(stage:WorkflowStage,task?:{status:string;heartbeatAt?:Date|null}, now=Date.now()) {
+  return (stage==='storyboard'||stage==='script_rewrite') && task?.status===TASK_STATUS.PROCESSING &&
+    !!task.heartbeatAt && Math.abs(now-new Date(task.heartbeatAt).getTime()) < 90_000
+}
+
 export function isTimedOutStageExecution(item: BatchItemDTO, stage: WorkflowStage, nowMs = Date.now()): boolean {
   const state = item.stageStates[stage]
   if (state?.status === 'running') {
@@ -6409,8 +6848,9 @@ export function isTimedOutStageExecution(item: BatchItemDTO, stage: WorkflowStag
       || (typeof item.inputPayload.sourceVideoDurationSec === 'number' && item.inputPayload.sourceVideoDurationSec > 300)
     )
     const timeoutMs = isLongVideoS1 ? WORKFLOW_LONG_VIDEO_STAGE_TIMEOUT_MS : WORKFLOW_STAGE_TIMEOUT_MS
-    // For actively progressing long-video segmented analysis, use latest checkpoint heartbeat.
-    const heartbeatMs = state.longVideoProgress?.updatedAt ? Date.parse(state.longVideoProgress.updatedAt) : Number.NaN
+    // Only an actual request or segment checkpoint renews the activity window.
+    const heartbeat = stage==='storyboard' ? state.storyboardProgressAt : state.longVideoProgress?.updatedAt
+    const heartbeatMs = heartbeat ? Date.parse(heartbeat) : Number.NaN
     const startedAtMs = state.startedAt ? Date.parse(state.startedAt) : Number.NaN
     const referenceMs = Number.isFinite(heartbeatMs) ? heartbeatMs : startedAtMs
     return !Number.isFinite(referenceMs) || nowMs - referenceMs > timeoutMs
@@ -6558,7 +6998,7 @@ export async function syncBatchItemTaskStatuses(params: {
     taskIds.size > 0
       ? prisma.task.findMany({
           where: { id: { in: Array.from(taskIds) }, userId: params.workspaceOwnerId },
-          select: { id: true, status: true, errorMessage: true, finishedAt: true },
+          select: { id: true, status: true, errorMessage: true, finishedAt: true, heartbeatAt:true },
         })
       : Promise.resolve([]),
   ])
@@ -6850,6 +7290,31 @@ export async function syncBatchItemTaskStatuses(params: {
         }
       }
 
+      // The queue can terminate before the inactivity check. Reconcile a snapshot
+      // exactly once, regardless of which signal arrives first.
+      const recoverBoard = (stage:WorkflowStage,message:string) => {
+        if (stage!=='storyboard') return false
+        const key=getStageExecutionKey(item,stage)
+        const partial=item.stageOutputs.packageFailures?.storyboard
+        if (!key || partial?.checkpointExecution!==key || key!==getStageExecutionKey(initialItem,stage)) return false
+        const cost=buildStageCostPatch(item.stageStates.storyboard,{chargedCostCny:partial.failureCostCny})
+        const interrupted={...partial,failure:message}
+        const otherRunning=otherRunningStage(stage)
+        const restored=restoreReviewedOutput(item,stage,key,interrupted,message,cost,!!otherRunning)
+        nextOutputs.packageFailures={...nextOutputs.packageFailures,storyboard:interrupted}
+        if (restored) nextOutputs.packageFallback=restored.stageOutputs.packageFallback
+        nextStageStates.storyboard=restored?.stageStates.storyboard ?? {
+          ...item.stageStates.storyboard,...cost,status:'failed',finishedAt:new Date().toISOString(),error:message,executionKey:null,taskIds:[],
+        }
+        if (!otherRunning) {
+          nextCurrentStage=stage
+          nextItemStatus=restored?'waiting_review':'failed'
+          nextErrorMessage=restored?null:message
+        }
+        if (item.executionKey===key) clearExecutionKey=true
+        itemChanged=true
+        return true
+      }
       // Reconcile every running stage against DB task status & orphaned-key state so no stage spins forever.
       for (const runningStage of WORKFLOW_STAGES) {
         if (nextStageStates[runningStage].status !== 'running') continue
@@ -6861,6 +7326,7 @@ export async function syncBatchItemTaskStatuses(params: {
 
         if (stageTask && (stageTask.status === TASK_STATUS.FAILED || stageTask.status === TASK_STATUS.CANCELED)) {
           const errMsg = stageTask.errorMessage || '任务执行失败或已取消，请重试。'
+          if (recoverBoard(runningStage,errMsg)) continue
           itemChanged = true
           nextStageStates[runningStage] = {
             ...nextStageStates[runningStage],
@@ -6889,6 +7355,7 @@ export async function syncBatchItemTaskStatuses(params: {
           )
           const orphanedWithoutExecutionKey = !stageExecKey && !hasActiveTask
           if (taskCompletedWithoutCommit || orphanedWithoutExecutionKey) {
+            if (recoverBoard(runningStage,'任务已结束，已保存的分段可重新校验。')) continue
             const hasPriorOutput = Boolean(nextOutputs[runningStage])
             const errMsg = hasPriorOutput
               ? '本次执行结果未写入（状态已中断），已保留上一版内容，请重新生成。'
@@ -6920,8 +7387,14 @@ export async function syncBatchItemTaskStatuses(params: {
       for (const timeoutStage of itemTimedOutStages) {
         if (nextStageStates[timeoutStage].status !== 'running') continue
         if (timeoutStage !== 'asset_extraction' && timeoutStage !== 'video_gen') {
+          if (getStageExecutionKey(initialItem,timeoutStage)!==getStageExecutionKey(item,timeoutStage)) continue
+          if (timeoutStage==='storyboard' || timeoutStage==='script_rewrite') {
+            const live = item.stageStates[timeoutStage].taskIds?.some(id=>liveTextWorker(timeoutStage,dbTaskById.get(id)))
+            if (live) continue
+          }
           if (isTimedOutStageExecution(item, timeoutStage)) {
             const recovery = buildTimeoutRecoveryPatch(item, timeoutStage)
+            if (recoverBoard(timeoutStage,recovery.errorMessage)) continue
             itemChanged = true
             nextStageStates[timeoutStage] = recovery.stageStates[timeoutStage]
             const otherRunning = otherRunningStage(timeoutStage)
@@ -7104,6 +7577,8 @@ export async function syncBatchItemTaskStatuses(params: {
 // ============================================================
 
 export type RunBatchItemStageParams = {
+  onChunk?: (index:number,total:number) => Promise<void>
+  onPackageRequest?: (action:string, index:number, limit:number) => Promise<void>
   workspaceOwnerId: string
   actorId: string
   batchRunId: string
@@ -7130,6 +7605,7 @@ export type RunBatchItemStageParams = {
 }
 
 export type RunBatchItemStageResult = {
+  attemptError?: string
   item: BatchItemDTO
   run: BatchRunDTO
   stage: WorkflowStage
@@ -7290,7 +7766,10 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
     return { item: mapBatchItemRow(skippedRow), run: (await recomputeBatchRunSummary(run.id)) || run, stage: params.stage, outcome: 'skipped' }
   }
 
-  const skill = stageUsesWorkflowSkill(params.stage)
+  const selectedSource = stageSource(run.templateSnapshot.stageParams, params.stage)
+  let packageRequest = asRecord(params.stageParamsOverride).packageAgentV2
+  // A request-scoped copy keeps concurrent tasks from sharing a package session.
+  let skill = stageUsesWorkflowSkill(params.stage)
     ? await resolveWorkflowSkill({
         workspaceOwnerId: params.workspaceOwnerId,
         skillId: params.skillIdOverride ?? stageConfig.skillId,
@@ -7299,11 +7778,87 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
         stage: params.stage,
       })
     : null
+  skill = selectSkillSource(skill, selectedSource)
+  const manual = run.runMode === 'gated' && stageConfig.gateMode === 'manual_review'
+  // Resolve once at submission. A worker must not silently upgrade a previously queued task.
+  if (!isWorkerExecution && packageRequest === undefined && skill?.skillPackage &&
+    stageEngine(skill, params.stage, selectedSource, manual) === 'package_agent' &&
+    process.env.WORKFLOW_PACKAGE_AGENT_ACTOR === params.actorId) {
+    const paths = requiredReferences(
+      skill.skillPackage.instructions || skill.skillPackage.files['SKILL.md'] || '',
+      skill.skillPackage.files,
+      params.stage,
+    )
+    packageRequest = { id: skill.id, version: skill.version, limit: 16, paths, instruction: '' }
+  }
+  const executionEngine = packageRequest !== undefined ? 'package_agent' as const
+    : selectedSource === 'system_prompt' ? 'system_prompt' as const : 'legacy' as const
+  const reviewInput = asRecord(params.stageParamsOverride).reviewSavedRewrite
+  const revisionInput = asRecord(params.stageParamsOverride).reviseSavedRewrite
+  const revise = revisionInput !== undefined
+  const boardInput = asRecord(packageRequest).boardCheck
+  const reviewOnly = reviewInput !== undefined || boardInput !== undefined
+  const resume = asRecord(packageRequest).resume === true
+  const previousPackage = resume
+    ? item.stageOutputs.packageFailures?.[params.stage] ?? (item.stageOutputs.packageFallback?.[params.stage] && !item.stageOutputs.packageReports?.[params.stage]?.failure ? undefined : (isWorkerExecution || item.stageStates[params.stage].status === 'failed') ? item.stageOutputs.packageReports?.[params.stage] : undefined)
+    : item.stageOutputs.packageReports?.[params.stage]
+  if (resume && (reviewOnly || !previousPackage || selectedSource === 'system_prompt' || item.stageStates[params.stage].stale ||
+      (!isWorkerExecution && !['failed','waiting_review'].includes(item.stageStates[params.stage].status)))) {
+    throw new ApiError('INVALID_PARAMS',{message:'没有当前版本可续跑的安装包任务。'})
+  }
+  if (revise && !reviewOnly) throw new ApiError('INVALID_PARAMS', { message: '定向修订需要绑定当前剧本版本。' })
+  if (boardInput !== undefined) {
+    const opts=asRecord(packageRequest)
+    if (params.stage!=='storyboard' || !manual || !skill || selectedSource==='system_prompt' || reviewInput!==undefined || revise || opts.planBoard || opts.steps || opts.replyTo || opts.reuse || opts.resume || opts.limit!==(asRecord(boardInput).targets ? 2 : 1)) throw new ApiError('INVALID_PARAMS',{message:'分镜复核不能与生成或其他操作合并。'})
+    if (!isWorkerExecution) {
+      try { checkBoardRequest(boardInput,item,skill.id,skill.version,false) }
+      catch(error) {throw new ApiError('INVALID_PARAMS',{message:String(error)})}
+    }
+  }
+  if (reviewInput !== undefined && !isWorkerExecution) {
+    if (revise) {
+      const budget = asRecord(revisionInput).recheck === true ? 1 : 2
+      if (Number(asRecord(packageRequest).limit) < budget) throw new ApiError('INVALID_PARAMS', { message: `本次需要 ${budget} 次请求预算。` })
+      try { revisionPlan(item, revisionInput) }
+      catch (error) { throw new ApiError('INVALID_PARAMS', { message: String(error) }) }
+    }
+    const saved = item.stageOutputs.script_rewrite
+    const previous = item.stageOutputs.packageReports?.script_rewrite
+    if (params.stage !== 'script_rewrite' || !manual || executionEngine !== 'package_agent' || selectedSource === 'system_prompt' ||
+      !saved?.scenes?.length || !sourceText(item) || previous?.question || !previous || previous.skillId !== skill?.id || previous.version !== skill.version ||
+      item.stageStates.script_rewrite.status !== 'waiting_review' || item.stageStates.script_rewrite.stale ||
+      reviewInput !== reviewKey(sourceText(item), saved)) {
+      throw new ApiError('INVALID_PARAMS', { message: '仅能复核当前安装包生成的待审核稿，请刷新后确认版本。' })
+    }
+  }
+  if (skill && packageRequest !== undefined) skill = { ...skill }
+  if (!isWorkerExecution && packageRequest !== undefined) {
+    if (run.runMode !== 'gated' || stageConfig.gateMode !== 'manual_review') {
+      throw new ApiError('INVALID_PARAMS', { message: '安装包试用仅支持人工审核阶段。' })
+    }
+    try {
+      const prepared = preparePackageSession(skill, params.stage, packageRequest, params.actorId, previousPackage)
+      if (prepared?.audit.reuse) resolveReuse(item,prepared.audit.reuse)
+      if (prepared?.audit.steps && reviewOnly) throw Error('复核不能同时启动准备步骤。')
+    }
+    catch (error) { throw new ApiError('INVALID_PARAMS', { message: String(error) }) }
+  }
   const mergedStageParams = {
     ...asRecord(skill?.modelPreferences?.defaultStageParams),
     ...asRecord(stageConfig.options),
     ...asRecord(run.templateSnapshot.stageParams?.[params.stage]),
     ...asRecord(params.stageParamsOverride),
+  }
+  delete mergedStageParams.packageAgentV2
+  const contextKey = packageRequest !== undefined && !reviewOnly ? packageContextKey({
+    actor:params.actorId, item:item.id, stage:params.stage, params:mergedStageParams,
+    models:run.modelConfig, stageModel:stageConfig.modelKey, preferences:skill?.modelPreferences,
+    inputs:item.inputPayload, analysis:item.stageOutputs.script_analysis,
+    script:params.stage !== 'script_rewrite' ? item.stageOutputs.script_rewrite : undefined,
+    assets:params.stage === 'storyboard' ? item.stageOutputs.asset_extraction : undefined,
+  }) : undefined
+  if (!isWorkerExecution && resume && previousPackage?.contextKey && previousPackage.contextKey !== contextKey) {
+    throw new ApiError('INVALID_PARAMS',{message:'输入或配置发生变化，不能复用上次任务。'})
   }
   if (!isWorkerExecution && params.stage === 'video_gen' && params.shotIds && params.shotIds.length > 0) {
     return await runTargetedStage5VideoGen({
@@ -7346,9 +7901,10 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
         const previousTasks = typeof prisma.task?.findMany === 'function'
           ? await prisma.task.findMany({
               where: { id: { in: previousTaskIds } },
-              select: { id: true, status: true },
+              select: { id: true, status: true, heartbeatAt:true },
             })
           : []
+        if (previousTasks.some(t=>liveTextWorker(params.stage,t))) throw new ApiError('STAGE_ALREADY_RUNNING',{message:'后台仍在生成，请等待当前任务结束。'})
         const hasActiveTask = previousTasks.some(
           (t) => t.status === TASK_STATUS.QUEUED || t.status === TASK_STATUS.PROCESSING,
         )
@@ -7372,7 +7928,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
       const recovered = await updateBatchItemWithRetry(item.id, (latest) => {
         const current = mapBatchItemRow(latest)
         const currentStageKey = getStageExecutionKey(current, params.stage)
-        const canRecover = current.stageStates[params.stage].status === 'running'
+        const canRecover = currentStageKey === existingStageExecKey && current.stageStates[params.stage].status === 'running'
           && (taskTerminalOrMissing || !currentStageKey || isTimedOutStageExecution(current, params.stage))
         if (!canRecover) return null
         const recovery = buildTimeoutRecoveryPatch(current, params.stage)
@@ -7411,22 +7967,22 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
         currentStage: params.stage,
         errorMessage: null,
         executionKey,
+        ...(executionEngine === 'package_agent' && !reviewOnly ? keepReviewedOutput(item,params.stage,executionKey) : {}),
         stageStates: {
           ...item.stageStates,
           [params.stage]: {
             ...item.stageStates[params.stage],
             status: 'running',
             executionKey,
+            ...(params.stage !== 'video_gen' ? { executionEngine } : {}),
             skillSlug: skill?.slug || '',
             skillId: skill?.id ?? null,
             skillName: skill?.name ?? null,
             skillVersion: skill?.version ?? 1,
             startedAt: startedAtIso,
             finishedAt: null,
-            attempt: 0,
-            qcStatus: undefined,
-            qcReport: undefined,
-            modelKey: undefined,
+            ...(params.stage==='storyboard' ? {storyboardProgressAt:null} : {}),
+            ...(reviewOnly ? {} : { attempt: 0, qcStatus: undefined, qcReport: undefined, modelKey: undefined }),
             taskIds: preserveExistingTaskIds,
             historicalTaskIds: Array.from(new Set([
               ...(item.stageStates[params.stage].historicalTaskIds || []),
@@ -7457,7 +8013,9 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
               actorId: params.actorId,
               skillIdOverride: params.skillIdOverride || null,
               skillSlugOverride: params.skillSlugOverride || null,
-              stageParamsOverride: params.stageParamsOverride || null,
+              stageParamsOverride: packageRequest !== undefined
+                ? { ...asRecord(params.stageParamsOverride), packageAgentV2: packageRequest }
+                : params.stageParamsOverride || null,
               targetStage: params.targetStage || null,
               personalOwnerId: params.actorId,
             },
@@ -7481,6 +8039,8 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
         const otherRunning = WORKFLOW_STAGES.some(
           (entry) => entry !== params.stage && current.stageStates[entry].status === 'running',
         )
+        const restored = restoreReviewedOutput(current,params.stage,executionKey,undefined,message,{},otherRunning)
+        if (restored) return restored
         return {
           ...(otherRunning ? {} : { currentStage: params.stage, status: 'failed', errorMessage: message }),
           ...(current.executionKey === executionKey ? { executionKey: null } : {}),
@@ -7504,6 +8064,226 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
   const startedAtMs = Date.parse(startedAtIso)
   const executionMeta: WorkflowStageExecutionMeta = {}
   try {
+    if (packageRequest !== undefined && (run.runMode !== 'gated' || stageConfig.gateMode !== 'manual_review')) {
+      throw new Error('阶段审核模式已变化，安装包任务已停止。')
+    }
+    const session = preparePackageSession(skill, params.stage, packageRequest, params.actorId, previousPackage)
+    if (session) {
+      if (resume && session.audit.contextKey && session.audit.contextKey !== contextKey) throw Error('输入或配置发生变化，已停止续跑。')
+      session.audit.contextKey = contextKey
+      let lastBoardProgress = Date.parse(startedAtIso) || 0
+      session.onRequest = params.stage !== 'storyboard' ? params.onPackageRequest : async (action,index,limit)=>{
+        await params.onPackageRequest?.(action,index,limit)
+        // A serial board may run for much longer than the inactivity timeout.
+        // Throttle simultaneous requests from the default parallel path.
+        const now=Date.now()
+        if (now-lastBoardProgress < 15000) return
+        lastBoardProgress=now
+        const row=await updateBatchItemWithRetry(item.id,latest=>{
+          const current=mapBatchItemRow(latest), state=current.stageStates.storyboard
+          if (!matchesStageExecutionKey(current,'storyboard',executionKey) || state.status!=='running') return null
+          return {stageStates:{...current.stageStates,storyboard:{...state,storyboardProgressAt:new Date(now).toISOString()}}}
+        },{workspaceOwnerId:params.workspaceOwnerId})
+        const current=mapBatchItemRow(row)
+        if (!matchesStageExecutionKey(current,'storyboard',executionKey) || current.stageStates.storyboard.status!=='running') throw new PackageResumeError('分镜任务已切换，未继续请求。')
+      }
+      let checkpoint = Promise.resolve()
+      session.onChunk = params.stage !== 'storyboard' ? params.onChunk : async (index,total) => {
+        // Serialize snapshots so a late write cannot erase another completed batch.
+        checkpoint = checkpoint.then(async () => {
+          const row=await updateBatchItemWithRetry(item.id,latest=>{
+            const current=mapBatchItemRow(latest), state=current.stageStates.storyboard
+            if (!matchesStageExecutionKey(current,'storyboard',executionKey) || state.status!=='running') return null
+            const snapshot=structuredClone(session.audit)
+            snapshot.failureCostCny=buildStageCostPatch(state,executionMeta).costCny
+            return {
+              stageStates:{...current.stageStates,storyboard:{...state,storyboardProgressAt:new Date().toISOString()}},
+              stageOutputs:{...current.stageOutputs,packageFailures:{...current.stageOutputs.packageFailures,storyboard:snapshot}},
+            }
+          },{workspaceOwnerId:params.workspaceOwnerId})
+          if (!matchesStageExecutionKey(mapBatchItemRow(row),'storyboard',executionKey)) throw new PackageResumeError('任务已切换，停止保存分段。')
+        })
+        await checkpoint
+        await params.onChunk?.(index,total)
+      }
+      if (params.stage==='storyboard' && executionKey && !reviewOnly) session.audit.checkpointExecution=executionKey
+      if (session.audit.reuse) resolveReuse(item,session.audit.reuse)
+    }
+    if (boardInput !== undefined && session && skill) {
+      const previous=item.stageOutputs.boardReview
+      const review:BoardReview={key:boardKey(item),createdAt:new Date().toISOString(),skillId:skill.id,version:skill.version,checks:[],calls:0,raw:[]}
+      try {
+        const request=checkBoardRequest(boardInput,item,skill.id,skill.version,true)
+        const shots=item.stageOutputs.storyboard!.shots
+        const source=buildStage4UpstreamUnits({s2:activeRewrite(item),s1:item.stageOutputs.script_analysis}).upstreamUnits.map(compactStage4UnitPayload)
+        if (!source.length) throw Error('没有可核对的上游分场。')
+        const generation=item.stageOutputs.packageReports?.storyboard
+        const {selected,config}=resolveReuse(item,generation?.reuse)
+        const assets=selected.map(a=>({id:a.id,name:a.name,role:config.roles[a.id],kind:a.kind}))
+        const priority=resolveStageLlmModelPriority({stageModelOverride:stageConfig.modelKey,userSelectedTextModelKey:run.modelConfig.textModelKey,
+          platformDefaultLlmModelKey:resolvePlatformDefaultForExecutor(getPlatformServiceConfigResponse(),'llm',{userId:params.actorId,actorId:params.actorId,workspaceOwnerId:params.workspaceOwnerId}),skillLlmModelKey:skill.modelPreferences?.llmModelKey})
+        const call=async (step:string,rule:string,board:typeof shots,targets?:unknown)=>{
+          const systemPrompt=[session.prompt,cleanVideoRule,'本轮只做分镜审核或修订，禁止调用工具。仅按以下 JSON 契约返回。',rule].join('\n')
+          const userPrompt=JSON.stringify({source,assets,targets,plan:generation?.directions,boundaries:generation?.boundaries,warnings:[...boardWarnings(board),...dialogueWarnings(board,item)],
+            shots:board.map(({shotIndex,sceneIndex,sceneEndIndex,durationSec,shotType,cameraMovement,videoPrompt,referencedAssetIds,negativeConstraints})=>({shotIndex,sceneIndex,sceneEndIndex,durationSec,shotType,cameraMovement,videoPrompt,referencedAssetIds,negativeConstraints}))})
+          if (review.calls>=session.audit.limit || systemPrompt.length+userPrompt.length>400000) throw Error('分镜复核超过请求或上下文上限，未发送本次请求。')
+          const action=`batch-workflow.storyboard.${step}`
+          await session.onRequest?.(action,++review.calls,session.audit.limit)
+          const response=await callWorkflowLlmJson({workspaceOwnerId:params.workspaceOwnerId,actorId:params.actorId,projectId:run.projectId,action,
+            modelKey:priority.requestedModelKey,explicitModel:priority.explicitRequested,temperature:0.2,packageTextOnly:true,enableSkillTools:false,systemPrompt,userPrompt,maxTokens:20000})
+          review.model=executionMeta.modelKey=response.modelKey
+          if (response.usage) executionMeta.usage=addUsage(executionMeta.usage,response.usage)
+          addChargedCost(executionMeta,response.chargedCostCny)
+          const raw=String(response.json.text)
+          review.raw.push(raw)
+          if (response.truncated) throw Error('分镜复核返回被截断。')
+          return parseArtifact(raw).value as Record<string,unknown>
+        }
+        if (request.targets && previous) {
+          review.checks=previous.checks
+          const selectedChecks=review.checks.filter(c=>request.targets!.includes(c.shot))
+          review.edits=readFixes(await call('board_repair',fixRule,shots,selectedChecks),item,request.targets)
+          const fresh=await prisma.batchItem.findFirst({where:{id:item.id,batchRunId:run.id}})
+          if (!fresh || !matchesStageExecutionKey(mapBatchItemRow(fresh),'storyboard',executionKey)) throw Error('任务已变更，停止复查。')
+          checkBoardRequest(boardInput,mapBatchItemRow(fresh),skill.id,skill.version,true)
+          const candidate=patchedShots(shots,review.edits)
+          review.verified=readChecks(await call('board_verify',checkRule,candidate,selectedChecks),candidate)
+        } else review.checks=readChecks(await call('board_review',checkRule,shots),shots)
+      } catch(error) {
+        recordPackageErrorUsage(executionMeta,error)
+        review.error=error instanceof Error ? error.message : '分镜复核未完成。'
+      }
+      if (executionMeta.chargedCostCny!=null) review.cost=executionMeta.chargedCostCny
+      let skipped=false
+      const row=await updateBatchItemWithRetry(item.id,latest=>{
+        const current=mapBatchItemRow(latest), state=current.stageStates.storyboard
+        if (!matchesStageExecutionKey(current,'storyboard',executionKey) || state.status!=='running') {skipped=true;return null}
+        const valid=!state.stale && boardKey(current)===review.key && asRecord(boardInput).key===review.key
+        return {
+          ...(WORKFLOW_STAGES.some(s=>s!=='storyboard' && current.stageStates[s].status==='running') ? {} : {status:'waiting_review' as const,currentStage:'storyboard' as const}),
+          ...(current.executionKey===executionKey ? {executionKey:null} : {}),
+          stageStates:{...current.stageStates,storyboard:{...state,status:'waiting_review' as const,executionKey:null,finishedAt:new Date().toISOString(),durationMs:Date.now()-startedAtMs,...buildStageCostPatch(state,executionMeta)}},
+          stageOutputs:valid ? {...current.stageOutputs,boardReviewHistory:boardHistory(current.stageOutputs),boardReview:review} : current.stageOutputs,
+        }
+      },{workspaceOwnerId:params.workspaceOwnerId})
+      return {item:mapBatchItemRow(row),run:(await recomputeBatchRunSummary(run.id))||run,stage:params.stage,outcome:skipped?'skipped':'waiting_review'}
+    }
+    if (boardInput !== undefined) throw Error('缺少已授权的分镜安装包，未启动生成。')
+    if (reviewOnly) {
+      const saved = item.stageOutputs.script_rewrite
+      const source = sourceText(item)
+      const previous = item.stageOutputs.packageReports?.script_rewrite
+      if (!session || !saved || !skill || params.stage !== 'script_rewrite' || !previous || previous.skillId !== skill.id ||
+        previous.version !== skill.version || reviewInput !== reviewKey(source, saved)) {
+        throw new ApiError('INVALID_PARAMS', { message: '复核版本已失效，未重新生成剧本。' })
+      }
+      const instructions = session.files['SKILL.md']
+      const reviewUser = reviewPrompt(source, saved, instructions, outlineText(previous))
+      const systemPrompt = session.prompt + (revise ? '\n仅按本轮 JSON 契约执行局部修订或复查，不使用工具，不生成全剧。' : '\n本轮只执行全稿复核。以本轮审核 JSON 契约交付，不使用工具，不提交生成稿。')
+      const report: RewriteReview = { skillId: skill.id, version: skill.version, input: reviewInput as string, createdAt: new Date().toISOString(),
+        paths: session.audit.preloaded, modelKey: '', raw: '', checks: [], edits: [], issues: [] }
+      const revision: RevisionResult = { input: report.input, review: item.stageOutputs.rewriteReview?.createdAt || '', createdAt: report.createdAt,
+        rules: [], raw: [], modelKey: '', edits: [], issues: [], verification: [], calls: 0 }
+      const result = revise ? revision : report
+      try {
+        const priority = resolveStageLlmModelPriority({ stageModelOverride: stageConfig.modelKey, userSelectedTextModelKey: run.modelConfig.textModelKey,
+          platformDefaultLlmModelKey: resolvePlatformDefaultForExecutor(getPlatformServiceConfigResponse(), 'llm', {
+            userId: params.actorId, actorId: params.actorId, workspaceOwnerId: params.workspaceOwnerId,
+          }), skillLlmModelKey: skill.modelPreferences?.llmModelKey })
+        const request = async (action: 'review' | 'revise' | 'verify_revision', userPrompt: string) => {
+          if (systemPrompt.length + userPrompt.length > 400000) throw Error('全稿与资料超出上下文上限，本次请求未发送。')
+          if (revise && ++revision.calls > Math.min(2,session.audit.limit)) throw Error('修订请求达到上限。')
+          const response = await callWorkflowLlmJson({ workspaceOwnerId: params.workspaceOwnerId, actorId: params.actorId, projectId: run.projectId,
+            action: `batch-workflow.script_rewrite.${action}`, modelKey: priority.requestedModelKey, temperature: 0.2, packageTextOnly: true,
+            enableSkillTools: false, systemPrompt, userPrompt, maxTokens: 16000 })
+          result.modelKey = executionMeta.modelKey = response.modelKey
+          if (response.usage) executionMeta.usage = addUsage(executionMeta.usage, response.usage)
+          addChargedCost(executionMeta, response.chargedCostCny)
+          const raw = String(response.json.text)
+          if (revise) revision.raw.push(raw)
+          else report.raw = raw
+          if (response.truncated) throw Error('模型返回被截断，未采用修订。')
+          return raw
+        }
+        if (revise) {
+          const plan = revisionPlan(item,revisionInput)
+          revision.rules = plan.request.rules
+          revision.fields = plan.fields
+          revision.carried = plan.carried
+          revision.recheck = !!plan.request.recheck
+          const edits = revision.recheck ? [] : plan.parseProposal(await request('revise',plan.propose),revision.issues)
+          const check = plan.verify(edits)
+          // Preserve validated proposals even if the second call fails.
+          revision.proposals = check.edits
+          const freshRow = await prisma.batchItem.findFirst({ where: { id: item.id, batchRunId: run.id } })
+          if (!freshRow) throw Error('稿件不存在，已停止复查。')
+          const fresh = mapBatchItemRow(freshRow)
+          if (!matchesStageExecutionKey(fresh,params.stage,executionKey) || fresh.stageStates.script_rewrite.status !== 'running' ||
+              fresh.stageOutputs.rewriteReview?.createdAt !== revision.review || !fresh.stageOutputs.script_rewrite ||
+              reviewKey(sourceText(fresh),fresh.stageOutputs.script_rewrite) !== reviewInput) throw Error('稿件已变化，已停止复查。')
+          const assessed = check.parse(await request('verify_revision',check.prompt))
+          revision.verification = assessed.verification
+          revision.groups = assessed.groups
+          revision.edits = assessed.edits
+          revision.issues.push(...assessed.issues)
+        } else Object.assign(report, parseReview(await request('review',reviewUser), source, saved, instructions))
+      } catch (error) {
+        recordPackageErrorUsage(executionMeta, error)
+        result.issues.push(error instanceof Error ? error.message : '模型复核失败，原稿未变。')
+      }
+      result.issues.push(...session.audit.issues)
+      // Only attach the review. Never run the generation transition or overwrite downstream data.
+      let skipped = false
+      const row = await updateBatchItemWithRetry(item.id, latest => {
+        const current = mapBatchItemRow(latest)
+        const state = current.stageStates.script_rewrite
+        if (!matchesStageExecutionKey(current, params.stage, executionKey) || state.status !== 'running') { skipped = true; return null }
+        const stillCurrent = current.stageOutputs.script_rewrite && reviewKey(sourceText(current),current.stageOutputs.script_rewrite) === reviewInput &&
+          (!revise || current.stageOutputs.rewriteReview?.createdAt === revision.review)
+        const otherRunning = WORKFLOW_STAGES.some(s => s !== params.stage && current.stageStates[s].status === 'running')
+        return {
+          ...(otherRunning ? {} : { status: 'waiting_review' as const, currentStage: params.stage }),
+          ...(current.executionKey === executionKey ? { executionKey: null } : {}),
+          stageStates: { ...current.stageStates, script_rewrite: { ...state, status: 'waiting_review' as const, executionKey: null,
+            finishedAt: new Date().toISOString(), durationMs: Math.max(1, Date.now() - startedAtMs), ...buildStageCostPatch(state, executionMeta),
+            ...(result.modelKey ? { modelKey: result.modelKey } : {}) } },
+          stageOutputs: !stillCurrent ? current.stageOutputs : { ...current.stageOutputs,
+            ...(current.stageOutputs.rewriteRevision || (!revise && current.stageOutputs.rewriteReview)
+              ? { rewriteHistory: archiveRewrite(current,revise ? '修订' : '复核') } : {}),
+            ...(revise ? { rewriteRevision: { ...revision, ...((executionMeta.chargedCostCny != null) ? { costCny: executionMeta.chargedCostCny } : {}) } }
+              : { rewriteReview: report, rewriteRevision: undefined }) },
+        }
+      }, { workspaceOwnerId: params.workspaceOwnerId })
+      return { item: mapBatchItemRow(row), run: (await recomputeBatchRunSummary(run.id)) || run, stage: params.stage, outcome: skipped ? 'skipped' : 'waiting_review' }
+    }
+    if (session?.audit.steps && skill) {
+      const rewrite = params.stage === 'script_rewrite' ? undefined : activeRewrite(item)
+      // S2 全文含后期花字，S4 准备步骤与正式分镜共用同一字段白名单。
+      const source = params.stage === 'storyboard' && rewrite
+        ? rewrite.scenes?.length ? JSON.stringify(rewrite.scenes.map((payload, i) => compactStage4UnitPayload({
+            payload, unitIndex: i + 1, durationSec: payload.durationSec, label: payload.location,
+          }))) : ''
+        : rewrite?.fullScriptText || sourceText(item)
+      if (!source.trim()) throw Error('准备步骤缺少可核对的剧本文本。')
+      const priority = resolveStageLlmModelPriority({ stageModelOverride: stageConfig.modelKey, userSelectedTextModelKey: run.modelConfig.textModelKey,
+        platformDefaultLlmModelKey: resolvePlatformDefaultForExecutor(getPlatformServiceConfigResponse(), 'llm', {
+          userId: params.actorId, actorId: params.actorId, workspaceOwnerId: params.workspaceOwnerId,
+        }), skillLlmModelKey: skill.modelPreferences?.llmModelKey })
+      const results = await runSteps(session.audit.steps, source, async (userPrompt, index) => {
+        const systemPrompt = '只执行指定的准备步骤。source 为剧本文本，previous 为已核对的前序结果。需要用户答复时使用 ask_user。禁止外部操作。只交付 JSON {"result":"pass 或 issue","finding":"本步发现与交付内容，4至1800字","quote":"source 连续原文4至400字"}，缺证不能通过。'
+        if (userPrompt.length + packagePrompt(session,systemPrompt).length > 400000) throw Error('准备步骤超过上下文限制。')
+        session.audit.failedAction = `batch-workflow.${params.stage}.prepare_${index+1}`
+        const response = await callWorkflowLlmJson({workspaceOwnerId:params.workspaceOwnerId,actorId:params.actorId,projectId:run.projectId,
+          skill, action:session.audit.failedAction,modelKey:priority.requestedModelKey,systemPrompt,userPrompt,temperature:0.2,maxTokens:4000})
+        executionMeta.modelKey = response.modelKey
+        if (response.usage) executionMeta.usage = addUsage(executionMeta.usage,response.usage)
+        addChargedCost(executionMeta,response.chargedCostCny)
+        return response.json
+      },session.audit.stepResults)
+      delete session.audit.failedAction
+      session.prompt += `\n已完成的准备步骤（仅作创作依据，不得改变本次交付格式）：${JSON.stringify(results)}`
+      session.audit.events.push(`已核对 ${results.length} 项准备结果的原文引用，随生成请求传入。`)
+    }
     let stageOutput: unknown
     let asyncPending = false
     let taskIds: string[] | undefined
@@ -7528,7 +8308,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
       const s3Params = mergedStageParams as AssetExtractionStageParams
       let extracted = await executeStage3AssetExtractLlmCore({ workspaceOwnerId: params.workspaceOwnerId, actorId: params.actorId, projectId: run.projectId, modelConfig: run.modelConfig, item, skill, stageParams: s3Params, stageModelOverride: stageConfig.modelKey, executionMeta })
       const hasPendingImageAssets = extracted.items.some((asset) => asset.status === 'pending')
-      if ((run.runMode === 'auto' || s3Params.autoGenerateImages === true) && hasPendingImageAssets) {
+      if (!session && (run.runMode === 'auto' || s3Params.autoGenerateImages === true) && hasPendingImageAssets) {
         const s3b = await submitStage3AssetImageTasks({ workspaceOwnerId: params.workspaceOwnerId, actorId: params.actorId, projectId: run.projectId, item, artifact: extracted, modelConfig: run.modelConfig, locale: params.locale || 'zh' })
         if (s3b.submittedCount === 0 && s3b.failedCount > 0 && s3b.artifact.readyCount === 0) {
           throw new ApiError('EXTERNAL_ERROR', { message: `自动资产出图提交失败：${s3b.artifact.items.find((asset) => asset.errorMessage)?.errorMessage || '请检查图片模型配置与算力余额'}` })
@@ -7548,6 +8328,16 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
       asyncPending = result.asyncPending
     }
 
+    const packageAudit = session ? auditStage(session, params.stage, stageOutput, item) : undefined
+    if (packageAudit && params.stage === 'script_rewrite') {
+      const comparison = compareDialogue(sourceText(item), (stageOutput as RewrittenScriptArtifact).scenes)
+      if (comparison.available) {
+        const flagged = comparison.rows.filter(r => r.flagged).map(r => r.scene)
+        packageAudit.events.push(`剧情对白连续重合 ${comparison.story.matched}/${comparison.story.total} 字，疑似口播另计 ${comparison.sales.total} 字`)
+        for (const row of comparison.rows) if (row.duplicate) packageAudit.issues.push(`第 ${row.duplicate}、${row.scene} 场有重复对白，请核对「${row.repeated}」。`)
+        if (flagged.length) packageAudit.issues.push(`剧情对白重合偏高，请核对第 ${flagged.join('、')} 场。`)
+      }
+    }
     const finishedAtIso = new Date().toISOString()
     const durationMs = Math.max(1, Date.now() - startedAtMs)
     const isPastedScriptS1 = params.stage === 'script_analysis' && asRecord(stageOutput).sourceMode === 'pasted_script'
@@ -7611,6 +8401,43 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
         executionMeta,
         ...(isPastedScriptS1 ? { skipReview: true, nextStageOverride: requestedTargetStage } : {}),
       })
+      if (params.stage === 'storyboard' && session && (scriptIdentity(item) !== scriptIdentity(current) || assetIdentities(item) !== assetIdentities(current))) {
+        throw new Error('生成期间剧本或资产已修改，未覆盖当前分镜。请核对最新版本。')
+      }
+      if (params.stage === 'asset_extraction') transition.stageOutputs.assetScriptKey = scriptIdentity(item)
+      if (params.stage === 'storyboard') {
+        if (current.stageOutputs.boardReview) transition.stageOutputs.boardReviewHistory = boardHistory(current.stageOutputs)
+        delete transition.stageOutputs.boardReview
+        transition.stageOutputs.storyboardAssetKey = assetIdentities(item)
+      }
+      if (params.stage !== 'video_gen') transition.stageStates[params.stage].executionEngine = executionEngine
+      if (params.stage === 'script_rewrite') {
+        if (current.stageOutputs.script_rewrite && (packageAudit || current.stageOutputs.packageReports?.script_rewrite || current.stageOutputs.rewriteReview)) {
+          transition.stageOutputs.rewriteHistory = archiveRewrite(current,'生成')
+        }
+        delete transition.stageOutputs.rewriteReview
+        delete transition.stageOutputs.rewriteRevision
+      }
+      if (current.stageOutputs.packageFallback?.[params.stage]) {
+        transition.stageOutputs.packageFallback = { ...current.stageOutputs.packageFallback }
+        delete transition.stageOutputs.packageFallback[params.stage]
+      }
+      if (current.stageOutputs.packageFailures?.[params.stage]) {
+        transition.stageOutputs.packageFailures = { ...current.stageOutputs.packageFailures }
+        delete transition.stageOutputs.packageFailures[params.stage]
+      }
+      if (packageAudit || current.stageOutputs.packageReports?.[params.stage]) {
+        const reports = { ...current.stageOutputs.packageReports }
+        if (packageAudit) {
+          // Raw model turns remain available in the final report. Drop the redundant work copy.
+          delete packageAudit.segments
+          delete packageAudit.segmentPlanKey
+          delete packageAudit.checkpointExecution
+          reports[params.stage] = packageAudit
+        }
+        else delete reports[params.stage]
+        transition.stageOutputs.packageReports = reports
+      }
       const otherRunning = WORKFLOW_STAGES.find(
         (entry) => entry !== params.stage && transition.stageStates[entry].status === 'running',
       )
@@ -7648,6 +8475,9 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
       }
     }, { workspaceOwnerId: params.workspaceOwnerId })
     const savedItem = mapBatchItemRow(savedRow)
+    if (staleStageWrite && params.stage === 'storyboard' && session) {
+      return {item:mapBatchItemRow(savedRow),run,stage:params.stage,outcome:'failed',attemptError:'分镜已返回，但执行版本已失效，未覆盖当前成果。'}
+    }
     if (staleStageWrite && (params.stage === 'asset_extraction' || params.stage === 'video_gen') && taskIds?.length) {
       await registerLateAsyncArtifact({ itemId: item.id, workspaceOwnerId: params.workspaceOwnerId, stage: params.stage, output: stageOutput as AssetsArtifact | VideoGenArtifact, taskIds })
     }
@@ -7666,16 +8496,49 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
       ? (error.message && error.message.trim() ? error.message.trim() : '质量检查失败')
       : error instanceof Error ? error.message : String(error)
     const rawQc = isQcFailed ? asRecord(error.details || {}).qc : null
-    const qcReport = normalizeWorkflowQcReport(rawQc)
-      || (isQcFailed ? normalizeWorkflowQcReport(executionMeta.qcReport) : null)
+    const qcReport = error instanceof ProductProtectionError
+      ? { status: 'failed' as const, checkedAt: new Date().toISOString(), retryCount: 0,
+          violations: [{ rule: 'structure' as const, path: 'product', message }] }
+      : normalizeWorkflowQcReport(rawQc) || (isQcFailed ? normalizeWorkflowQcReport(executionMeta.qcReport) : null)
+    const pausedReport = currentPackageSession(skill)?.audit
+    if (pausedReport?.steps) recordPackageErrorUsage(executionMeta,error)
+    if (pausedReport?.question) {
+      const paused = await updateBatchItemWithRetry(item.id, (latest) => {
+        const current = mapBatchItemRow(latest)
+        if (!matchesStageExecutionKey(current, params.stage, executionKey) || current.stageStates[params.stage].status !== 'running') return null
+        const otherRunning = WORKFLOW_STAGES.some((s) => s !== params.stage && current.stageStates[s].status === 'running')
+        const pendingFailures={...current.stageOutputs.packageFailures}
+        delete pendingFailures[params.stage]
+        return {
+          ...(otherRunning ? {} : { currentStage: params.stage, status: 'waiting_review' as const, errorMessage: null }),
+          ...(current.executionKey === executionKey ? { executionKey: null } : {}),
+          stageStates: { ...current.stageStates, [params.stage]: {
+            ...current.stageStates[params.stage], status: 'pending' as const, executionKey: null, error: null,
+            ...(executionMeta.modelKey ? { modelKey: executionMeta.modelKey } : {}),
+            finishedAt: new Date().toISOString(), ...buildStageCostPatch(current.stageStates[params.stage], executionMeta),
+          } },
+          stageOutputs: { ...current.stageOutputs, packageFailures:pendingFailures, packageReports: { ...current.stageOutputs.packageReports, [params.stage]: pausedReport } },
+        }
+      }, { workspaceOwnerId: params.workspaceOwnerId })
+      return { item: mapBatchItemRow(paused), run: (await recomputeBatchRunSummary(run.id)) || run, stage: params.stage, outcome: 'waiting_review' }
+    }
     const failedRow = await updateBatchItemWithRetry(item.id, (latest) => {
       const current = mapBatchItemRow(latest)
       if (!matchesStageExecutionKey(current, params.stage, executionKey) || current.stageStates[params.stage].status !== 'running') return null
       const otherRunning = WORKFLOW_STAGES.some(
         (entry) => entry !== params.stage && current.stageStates[entry].status === 'running',
       )
+      const failed = currentPackageSession(skill)?.audit
+      const failureCost = buildStageCostPatch(current.stageStates[params.stage],executionMeta)
+      if (failed) failed.failureCostCny = failureCost.costCny
+      const restored = restoreReviewedOutput(current,params.stage,executionKey,failed,message,failureCost,otherRunning)
+      if (restored) return restored
+      if (failed) failed.failure = message
+      const retainedFailures = {...current.stageOutputs.packageFailures}
+      if (failed) delete retainedFailures[params.stage]
       return {
         ...(otherRunning ? {} : { currentStage: params.stage, status: 'failed', errorMessage: message }),
+        ...(failed ? { stageOutputs: { ...current.stageOutputs, packageFailures:retainedFailures, packageReports: { ...current.stageOutputs.packageReports, [params.stage]: failed } } } : {}),
         ...(current.executionKey === executionKey ? { executionKey: null } : {}),
         stageStates: {
           ...current.stageStates,
@@ -7698,7 +8561,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
         },
       }
     }, { workspaceOwnerId: params.workspaceOwnerId })
-    return { item: mapBatchItemRow(failedRow), run: (await recomputeBatchRunSummary(run.id)) || run, stage: params.stage, outcome: 'failed' }
+    return { item: mapBatchItemRow(failedRow), run: (await recomputeBatchRunSummary(run.id)) || run, stage: params.stage, outcome: 'failed', attemptError: message }
   }
 }
 
@@ -8509,6 +9372,13 @@ export async function reviewBatchItemStage(params: {
   if (!item) {
     throw new ApiError('NOT_FOUND', { message: '工作流条目不存在。' })
   }
+  if (params.action === 'approve' && params.stage === 'script_rewrite' && item.stageOutputs.packageReports?.script_rewrite?.stagedReview &&
+    item.stageStates.script_rewrite.status === 'failed') {
+    throw new ApiError('INVALID_PARAMS', { message: '本次分阶段审核未完成，无法批准失败的任务。' })
+  }
+  if (params.action === 'approve' && item.stageOutputs.packageReports?.[params.stage]?.question && item.stageStates[params.stage].status === 'pending') {
+    throw new ApiError('INVALID_PARAMS', { message: '请先答复当前安装包的问题，不能直接批准未完成的成果。' })
+  }
   if (params.action === 'skip') {
     const hasUpstream = Boolean(item.stageOutputs.script_analysis || cleanText(item.inputPayload.pastedScript))
     if (!hasUpstream) {
@@ -8864,6 +9734,13 @@ export async function reviewBatchItemStage(params: {
   // Keep existing S5 video_gen.shots synchronized when S4 shots are added, inserted,
   // reordered, edited, or deleted while preserving takes[] & selectedTakeIndex on untouched shots.
   let finalStageOutputs = transition.stageOutputs
+  if (params.stage === 'script_rewrite' && item.stageOutputs.script_rewrite && finalStageOutputs.script_rewrite &&
+      (item.stageOutputs.packageReports?.script_rewrite || item.stageOutputs.rewriteReview) &&
+      reviewKey('',item.stageOutputs.script_rewrite) !== reviewKey('',finalStageOutputs.script_rewrite)) {
+    finalStageOutputs.rewriteHistory = archiveRewrite(item,'保存')
+    delete finalStageOutputs.rewriteReview
+    delete finalStageOutputs.rewriteRevision
+  }
   if (
     params.stage === 'storyboard'
     && normalizedEditedOutput
@@ -8974,7 +9851,7 @@ export async function runStageSkillTrial(params: {
         stage: params.stage,
       })
     : null
-  const trialSkill = baseSkill ? mergeSkillWithDraftPatch(baseSkill, params.skillPatch) : null
+  const trialSkill = selectSkillSource(baseSkill ? mergeSkillWithDraftPatch(baseSkill, params.skillPatch) : null, stageSource(run.templateSnapshot.stageParams, params.stage))
 
   const mergedStageParams = {
     ...asRecord(trialSkill?.modelPreferences?.defaultStageParams),
@@ -9235,20 +10112,25 @@ export async function refineWorkflowSkillWithAi(params: {
     throw new ApiError('NOT_FOUND', { message: '目标 Skill 不存在或无权访问。' })
   }
 
-  const metaSystemPrompt = `你是资深 AI 提示词工程专家与短视频工作流架构师。
-你的任务是根据管理员的审核反馈与可选样本输出，对一个工作流 Skill 进行精准、克制、可验证的升级迭代。
+  const currentPackage = resolveSkillPackage(skill)
+  const metaSystemPrompt = `你是资深 AI 提示词工程专家与标准 Agent Skill 架构师（SKILL.md + references/ + assets/ + scripts/）。
+你的任务是根据管理员的审核反馈与可选样本输出，对一个工作流 Agent Skill 包进行精准、克制、模块化且可验证的升级迭代。
 
 迭代铁律：
 1. 必须完整保留原有 JSON 输出 Schema 字段结构与强约束（绝不能破坏下游解析器字段名！）。
-2. 针对管理员反馈的问题精准补强系统提示词（nextSystemPrompt）、示例（nextFewShotExamples）、质检规则（nextQcRules）与模型偏好（nextModelPreferences）。
-3. 清晰列出 2-5 条具体改动摘要（changeSummary）以及一句用于版本记录的变更说明（changeNote）。
+2. 采用标准分层架构优化：核心精炼指令保留在 SKILL.md（对应 nextSystemPrompt），把冗长细则/参考手册拆分或更新到 references/*.md，把模板与示例放到 assets/*，把确定性校验脚本放到 scripts/*.py，不要退化成臃肿的单体系统提示词。
+3. 支持直接输出 nextFiles（仅需提供要新增或修改的文件相对路径 -> 完整 UTF-8 内容，如 "SKILL.md"、"references/rules.md"），系统会自动与未改动文件合并。
+4. 清晰列出 2-5 条具体改动摘要（changeSummary）以及一句用于版本记录的变更说明（changeNote）。
 
 严格只输出 JSON：
 {
   "changeSummary": ["改动点1", "改动点2", "改动点3"],
   "nextName": "Skill 名称（若无需改名则保留原名）",
   "nextDescription": "更新后的简要说明",
-  "nextSystemPrompt": "完整的升级版 systemPrompt（必须是完整可直接运行的提示词，禁止省略号占位！）",
+  "nextSystemPrompt": "完整的升级版 SKILL.md 核心指令正文（精炼高信噪比，禁止省略号占位！）",
+  "nextFiles": {
+    "references/example-rule.md": "可选：按需新增或更新的参考文档内容"
+  },
   "nextFewShotExamples": [
     { "title": "示例名", "input": "示例输入", "output": "示例输出" }
   ],
@@ -9267,12 +10149,18 @@ export async function refineWorkflowSkillWithAi(params: {
 }`
 
   const userPrompt = [
-    `当前 Skill 基础信息（阶段：${skill.stage} / 赛道：${skill.track} / 当前版本：v${skill.version}）：`,
+    `当前 Agent Skill 基础信息（目录：${currentPackage.dirName}/ · 阶段：${skill.stage} / 赛道：${skill.track} / 当前版本：v${skill.version}）：`,
     JSON.stringify({
       name: skill.name,
       slug: skill.slug,
       description: skill.description,
       systemPrompt: skill.systemPrompt,
+      packageFiles: Object.fromEntries(
+        Object.entries(currentPackage.files).map(([rel, content]) => [
+          rel,
+          content.length > 4000 ? `${content.slice(0, 4000)}\n...[truncated]` : content,
+        ]),
+      ),
       fewShotExamples: skill.fewShotExamples,
       qcRules: skill.qcRules,
       modelPreferences: skill.modelPreferences,
@@ -9298,7 +10186,32 @@ export async function refineWorkflowSkillWithAi(params: {
     skipBilling: params.allowSkipBilling === true,
   })
 
-  const nextSystemPrompt = cleanText(json.nextSystemPrompt, skill.systemPrompt)
+  const rawNextFiles = json.nextFiles && typeof json.nextFiles === 'object' && !Array.isArray(json.nextFiles)
+    ? Object.fromEntries(
+        Object.entries(json.nextFiles as Record<string, unknown>)
+          .filter(([, val]) => typeof val === 'string') as Array<[string, string]>,
+      )
+    : null
+  const mergedPackage = normalizeSkillPackage(
+    {
+      dirName: currentPackage.dirName,
+      files: {
+        ...currentPackage.files,
+        ...(rawNextFiles || {}),
+      },
+    },
+    {
+      slug: skill.slug,
+      name: cleanText(json.nextName, skill.name),
+      track: skill.track,
+      stage: skill.stage,
+      version: skill.version + 1,
+      description: json.nextDescription !== undefined ? (cleanText(json.nextDescription) || null) : skill.description,
+      systemPrompt: cleanText(json.nextSystemPrompt, skill.systemPrompt),
+    },
+  )
+  const syncedAssets = trySyncStructuredAssetsFromPackage(mergedPackage)
+  const nextSystemPrompt = cleanText(json.nextSystemPrompt, mergedPackage.instructions || skill.systemPrompt)
   const rawExamples = Array.isArray(json.nextFewShotExamples) ? json.nextFewShotExamples : skill.fewShotExamples
   const nextFewShotExamples: WorkflowSkillFewShotExample[] = rawExamples
     .map((entry) => {
@@ -9333,13 +10246,14 @@ export async function refineWorkflowSkillWithAi(params: {
     skillSlug: skill.slug,
     baseVersion: skill.version,
     stage: skill.stage,
-    changeSummary: changeSummary.length > 0 ? changeSummary : ['根据审核反馈优化提示词指令与约束'],
+    changeSummary: changeSummary.length > 0 ? changeSummary : ['根据审核反馈优化提示词指令与模块化结构'],
     nextName: cleanText(json.nextName, skill.name),
     nextDescription: json.nextDescription !== undefined ? (cleanText(json.nextDescription) || null) : skill.description,
     nextSystemPrompt,
-    nextFewShotExamples,
-    nextQcRules,
+    nextFewShotExamples: syncedAssets.fewShotExamples ?? nextFewShotExamples,
+    nextQcRules: syncedAssets.qcRules ?? nextQcRules,
     nextModelPreferences,
+    nextSkillPackage: mergedPackage,
     changeNote: cleanText(json.changeNote, feedback.slice(0, 80)),
     modelKey,
   }

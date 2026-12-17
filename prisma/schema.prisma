@@ -2527,6 +2527,17 @@ model WorkflowSkill {
   @@map("workflow_skills")
 }
 
+model WorkflowSkillPackage {
+  id        String   @id @default(uuid())
+  skillId   String   @unique @db.VarChar(191)
+  dirName   String   @db.VarChar(128)
+  files     Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@map("workflow_skill_packages")
+}
+
 model WorkflowTemplate {
   id          String   @id @default(uuid())
   userId      String?  @db.VarChar(191)

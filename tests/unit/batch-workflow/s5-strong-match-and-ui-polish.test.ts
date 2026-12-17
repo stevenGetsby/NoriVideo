@@ -374,7 +374,7 @@ describe('Unified workflow video compilation (Wan 3.0, Seedance 2.5, Kling) & S3
       })
       if (modelKey === 'topenrouter::wan3.0-video') {
         expect(plan.compiledPrompt).toBe(
-          '镜头在 老院子 内平视拍 小宇，模仿 运镜参考 并叠加 雨夜雷声。；画面风格：电影级实拍质感\n【负向约束】：禁止生成字幕、禁止添加水印',
+          '镜头在 老院子 内平视拍 小宇，模仿 运镜参考 并叠加 雨夜雷声。；画面风格：电影级实拍质感\n【负向约束】：禁止生成字幕、禁止添加水印\n禁止生成字幕、花字或其他叠加文字。对白和旁白仅作声音及口型参考，保留场景中原有的实物文字。',
         )
         expect(plan.compiledPrompt).not.toContain('图1')
         expect(plan.compiledPrompt).not.toContain('图2')
@@ -442,6 +442,7 @@ describe('Unified workflow video compilation (Wan 3.0, Seedance 2.5, Kling) & S3
       generateAudio: false,
     })
     expect(flfPlan.effectiveInputMode).toBe('firstlastframe')
+    expect(flfPlan.compiledPrompt).toContain('禁止生成字幕、花字或其他叠加文字')
     expect(flfPlan.compiledPrompt).not.toContain('图1（@图片1）')
     expect(flfPlan.compiledPrompt).not.toContain('@')
   })
@@ -555,7 +556,7 @@ describe('Unified workflow video compilation (Wan 3.0, Seedance 2.5, Kling) & S3
     expect(preview.modelKey).toBe('topenrouter::wan3.0-video')
     expect(preview.promptExtend).toBe(false)
     expect(preview.shots).toHaveLength(1)
-    expect(preview.shots[0].prompt).toBe('宋守灯 推门走进来。；画面风格：写实短剧质感\n【负向约束】：禁止字幕和水印')
+    expect(preview.shots[0].prompt).toBe('宋守灯 推门走进来。；画面风格：写实短剧质感\n【负向约束】：禁止字幕和水印\n禁止生成字幕、花字或其他叠加文字。对白和旁白仅作声音及口型参考，保留场景中原有的实物文字。')
     expect(preview.shots[0].prompt).not.toContain('图1')
     expect(preview.shots[0].prompt).not.toContain('图2')
     expect(preview.shots[0].prompt).not.toContain('音频1')

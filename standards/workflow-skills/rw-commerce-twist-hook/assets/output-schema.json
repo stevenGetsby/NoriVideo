@@ -1,0 +1,52 @@
+{
+  "type": "object",
+  "required": [
+    "title",
+    "styleTag",
+    "rewriteSummary",
+    "estimatedDurationSec",
+    "characters",
+    "scenes"
+  ],
+  "example": {
+    "title": "改编剧本标题",
+    "styleTag": "剧情和画面风格",
+    "rewriteSummary": "本次改编保留和改变的内容（含主要人物/场景/道具换皮对应）",
+    "changeHighlights": [
+      "全片统一换皮人物与场景，保留原片冲突节奏",
+      "逐镜保留景别动作链与生活化口语短台词"
+    ],
+    "hookLine3s": "前3秒核心冲突台词",
+    "conflictArc": {
+      "hook": "开场冲突或危机钩子",
+      "escalation": "中段压力或误会升级",
+      "twistOrReveal": "关键转折或真相揭晓",
+      "climaxOrDemo": "高潮验证或商品解决演示",
+      "ctaOrEnding": "情绪收尾与自然成交引导"
+    },
+    "estimatedDurationSec": 30,
+    "characters": [
+      {
+        "name": "新角色名",
+        "role": "角色定位",
+        "persona": "性格特征",
+        "voiceTone": "声音语气特点"
+      }
+    ],
+    "scenes": [
+      {
+        "sceneIndex": 1,
+        "sourceBeatId": "1",
+        "location": "新场景名",
+        "beat": "本场剧情功能",
+        "visualAction": "具体地点建立；中景：人物动作；近景：神态细节",
+        "dialogue": "角色名：“生活化口语短台词”",
+        "voiceover": "",
+        "onscreenText": "",
+        "durationSec": 8,
+        "highlightNote": "本场卡点或商品接入动机"
+      }
+    ],
+    "fullScriptText": ""
+  }
+}

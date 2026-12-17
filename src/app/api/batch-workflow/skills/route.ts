@@ -8,11 +8,13 @@ import {
   listWorkflowSkills,
   toWorkflowSkillSummary,
 } from '@/lib/batch-workflow/service'
+import { parseSkillPackageInputPayload } from '@/lib/batch-workflow/skill-package'
 import {
   isWorkflowStage,
   type CreateWorkflowSkillInput,
   type WorkflowSkillFewShotExample,
   type WorkflowSkillModelPreferences,
+  type WorkflowSkillPackageInput,
   type WorkflowSkillQcRules,
   type WorkflowStage,
 } from '@/lib/batch-workflow/types'
@@ -80,7 +82,9 @@ export const GET = apiHandler(async (request: NextRequest) => {
   })
 
   return NextResponse.json({
-    skills: wantSummary ? skills.map(toWorkflowSkillSummary) : skills,
+    skills: wantSummary ? skills.map(toWorkflowSkillSummary) : skills.map(skill =>
+      skill.persistedPackage && actor.actorId !== process.env.WORKFLOW_PACKAGE_AGENT_ACTOR
+        ? { ...skill, persistedPackage: false } : skill),
     canManageSkills: admin,
   })
 })
@@ -122,6 +126,17 @@ export const POST = apiHandler(async (request: NextRequest) => {
     throw new ApiError('INVALID_PARAMS', { message: 'Skill 名称不能为空。' })
   }
 
+  let skillPackage: WorkflowSkillPackageInput | undefined
+  if (body.skillPackage !== undefined && body.skillPackage !== null) {
+    try {
+      skillPackage = parseSkillPackageInputPayload(body.skillPackage)
+    } catch (err) {
+      throw new ApiError('INVALID_PARAMS', {
+        message: err instanceof Error ? err.message : 'skillPackage 格式无效。',
+      })
+    }
+  }
+
   let systemPrompt = ''
   if (body.systemPrompt !== undefined && body.systemPrompt !== null) {
     if (typeof body.systemPrompt !== 'string') {
@@ -129,8 +144,8 @@ export const POST = apiHandler(async (request: NextRequest) => {
     }
     systemPrompt = body.systemPrompt.trim()
   }
-  if (!systemPrompt && !cloneFromSkillId) {
-    throw new ApiError('INVALID_PARAMS', { message: 'Skill 提示词（systemPrompt）不能为空。' })
+  if (!systemPrompt && !skillPackage && !cloneFromSkillId) {
+    throw new ApiError('INVALID_PARAMS', { message: 'Skill 提示词（systemPrompt）或 SKILL.md 不能为空。' })
   }
 
   if (body.fewShotExamples !== undefined && !Array.isArray(body.fewShotExamples)) {
@@ -163,6 +178,7 @@ export const POST = apiHandler(async (request: NextRequest) => {
     ...(body.outputSchema !== undefined ? { outputSchema: body.outputSchema as Record<string, unknown> | null } : {}),
     ...(body.modelPreferences !== undefined ? { modelPreferences: body.modelPreferences as WorkflowSkillModelPreferences | null } : {}),
     ...(body.qcRules !== undefined ? { qcRules: body.qcRules as WorkflowSkillQcRules | null } : {}),
+    ...(skillPackage ? { skillPackage } : {}),
     ...(body.isDefault !== undefined ? { isDefault: body.isDefault } : {}),
     ...(cloneFromSkillId ? { cloneFromSkillId } : {}),
     ...(parentSkillId ? { parentSkillId } : {}),
