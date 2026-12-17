@@ -1,11 +1,12 @@
 import type { z } from 'zod'
 import type { canvasAgentToolSchemas } from '@/lib/canvas-agent/tool-schemas'
 import { firstLastFrameInputSchema, imageToVideoInputSchema, resolveCanvasGenerationInputSchema, validateCanvasReferenceMedia, validateCanvasRequiredFields, validateVideoReferenceMediaCombination } from '@/lib/canvas/generation-input-schema'
+import { resolveSupportedResolution } from '@/lib/canvas/generator-options'
 import { readCanvasGlobalStylePrompt, readCanvasVideoPrefixPrompt } from '@/lib/canvas/global-style-prompt'
 import type { CanvasFlowNode } from '../../editor-types'
 import {
   buildCanvasGenerateRequest, buildQuoteParams, canvasProviderResolution, compatibleIncomingReferences,
-  mediaTypeForReference, nodeKind, orderedReferenceSummaries, type CanvasGenerateRequest, type CanvasGenerationServiceConfig,
+  mediaTypeForReference, modelOptions, nodeKind, orderedReferenceSummaries, type CanvasGenerateRequest, type CanvasGenerationServiceConfig,
 } from '../../generation/generate-request-core'
 import { createNodeResolver } from '../alias'
 import type { CanvasAgentBridge } from '../bridge-types'
@@ -95,11 +96,21 @@ export function createGenerationTools(ctx: GenerationCtx) {
       throw new CanvasAgentToolError('INVALID_PARAM', '首尾帧需要连接 2 张图片')
     }
     if (inputMode === 'firstlastframe' && model.firstLastFrame === false) throw new CanvasAgentToolError('INVALID_PARAM')
+    const supportedModelResolutions = modelOptions(model, 'resolution')
+    const preferredResolution = settings.resolution || (type === 'video' ? '720p' : '2K')
+    const clampedResolution = supportedModelResolutions.length > 0
+      ? resolveSupportedResolution(preferredResolution, type === 'video' ? '720p' : '2K', supportedModelResolutions)
+      : preferredResolution
+    const supportedAspectRatios = modelOptions(model, 'aspectRatio')
+    const preferredAspectRatio = settings.aspectRatio || '16:9'
+    const clampedAspectRatio = type === 'image' && supportedAspectRatios.length > 0 && !supportedAspectRatios.includes(preferredAspectRatio)
+      ? (supportedAspectRatios.includes('16:9') ? '16:9' : supportedAspectRatios[0])
+      : preferredAspectRatio
     const request = buildCanvasGenerateRequest({
       nodeId, type, modelKey: model.modelKey, modelLabel: model.name, prompt, inputMode,
       referenceNodeIds: ids, referenceSummary: references,
-      aspectRatio: settings.aspectRatio || '16:9',
-      resolution: canvasProviderResolution(type, settings.resolution || (type === 'video' ? '720p' : '2K'), model),
+      aspectRatio: clampedAspectRatio,
+      resolution: canvasProviderResolution(type, clampedResolution, model),
       quality: settings.quality === 'medium' || settings.quality === 'low' ? settings.quality : 'high',
       duration: settings.duration ?? 5, generateAudio: settings.generateAudio ?? true, count: input.count ?? 1,
       storyboard: false, audioMode: 'tts', audioVoice: '', audioGenre: '', audioSfxKind: '',

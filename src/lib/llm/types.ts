@@ -1,3 +1,4 @@
+import type OpenAI from 'openai'
 import type { LLMStreamKind } from '@/lib/llm-observe/types'
 import type { InternalLLMStreamStepMeta } from '@/lib/llm-observe/internal-stream-context'
 
@@ -7,6 +8,8 @@ export interface ChatCompletionOptions {
     reasoningEffort?: 'minimal' | 'low' | 'medium' | 'high'
     maxTokens?: number
     maxRetries?: number
+    tools?: OpenAI.Chat.Completions.ChatCompletionTool[]
+    toolChoice?: OpenAI.Chat.Completions.ChatCompletionToolChoiceOption
     // 💰 计费相关
     projectId?: string   // 用于计费（如果不传，使用 'system' 作为默认值）
     action?: string      // 计费操作名称
@@ -38,4 +41,11 @@ export interface ChatCompletionStreamCallbacks {
     onError?: (error: unknown, step?: InternalLLMStreamStepMeta) => void
 }
 
-export type ChatMessage = { role: 'user' | 'assistant' | 'system'; content: string }
+export type ChatMessage =
+    | { role: 'user' | 'system'; content: string }
+    | {
+        role: 'assistant'
+        content: string | null
+        tool_calls?: OpenAI.Chat.Completions.ChatCompletionMessageToolCall[]
+    }
+    | { role: 'tool'; tool_call_id: string; content: string }

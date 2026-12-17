@@ -1,7 +1,7 @@
 import OpenAI from 'openai'
 import { runOpenAICompatChatCompletionStream } from '@/lib/model-gateway'
 import { getProviderConfig, getProviderKey } from '../api-config'
-import type { ChatCompletionOptions, ChatCompletionStreamCallbacks } from './types'
+import type { ChatCompletionOptions, ChatCompletionStreamCallbacks, ChatMessage } from './types'
 import { getCompletionParts } from './completion-parts'
 import { emitStreamStage, resolveStreamStepMeta } from './stream-helpers'
 import {
@@ -17,7 +17,7 @@ import {
 export async function chatCompletionStream(
   userId: string,
   model: string | null | undefined,
-  messages: { role: 'user' | 'assistant' | 'system'; content: string }[],
+  messages: ChatMessage[],
   options: ChatCompletionOptions = {},
   callbacks?: ChatCompletionStreamCallbacks,
 ): Promise<OpenAI.Chat.Completions.ChatCompletion> {

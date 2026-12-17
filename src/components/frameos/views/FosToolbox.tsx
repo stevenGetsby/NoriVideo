@@ -47,7 +47,10 @@ import {
   CANVAS_VIDEO_DURATION_MAX,
   CANVAS_VIDEO_DURATION_MIN,
   CANVAS_VIDEO_RESOLUTIONS,
+  canvasImageAspectRatioOptions,
   canvasVideoAspectRatioOptions,
+  isBopbopGptImageModelKey,
+  isOpenLuxImageModelKey,
   isSeedance25VideoModelKey,
   resolveSupportedResolution,
   type CanvasImageQuality,
@@ -450,17 +453,30 @@ export function FosToolbox({ initialTab }: { projectName?: string; initialTab?: 
   useEffect(() => {
     if (selectedHistoryAsset?.type && selectedHistoryAsset.type !== activeType) setSelectedHistoryAsset(null)
   }, [activeType, selectedHistoryAsset?.type])
+  const imageAspectRatios = useMemo(() => {
+    const effectiveKey = (currentModel as { runtimeModelKey?: string | null } | undefined)?.runtimeModelKey || modelKey
+    const explicit = (currentModel?.options?.aspectRatio || []).map(String)
+    return explicit.length > 0 || isBopbopGptImageModelKey(effectiveKey)
+      ? canvasImageAspectRatioOptions(effectiveKey, explicit)
+      : CANVAS_IMAGE_ASPECT_RATIOS
+  }, [currentModel, modelKey])
   const videoAspectRatios = useMemo(
     () => canvasVideoAspectRatioOptions(modelKey, apiInputMode, currentModel?.supportsAdaptiveAspectRatio),
     [apiInputMode, currentModel?.supportsAdaptiveAspectRatio, modelKey],
   )
   const resolutionOptions = useMemo(() => {
-    const configured = (currentModel?.options.resolution || []).map(String)
+    const rawResolution = currentModel?.options?.resolution
+    const effectiveKey = (currentModel as { runtimeModelKey?: string | null } | undefined)?.runtimeModelKey || modelKey
+    if (Array.isArray(rawResolution) && rawResolution.length === 0) return []
+    if (activeType === 'image' && isOpenLuxImageModelKey(effectiveKey)) return []
+    const configured = (rawResolution || []).map(String)
     const surface = activeType === 'image' ? CANVAS_IMAGE_RESOLUTIONS : CANVAS_VIDEO_RESOLUTIONS
-    return configured.length > 0
-      ? surface.filter((value) => configured.some((candidate) => candidate.toLowerCase() === value.toLowerCase()))
-      : [...surface]
-  }, [activeType, currentModel])
+    if (configured.length > 0) {
+      const matched = surface.filter((value) => configured.some((candidate) => candidate.toLowerCase() === value.toLowerCase()))
+      return matched.length > 0 ? matched : configured
+    }
+    return [...surface]
+  }, [activeType, currentModel, modelKey])
   const fpsOptions = useMemo(
     () => (currentModel?.options.fps || []).map(Number).filter((value) => Number.isInteger(value) && value > 0),
     [currentModel],
@@ -509,16 +525,23 @@ export function FosToolbox({ initialTab }: { projectName?: string; initialTab?: 
   referenceTotalLimitRef.current = referenceTotalLimit
 
   useEffect(() => {
-    setResolution((current) => resolveSupportedResolution(current, config?.defaults.resolution, resolutionOptions))
+    setResolution((current) => resolutionOptions.length > 0 ? resolveSupportedResolution(current, config?.defaults.resolution, resolutionOptions) : '')
     if (activeType === 'video' && toolboxDurationOptions.length > 0) setDuration((current) => toolboxDurationOptions.includes(current) ? current : toolboxDurationOptions[0])
     if (activeType === 'video') setFps((current) => fpsOptions.length > 0 ? current !== null && fpsOptions.includes(current) ? current : fpsOptions[0] : null)
     if (!currentModel?.firstLastFrame && inputMode === 'firstlastframe') setInputMode(activeType === 'video' ? 'reference' : 'text')
+    if (activeType === 'image') {
+      setRatio((current) => imageAspectRatios.includes(current as (typeof imageAspectRatios)[number])
+        ? current
+        : imageAspectRatios.includes('16:9')
+          ? '16:9'
+          : imageAspectRatios[0] || '16:9')
+    }
     if (activeType === 'video') {
       setRatio((current) => videoAspectRatios.includes(current as (typeof videoAspectRatios)[number])
         ? current
         : videoAspectRatios[0] || '16:9')
     }
-  }, [activeType, config?.defaults.resolution, currentModel, fpsOptions, inputMode, resolutionOptions, toolboxDurationOptions, videoAspectRatios])
+  }, [activeType, config?.defaults.resolution, currentModel, fpsOptions, imageAspectRatios, inputMode, resolutionOptions, toolboxDurationOptions, videoAspectRatios])
 
   const supportsGenerateAudio = currentModel?.supportGenerateAudio === true
   useEffect(() => {
@@ -783,8 +806,14 @@ export function FosToolbox({ initialTab }: { projectName?: string; initialTab?: 
     submitLockRef.current = true
     setSubmitting(true); setError(null); setMessage(null)
     try {
-      const options: Record<string, string | number | boolean> = { aspectRatio: ratio }
-      if (resolution) options.resolution = resolution
+      const effectiveRatio = activeType === 'image'
+        ? (imageAspectRatios.includes(ratio as (typeof imageAspectRatios)[number]) ? ratio : imageAspectRatios[0] || '16:9')
+        : ratio
+      const effectiveResolution = resolutionOptions.length > 0
+        ? resolveSupportedResolution(resolution, config?.defaults.resolution, resolutionOptions)
+        : ''
+      const options: Record<string, string | number | boolean> = { aspectRatio: effectiveRatio }
+      if (effectiveResolution) options.resolution = effectiveResolution
       if (activeType === 'image') options.quality = quality
       if (activeType === 'video') { options.duration = duration; if (fps !== null) options.fps = fps; if (currentModel?.supportGenerateAudio) options.generateAudio = generateAudio }
       const referenceMaterialIds = submittedReferences.map((material) => material.id)
@@ -950,7 +979,7 @@ export function FosToolbox({ initialTab }: { projectName?: string; initialTab?: 
                 {inputMode === 'reference' && referenceLimits.audio > 0 ? <p className="mt-2 text-[10px] leading-4 text-[var(--fos-text-4)]">{referenceSchema.audio.maxTotalDurationSeconds ? `音色总时长不超过 ${referenceSchema.audio.maxTotalDurationSeconds} 秒；` : ''}{(currentModel?.supportsAudioOnlyReference === true || isSeedance25VideoModelKey(modelKey)) ? '当前模型支持音色配合提示词单独提交。' : '音色需和图片或视频一起提交。'}</p> : null}
               </section>
             )}
-            <SegRow label={activeType === 'image' ? '图片比例' : '视频比例'} options={[...(activeType === 'image' ? CANVAS_IMAGE_ASPECT_RATIOS : videoAspectRatios)]} value={ratio} onChange={setRatio} formatOption={(value) => value === 'adaptive' ? '自适应' : value} />
+            <SegRow label={activeType === 'image' ? '图片比例' : '视频比例'} options={[...(activeType === 'image' ? imageAspectRatios : videoAspectRatios)]} value={ratio} onChange={setRatio} formatOption={(value) => value === 'adaptive' ? '自适应' : value} />
             {resolutionOptions.length > 0 ? <SegRow label={activeType === 'image' ? '图片分辨率' : '视频分辨率'} options={resolutionOptions} value={resolution} onChange={setResolution} formatOption={activeType === 'video' ? resolutionLabel : undefined} /> : null}
             {activeType === 'image' ? <SegRow label="图片质量" options={[...CANVAS_IMAGE_QUALITIES]} value={quality} onChange={(value) => setQuality(value as CanvasImageQuality)} formatOption={(value) => value === 'low' ? '低' : value === 'medium' ? '中' : '高'} /> : <><DurationSelect value={duration} options={toolboxDurationOptions} onChange={setDuration} />{fpsOptions.length > 0 ? <SegRow label="视频帧率" options={fpsOptions.map(String)} value={String(fps || fpsOptions[0])} onChange={(value) => setFps(Number(value))} formatOption={(value) => `${value} FPS`} /> : null}{currentModel?.supportGenerateAudio ? <label className="flex items-center gap-2 text-[12px] text-[var(--fos-text-2)]"><input type="checkbox" checked={generateAudio} onChange={(event) => setGenerateAudio(event.target.checked)} className="accent-[var(--fos-primary)]" />同步生成声音</label> : null}</>}
             {error ? <div className="rounded-lg border border-[color-mix(in_srgb,var(--fos-danger)_28%,transparent)] bg-[var(--fos-danger-soft)] px-3 py-2 text-[12px] text-[var(--fos-danger-text)]">{error}</div> : null}

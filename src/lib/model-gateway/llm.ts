@@ -1,9 +1,7 @@
 import type OpenAI from 'openai'
 import { chatCompletion } from '@/lib/llm-client'
-import type { ChatCompletionOptions } from '@/lib/llm/types'
+import type { ChatCompletionOptions, ChatMessage } from '@/lib/llm/types'
 import { setProxy } from '../../../lib/prompts/proxy'
-
-type ChatMessage = { role: 'user' | 'assistant' | 'system'; content: string }
 
 export async function runModelGatewayTextCompletion(input: {
   userId: string
