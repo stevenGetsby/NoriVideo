@@ -1,3 +1,4 @@
+import { providerFailure } from '@/lib/errors/provider-failure'
 import { getProviderConfig } from '@/lib/api-config'
 import type { PollResult } from '@/lib/async-poll'
 import { sanitizePublicError } from '@/lib/errors/sanitize-public-error'
@@ -41,14 +42,9 @@ async function queryBytestreamWanTaskStatus(input: {
 
     const status = readString(output.task_status).toUpperCase()
     if (status === 'FAILED' || status === 'CANCELED' || status === 'CANCELLED') {
-      const code = readString(output.code)
-      const message = readString(output.message)
-      const rawError = code && message && !message.includes(code)
-        ? `${code}: ${message}`
-        : (message || code || `ByteStream task ${status.toLowerCase()}`)
       return {
         status: 'failed',
-        error: sanitizePublicError(rawError),
+        error: providerFailure(output, `ByteStream task ${status.toLowerCase()}`),
       }
     }
     // PENDING, RUNNING, and UNKNOWN continue polling conservatively per Wan3/HappyWan gateway spec.
@@ -129,10 +125,9 @@ export async function queryBytestreamTaskStatus(input: {
     if (!record) throw new Error('BYTESTREAM_STATUS_RESPONSE_INVALID')
     const status = readString(record.status).toLowerCase()
     if (status === 'failed' || status === 'cancelled' || status === 'canceled' || status === 'expired') {
-      const error = asRecord(record.error)
       return {
         status: 'failed',
-        error: sanitizePublicError(readString(error?.message) || `ByteStream task ${status}`),
+        error: providerFailure(record, `ByteStream task ${status}`),
       }
     }
     if (status !== 'succeeded') return { status: 'pending' }

@@ -8,6 +8,7 @@ export type CanvasGenerationModelOption = {
   name: string
   provider: string
   tier?: 'mini' | 'fast' | 'standard' | 'pro'
+  imageSizeOptions?: { sizes: Readonly<Record<string, readonly string[]>>; limited: boolean }
   options: Record<string, Array<string | number | boolean>>
   firstLastFrame?: boolean
   mediaRules?: import('@/lib/canvas/media-rules').MediaRules
@@ -73,6 +74,7 @@ export type CanvasGenerateRequest = {
   referenceMentionNames?: Record<string, string[]>
   inputMode: 'text' | 'image' | 'firstlastframe'
   aspectRatio: string
+  size?: string
   resolution: string
   quality: CanvasImageQuality
   duration: number

@@ -265,6 +265,14 @@ export async function downloadAndUploadVideo(
   maxRetries: number = UPLOAD_MAX_RETRIES,
   requestHeaders?: Record<string, string>,
 ): Promise<string> {
+  function downloadFailure(error: unknown): never {
+    if (error instanceof Error && error.name === 'TimeoutError') {
+      const timeout = new Error('VIDEO_DOWNLOAD_TIMEOUT: 下载视频超时（180 秒）', { cause: error })
+      timeout.name = error.name
+      throw timeout
+    }
+    throw error
+  }
   return await withRetry(async () => {
     const response = await fetch(toFetchableUrl(videoUrl), {
       headers: {
@@ -272,13 +280,13 @@ export async function downloadAndUploadVideo(
         ...(requestHeaders || {}),
       },
       signal: AbortSignal.timeout(180_000),
-    })
+    }).catch(downloadFailure)
 
     if (!response.ok) {
       throw new Error(`Failed to download video: ${response.status} ${response.statusText}`)
     }
 
-    const rawBuffer = Buffer.from(await response.arrayBuffer())
+    const rawBuffer = Buffer.from(await response.arrayBuffer().catch(downloadFailure))
     const buffer = key.toLowerCase().endsWith('.mp4')
       ? await remuxMp4Faststart(rawBuffer)
       : rawBuffer

@@ -107,6 +107,7 @@ function storyboardGeneration(
     referenceNodeIds: payload.imageRequest.referenceNodeIds,
     inputMode: payload.imageRequest.inputMode,
     aspectRatio: payload.imageRequest.aspectRatio,
+    size: payload.imageRequest.size,
     ...(payload.imageRequest.resolution ? { resolution: payload.imageRequest.resolution } : {}),
     quality: payload.imageRequest.quality,
     count: 1,
@@ -707,6 +708,7 @@ async function submitStoryboardShot(input: {
   const requestPrompt = composeCanvasGlobalStylePrompt(input.shot.prompt, input.payload.globalStylePrompt)
   const options: Record<string, string> = {
     aspectRatio: input.payload.imageRequest.aspectRatio,
+    ...(input.payload.imageRequest.size ? { size: input.payload.imageRequest.size } : {}),
     ...(input.payload.imageRequest.resolution ? { resolution: input.payload.imageRequest.resolution } : {}),
     quality: input.payload.imageRequest.quality,
   }

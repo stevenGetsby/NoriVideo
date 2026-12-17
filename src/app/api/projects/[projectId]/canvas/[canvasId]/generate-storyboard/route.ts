@@ -87,6 +87,7 @@ export const POST = apiHandler(async (
   try {
     imageOptions = normalizeCanvasImageGenerationOptions({
       aspectRatio: body?.aspectRatio,
+      size: body?.size,
       resolution: body?.resolution,
       quality: body?.quality,
     }, {
@@ -122,6 +123,7 @@ export const POST = apiHandler(async (
       referenceMaterialIds,
       inputMode: body?.inputMode === 'image' ? 'image' : 'text',
       aspectRatio: imageOptions.aspectRatio,
+      ...(imageOptions.size ? { size: imageOptions.size } : {}),
       resolution: imageOptions.resolution || '',
       quality: imageOptions.quality,
     },

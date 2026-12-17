@@ -6,6 +6,7 @@ import { prisma } from '@/lib/prisma'
 import { TASK_STATUS, TASK_TYPE } from '@/lib/task/types'
 import { normalizeCanvasImageGenerationOptions } from '@/lib/canvas/generator-options'
 import { normalizeCanvasGlobalStylePrompt } from '@/lib/canvas/global-style-prompt'
+import { checkImagePreset, OPENLUX_IMAGE_SIZES } from '@/lib/providers/openlux/image-sizes'
 import { getCapabilityOptionFields, resolveBuiltinCapabilitiesByModelKey } from '@/lib/model-capabilities/lookup'
 
 export const CANVAS_GENERATION_TASK_TYPES = [
@@ -23,6 +24,7 @@ export type CanvasStoryboardImageRequest = {
   referenceMaterialIds: string[]
   inputMode: 'text' | 'image'
   aspectRatio: string
+  size?: string
   resolution: string
   quality: 'low' | 'medium' | 'high'
 }
@@ -171,8 +173,11 @@ export function parseCanvasGenerationTaskPayload(
     imageOptions = normalizeCanvasImageGenerationOptions(imageRequest, {
       modelKey,
       ...(allowedAspectRatios?.length ? { allowedAspectRatios } : {}),
+      ...(imageRequest?.size && imageRequest.resolution === '' ? { allowedAspectRatios: Object.keys(OPENLUX_IMAGE_SIZES) } : {}),
       ...(allowedResolutions !== undefined ? { allowedResolutions } : {}),
     })
+    // Stored public model aliases do not necessarily expose the runtime provider.
+    if (imageRequest?.size && imageRequest.resolution === '') imageOptions.size = checkImagePreset(imageOptions.aspectRatio, imageRequest.size)
   } catch {
     return null
   }
@@ -194,6 +199,7 @@ export function parseCanvasGenerationTaskPayload(
       referenceMaterialIds: stringArray(imageRequest?.referenceMaterialIds),
       inputMode: imageRequest?.inputMode === 'image' ? 'image' : 'text',
       aspectRatio: imageOptions.aspectRatio,
+      ...(imageOptions.size ? { size: imageOptions.size } : {}),
       resolution: imageOptions.resolution || '',
       quality: imageOptions.quality,
     },
@@ -284,6 +290,7 @@ export async function bindCanvasGenerationTaskToNode(params: {
         referenceNodeIds: params.payload.imageRequest.referenceNodeIds,
         inputMode: params.payload.imageRequest.inputMode,
         aspectRatio: params.payload.imageRequest.aspectRatio,
+        size: params.payload.imageRequest.size,
         ...(params.payload.imageRequest.resolution ? { resolution: params.payload.imageRequest.resolution } : {}),
         quality: params.payload.imageRequest.quality,
         count: params.payload.count,

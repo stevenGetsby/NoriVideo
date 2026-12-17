@@ -294,6 +294,7 @@ export type CanvasGenerationConfig = {
   referenceMentionSelections?: CanvasGenerationMentionSelection[]
   pausedReferenceNodeIds?: string[]
   aspectRatio?: string
+  size?: string
   resolution?: string
   quality?: 'low' | 'medium' | 'high'
   duration?: number

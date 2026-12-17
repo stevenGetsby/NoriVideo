@@ -89,7 +89,7 @@ function InheritTile({
         <span className={`create-project-inherit-origin is-${origin}`}>{MATERIAL_ORIGIN_LABELS[origin]}</span>
       </span>
       <span className="create-project-inherit-name">{name}</span>
-      <span className="create-project-inherit-type">{TYPE_LABELS[item.type]}</span>
+      <span className="create-project-inherit-type">{TYPE_LABELS[item.type]}{item.personal ? ' · 个人' : ''}</span>
     </button>
   )
 }
@@ -160,6 +160,7 @@ function InheritPicker({
           onClick={() => onClearVisible(visible)}
         >清空</button>
       </div>
+      {items.some(item => item.personal) && <p role="note">标为「个人」的是你在该作品画布上使用的素材，默认不选。选中后将复制到新作品共享库，原件仍为个人可见。</p>}
       {visible.length === 0 ? (
         <div className="create-project-inherit-empty">没有符合条件的资产</div>
       ) : (
@@ -259,7 +260,7 @@ export function InheritAssetsSection({
               <button type="button" onClick={inherit.retry}>重试</button>
             </div>
           ) : inherit.items.length === 0 ? (
-            <div className="create-project-inherit-empty">该作品还没有可继承的资产，仅已完成的共享素材可以继承。</div>
+            <div className="create-project-inherit-empty">该作品暂无可继承的已完成素材。其他成员的个人素材需由本人先共享到项目。</div>
           ) : (
             <InheritPicker
               key={sourceProjectId}

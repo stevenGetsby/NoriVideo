@@ -621,6 +621,7 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
   const [conflictLoading, setConflictLoading] = useState(false)
   const [offlineRecoveryLoading, setOfflineRecoveryLoading] = useState(false)
   const [productionSyncing, setProductionSyncing] = useState(false)
+  const [submissionIssue, setSubmissionIssue] = useState<{ nodeId: string; message: string } | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [playlistDropTargetId, setPlaylistDropTargetId] = useState<string | null>(null)
   const [batchDropTargetId, setBatchDropTargetId] = useState<string | null>(null)
@@ -1726,10 +1727,10 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
         return !latest || (settings.settingsEditedAt ?? 0) >= (latest.settingsEditedAt ?? 0) ? settings : latest
       }, undefined)
       if (previous) {
-        const { modelKey, modelLabel, inputMode, aspectRatio, resolution, quality, duration, generateAudio, count, parameters } = previous
+        const { modelKey, modelLabel, inputMode, aspectRatio, size, resolution, quality, duration, generateAudio, count, parameters } = previous
         const parameterKeys = ['fps', 'mode', 'voice', 'genre', 'sfxKind', 'topology', 'generateTexture', 'pose']
         node.data.generation = {
-          modelKey, modelLabel, inputMode, aspectRatio, resolution, quality, duration, generateAudio, count,
+          modelKey, modelLabel, inputMode, aspectRatio, size, resolution, quality, duration, generateAudio, count,
           ...(parameters ? { parameters: Object.fromEntries(Object.entries(parameters).filter(([key]) => parameterKeys.includes(key))) } : {}),
         }
       }
@@ -2217,6 +2218,7 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
     }
     const generation = {
       ...baseTargetGeneration,
+      size: request.size,
       modelKey: request.modelKey,
       modelLabel: request.modelLabel,
       referenceNodeIds,
@@ -2339,6 +2341,7 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
             referenceMaterialIds,
             inputMode: request.inputMode,
             aspectRatio: request.aspectRatio,
+            ...(request.size ? { size: request.size } : {}),
             ...(request.resolution ? { resolution: request.resolution } : {}),
             quality: request.quality,
           }),
@@ -2403,7 +2406,8 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
       && request.omniReferenceTaskType !== 'auto'
       ? request.omniReferenceTaskType
       : undefined
-    const submissionBody = JSON.stringify({ projectId, canvasId: initialGraph.canvas.id, nodeId: generationTargetId, type: request.type, title: videoComparison?.node.data.title || target.data.title || (request.type === 'image' ? '画布图片' : request.type === 'video' ? '画布视频' : request.type === 'model3d' ? '画布 3D 模型' : '画布音频'), prompt: generationPrompt, modelKey: request.modelKey, ...(processType ? { processType, ...(processType === 'image_edit' ? { maskMaterialId } : {}) } : {}), referenceMaterialIds, referenceMaterials, ...(hasReferenceMentionNames ? { referenceMentionNames } : {}), ...(voiceDetachedMaterialIds.length > 0 ? { voiceDetachedMaterialIds } : {}), count: request.type === 'image' ? request.count : 1, inputMode: request.inputMode, idempotencyKey: crypto.randomUUID(), ...(multiImageRevision ? { expectedRevision: multiImageRevision.expectedRevision, clientId: multiImageRevision.clientId } : {}), options: { aspectRatio: request.aspectRatio, ...(request.resolution ? { resolution: request.resolution } : {}), ...(request.superresolveTarget ? { superresolveTarget: request.superresolveTarget } : {}), quality: request.quality, duration: request.duration, ...(request.fps ? { fps: request.fps } : {}), ...(omniReferenceTaskType ? { omniReferenceTaskType } : {}), ...(request.providerControlsSound ? {} : {generateAudio: request.generateAudio}), mode: request.audioMode, voice: request.audioVoice, genre: request.audioGenre, sfxKind: request.audioSfxKind, topology: request.model3dTopology || 'standard', generateTexture: request.model3dGenerateTexture !== false, pose: request.model3dPose || 'none' } })
+    const submissionBody = JSON.stringify({ projectId, canvasId: initialGraph.canvas.id, nodeId: generationTargetId, type: request.type, title: videoComparison?.node.data.title || target.data.title || (request.type === 'image' ? '画布图片' : request.type === 'video' ? '画布视频' : request.type === 'model3d' ? '画布 3D 模型' : '画布音频'), prompt: generationPrompt, modelKey: request.modelKey, ...(processType ? { processType, ...(processType === 'image_edit' ? { maskMaterialId } : {}) } : {}), referenceMaterialIds, referenceMaterials, ...(hasReferenceMentionNames ? { referenceMentionNames } : {}), ...(voiceDetachedMaterialIds.length > 0 ? { voiceDetachedMaterialIds } : {}), count: request.type === 'image' ? request.count : 1, inputMode: request.inputMode, idempotencyKey: crypto.randomUUID(), ...(multiImageRevision ? { expectedRevision: multiImageRevision.expectedRevision, clientId: multiImageRevision.clientId } : {}), options: { aspectRatio: request.aspectRatio, ...(request.size ? { size: request.size } : {}), ...(request.resolution ? { resolution: request.resolution } : {}), ...(request.superresolveTarget ? { superresolveTarget: request.superresolveTarget } : {}), quality: request.quality, duration: request.duration, ...(request.fps ? { fps: request.fps } : {}), ...(omniReferenceTaskType ? { omniReferenceTaskType } : {}), ...(request.providerControlsSound ? {} : {generateAudio: request.generateAudio}), mode: request.audioMode, voice: request.audioVoice, genre: request.audioGenre, sfxKind: request.audioSfxKind, topology: request.model3dTopology || 'standard', generateTexture: request.model3dGenerateTexture !== false, pose: request.model3dPose || 'none' } })
+    setSubmissionIssue(issue => issue?.nodeId === target.id ? null : issue)
     const submitMediaRequest = () => apiFetch(`/api/projects/${projectId}/canvas/${initialGraph.canvas.id}/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: submissionBody })
     let response: Response
     try {
@@ -2453,6 +2457,7 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
     }
     if (!response.ok) {
       const message = await readApiErrorMessage(response, '生成提交失败')
+      setSubmissionIssue({ nodeId: target.id, message })
       await restoreAuthoritativeTarget()
       throw new Error(message)
     }
@@ -2587,7 +2592,7 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
     const regeneration = resolveCanvasRegenerationMode(node.data)
     try {
       const policies = await savedSoundPolicies(projectId, [node])
-      await handleGenerate({ nodeId, type: getMediaType(node) as CanvasGenerateRequest['type'], prompt, modelKey: config.modelKey, modelLabel: config.modelLabel || config.modelKey, referenceNodeIds: config.referenceNodeIds || [], referenceSummary: config.referenceSummary || [], ...(config.referenceMentionNames ? { referenceMentionNames: config.referenceMentionNames } : {}), inputMode: config.inputMode || 'text', aspectRatio: config.aspectRatio || '16:9', resolution: config.resolution || '', quality: config.quality || 'high', duration: config.duration || 5, ...(typeof config.parameters?.fps === 'number' ? { fps: config.parameters.fps } : {}), ...(config.parameters?.superresolveTarget === '720p' || config.parameters?.superresolveTarget === '1080p' || config.parameters?.superresolveTarget === '4k' ? { superresolveTarget: config.parameters.superresolveTarget } : {}), ...(config.omniReferenceTaskType && config.omniReferenceTaskType !== 'auto' ? { omniReferenceTaskType: config.omniReferenceTaskType } : {}), providerControlsSound: policies.get(config.modelKey) ?? (config.parameters?.providerControlsSound === true || !!videoSoundPolicy(config.modelKey)), generateAudio: config.generateAudio ?? true, count: regeneration.count, storyboard: regeneration.storyboard, audioMode: 'tts', audioVoice: String(config.parameters?.voice || ''), audioGenre: '', audioSfxKind: '', ...resolveCanvasModel3DRegenerationOptions(node.data) })
+      await handleGenerate({ nodeId, type: getMediaType(node) as CanvasGenerateRequest['type'], prompt, modelKey: config.modelKey, modelLabel: config.modelLabel || config.modelKey, referenceNodeIds: config.referenceNodeIds || [], referenceSummary: config.referenceSummary || [], ...(config.referenceMentionNames ? { referenceMentionNames: config.referenceMentionNames } : {}), inputMode: config.inputMode || 'text', aspectRatio: config.aspectRatio || '16:9', size: config.size, resolution: config.resolution || '', quality: config.quality || 'high', duration: config.duration || 5, ...(typeof config.parameters?.fps === 'number' ? { fps: config.parameters.fps } : {}), ...(config.parameters?.superresolveTarget === '720p' || config.parameters?.superresolveTarget === '1080p' || config.parameters?.superresolveTarget === '4k' ? { superresolveTarget: config.parameters.superresolveTarget } : {}), ...(config.omniReferenceTaskType && config.omniReferenceTaskType !== 'auto' ? { omniReferenceTaskType: config.omniReferenceTaskType } : {}), providerControlsSound: policies.get(config.modelKey) ?? (config.parameters?.providerControlsSound === true || !!videoSoundPolicy(config.modelKey)), generateAudio: config.generateAudio ?? true, count: regeneration.count, storyboard: regeneration.storyboard, audioMode: 'tts', audioVoice: String(config.parameters?.voice || ''), audioGenre: '', audioSfxKind: '', ...resolveCanvasModel3DRegenerationOptions(node.data) })
     } catch (error) {
       setNodes((current) => current.map((item) => ({ ...item, selected: item.id === nodeId })))
       setToast(error instanceof Error ? error.message : '生成提交失败，请检查引用素材。')
@@ -5976,7 +5981,11 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
         {!readOnly ? <input ref={uploadRef} type="file" multiple accept="image/*,video/*,audio/*,.glb,model/gltf-binary" className="hidden" onChange={(event) => { const files = event.target.files ? Array.from(event.target.files) : []; const position = pendingUploadPositionRef.current || undefined; pendingUploadPositionRef.current = null; event.target.value = ''; if (files.length > 0) void handleUploads(files, position).catch((error: unknown) => setToast(error instanceof Error ? error.message : '上传失败')) }} /> : null}
         {!readOnly ? <input ref={replacementUploadRef} type="file" accept="image/*,video/*,audio/*,.glb,model/gltf-binary" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; const nodeId = replacementNodeIdRef.current; event.target.value = ''; replacementNodeIdRef.current = null; if (file && nodeId) void handleContentReplacement(nodeId, file).catch((error: unknown) => setToast(error instanceof Error ? error.message : '替换内容失败')) }} /> : null}
         {mode === 'story' ? <StoryCanvasOverlay onFocusNode={focusStoryNode} /> : null}
-        {toast ? <div className="nori-canvas-toast">{toast}</div> : null}
+        {submissionIssue && <div className="nori-canvas-toast" role="alert" style={{ pointerEvents: 'auto', borderRadius: 12, maxWidth: 'min(420px, calc(100% - 40px))', lineHeight: 1.6, maxHeight: '32vh', overflow: 'auto', whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+          <span>提交失败 · {submissionIssue.message}</span>
+          <button className="studio-command" type="button" onClick={() => setSubmissionIssue(null)}>关闭</button>
+        </div>}
+        {!submissionIssue && toast ? <div className="nori-canvas-toast">{toast}</div> : null}
       </div>
       </CanvasNodeSourceProvider>
       </StoryCanvasProvider>

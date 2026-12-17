@@ -1,4 +1,5 @@
 import { requireCanvasInProject } from '@/lib/canvas/access'
+import { mountedPersonalScope } from '@/lib/frameos/inherit-scope'
 import { canvasMaterialWhere } from '@/lib/frameos/canvas-material-scope'
 import { NextRequest, NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
@@ -160,6 +161,8 @@ export const GET = apiHandler(async (request: NextRequest) => {
   const privateRows = { projectId: PERSONAL_MATERIAL_PROJECT_ID, personalOwnerId: actor.actorId }
   const sharedRows = { projectId: { in: sharedIds }, personalOwnerId: null }
   const exactWork = Boolean(projectId || workId) && requestedScope !== 'all' && !available
+  const inheritScope = params.get('inherit') === '1' && scopedProjectId && scope === 'project' && !forCanvas && !workId && !deleted && !currentProject
+    ? await mountedPersonalScope(prisma, scopedProjectId, actor.actorId) : null
   const scopeWhere: Prisma.FrameosMaterialWhereInput = forCanvas ? {
     ...canvasMaterialWhere(workspaceUserIds,actor.actorId,projectIds,forCanvas,currentProject ? 'project' : scope,mounted),
     ...(onlyWork ? {projectId:onlyWork} : {}),
@@ -167,7 +170,8 @@ export const GET = apiHandler(async (request: NextRequest) => {
     status: 'ready',
   } : {
     userId: { in: workspaceUserIds },
-    ...(personal ? privateRows : shared || exactWork ? sharedRows : { OR: [sharedRows, privateRows] }),
+    ...(inheritScope ? { OR: [{ projectId: scopedProjectId!, personalOwnerId: null }, inheritScope], status: 'ready' }
+      : personal ? privateRows : shared || exactWork ? sharedRows : { OR: [sharedRows, privateRows] }),
     deletedAt: deleted ? { not: null } : null,
   }
   const baseWhere: Prisma.FrameosMaterialWhereInput = {

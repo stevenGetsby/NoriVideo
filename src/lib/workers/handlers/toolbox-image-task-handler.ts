@@ -52,6 +52,7 @@ export async function handleToolboxImageTask(job: Job<TaskJobData>) {
       options: {
         referenceImages,
         ...(imageEdit ? { editMode: imageEdit.editMode, maskImage: imageEdit.maskImage } : {}),
+        ...(readString(payload.size) ? { size: readString(payload.size) } : {}),
         ...(readString(payload.aspectRatio) ? { aspectRatio: readString(payload.aspectRatio) } : {}),
         ...(readString(payload.resolution) ? { resolution: readString(payload.resolution) } : {}),
         ...(readString(payload.quality) ? { quality: readString(payload.quality) as 'low' | 'medium' | 'high' } : {}),

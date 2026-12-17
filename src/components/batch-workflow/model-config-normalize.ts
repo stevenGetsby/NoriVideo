@@ -1,4 +1,5 @@
 import {
+  ALL_IMAGE_ASPECT_RATIO_VALUES,
   IMAGE_ASPECT_RATIO_VALUES,
   type ImageAspectRatio,
   type ImageQualityLevel,
@@ -9,7 +10,6 @@ import {
   canvasImageAspectRatioOptions,
   isOpenLuxImageModelKey,
   supportsAdaptiveAspectRatioForVideoModel,
-  type CanvasImageAspectRatio,
 } from '@/lib/canvas/generator-options'
 
 export interface AspectRatioModelOptionLike {
@@ -111,7 +111,7 @@ function getModelOptions(
  */
 export function resolveImageAspectRatioOptions(
   model?: AspectRatioModelOptionLike | null,
-): CanvasImageAspectRatio[] {
+): Exclude<ImageAspectRatio, 'auto'>[] {
   const effectiveModelKey = getEffectiveModelKey(model)
   const explicit = readModelStringOptions(getModelOptions(model, 'image'), ['aspectRatioOptions', 'aspectRatio'])
   const rawOptions = Array.from(
@@ -119,11 +119,10 @@ export function resolveImageAspectRatioOptions(
       effectiveModelKey || undefined,
       explicit.length > 0 ? explicit : undefined,
     ),
-  )
-  const ordered = rawOptions.includes('16:9')
-    ? (['16:9', ...rawOptions.filter((ratio) => ratio !== '16:9')] as CanvasImageAspectRatio[])
-    : rawOptions
-  return ordered.length > 0 ? ordered : ([...IMAGE_ASPECT_RATIO_VALUES] as CanvasImageAspectRatio[])
+  ).filter((ratio): ratio is Exclude<ImageAspectRatio, 'auto'> => (ALL_IMAGE_ASPECT_RATIO_VALUES as readonly string[]).includes(ratio))
+  // The workflow persists a narrower set of ratios and adds its own auto option.
+  if (!rawOptions.length) return [...IMAGE_ASPECT_RATIO_VALUES]
+  return rawOptions.includes('16:9') ? ['16:9', ...rawOptions.filter(ratio => ratio !== '16:9')] : rawOptions
 }
 
 export function supportsAdaptiveVideoAspectRatio(model?: AspectRatioModelOptionLike | null): boolean {
