@@ -5,6 +5,7 @@ import { projectReadWhere, workspaceUserWhere, getWorkspaceActor } from '@/lib/c
 import { canActorAccessMaterial, PERSONAL_MATERIAL_PROJECT_ID } from '@/lib/frameos/material-ownership'
 import { prisma } from '@/lib/prisma'
 import { getObjectBuffer, getSignedObjectUrl, toFetchableUrl, extractStorageKey } from '@/lib/storage'
+import { materialCreators, creatorDisplay } from '@/lib/frameos/material-creator'
 import { materialDownloadFileName } from '@/lib/frameos/material-download'
 
 export const GET = apiHandler(async (request: NextRequest, context: { params: Promise<{ materialId: string }> }) => {
@@ -12,7 +13,7 @@ export const GET = apiHandler(async (request: NextRequest, context: { params: Pr
   if (isErrorResponse(auth)) return auth
   const { materialId } = await context.params
   const actor = getWorkspaceActor(auth.session)
-  const users = await prisma.user.findMany({ where: workspaceUserWhere(actor.workspaceOwnerId), select: { id: true } })
+  const users = await prisma.user.findMany({ where: workspaceUserWhere(actor.workspaceOwnerId), select: { id: true, name: true } })
   const material = await prisma.frameosMaterial.findFirst({ where: { id: materialId, userId: { in: users.map((user) => user.id) }, status: 'ready', deletedAt: null } })
   if (!material) throw new ApiError('NOT_FOUND')
   const personalAccessDenied = !canActorAccessMaterial(auth.session, material)
@@ -55,6 +56,10 @@ export const GET = apiHandler(async (request: NextRequest, context: { params: Pr
   const ext = key.split('.').at(-1)?.toLowerCase()
   const extensions: Record<string, string> = { mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', avi: 'video/x-msvideo', mkv: 'video/x-matroska', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', wav: 'audio/wav', mp3: 'audio/mpeg', m4a: 'audio/mp4', ogg: 'audio/ogg', glb: 'model/gltf-binary' }
   if (!ext || !extensions[ext]) throw new ApiError('INVALID_PARAMS', { message: '该文件格式暂不支持下载。' })
+  if (!personalAccessDenied) {
+    const creators = await materialCreators(users.map(user => user.id), { page: [material.id] })
+    material.ownerName = creatorDisplay(material, creators, new Map(users.map(user => [user.id, user.name]))).ownerName
+  }
   const name = personalAccessDenied ? `画布视频-${material.id}.${ext}` : (await materialDownloadFileName(material, ext)).replace(/\.mp4$/, `.${ext}`)
   const disposition = `attachment; filename*=UTF-8''${encodeURIComponent(name)}`
 

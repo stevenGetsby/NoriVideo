@@ -21,6 +21,7 @@ const authMock = vi.hoisted(() => ({
 }))
 
 const prismaMock = vi.hoisted(() => ({
+  $queryRaw: vi.fn(async () => []),
   project: { findMany: vi.fn() },
   user: { findMany: vi.fn() },
   frameosMaterial: { findMany: vi.fn(), count: vi.fn() },
