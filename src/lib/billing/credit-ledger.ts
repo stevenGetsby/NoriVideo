@@ -1,3 +1,5 @@
+import { SUBACCOUNT_ROLES } from '@/lib/account/permissions'
+import { TEAM_BATCH_LIMIT } from '@/lib/account/team-limits'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { cnyToPoints, pointsToCny } from './credit-policy'
@@ -434,6 +436,7 @@ export async function allocateAccountPointsBulk(input: {
   const amountCny = pointsToCny(points)
   const targetUserIds = Array.from(new Set(input.targetUserIds))
   if (!targetUserIds.length) throw new CreditLedgerError('INVALID_POINTS', '请至少选择一个分配账号。')
+  if (targetUserIds.length > TEAM_BATCH_LIMIT || targetUserIds.includes(input.operatorId)) throw new CreditLedgerError('INVALID_POINTS', '批量分配名单无效。')
   const keys = targetUserIds.map((userId) => `${input.idempotencyKey}:${userId}`)
   const existingRows = await prisma.balanceTransaction.findMany({
     where: { userId: input.operatorId, type: 'allocate_out', idempotencyKey: { in: keys } },
@@ -450,6 +453,13 @@ export async function allocateAccountPointsBulk(input: {
     try {
       return await prisma.$transaction(async (tx) => {
         await lockAccounts(tx, [input.operatorId, ...targetUserIds])
+        // Membership can change between the route check and acquiring the row locks.
+        const members = await tx.user.findMany({
+          where: { id: { in: targetUserIds }, status: 'active', role: { in: [...SUBACCOUNT_ROLES] },
+            OR: [{ workspaceOwnerId: input.operatorId }, { workspaceOwnerId: null, parentAccountId: input.operatorId }] },
+          select: { id: true },
+        })
+        if (members.length !== targetUserIds.length) throw new CreditLedgerError('ACCOUNT_NOT_FOUND', '成员已停用或归属发生变化，请刷新后重新选择。')
         if (hasBucketDelegate(tx)) {
           await expireUserDueBucketsInTx(tx, input.operatorId)
         }
@@ -486,7 +496,7 @@ export async function allocateAccountPointsBulk(input: {
           allocated: targetUserIds.map((userId) => ({ userId, points, idempotent: replayed.has(userId) })),
           operatorBalancePoints: cnyToPoints(balanceAmount.minus(requiredAmount).toNumber()),
         }
-      }, { maxWait: 10_000, timeout: 30_000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
+      }, { maxWait: 10_000, timeout: targetUserIds.length > 100 ? 60_000 : 30_000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
     } catch (error) {
       if (isDeadlockOrSerializationError(error) && attempt < 2) return await execute(attempt + 1)
       throw error

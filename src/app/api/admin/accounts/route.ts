@@ -1,3 +1,5 @@
+import { readTeamPolicy, teamRemarkOf } from '@/lib/account/team-policy'
+import { cnyToPoints } from '@/lib/billing/credit-policy'
 import { Prisma } from '@prisma/client'
 import bcrypt from 'bcryptjs'
 import { NextRequest, NextResponse } from 'next/server'
@@ -143,11 +145,15 @@ export const GET = apiHandler(async () => {
             ],
           }
         : { id: actorId, status: { not: DELETED_ACCOUNT_STATUS } },
-      select: managedAccountSelect,
+      select: { ...managedAccountSelect, ...(operatorRole === 'super_admin' ? { workspaceTeamProfile: { select: { settings: true, seatLimit: true, mode: true } } } : {}) },
     }),
     actorId,
   )
   const managerIds = managers.map((manager) => manager.id)
+  const recharges = operatorRole === 'super_admin' && managerIds.length ? await prisma.balanceTransaction.groupBy({
+    by: ['userId'], where: { userId: { in: managerIds }, type: 'recharge', amount: { gt: 0 } }, _sum: { amount: true },
+  }) : []
+  const rechargePoints = new Map(recharges.map(row => [row.userId, cnyToPoints(toMoneyNumber(row._sum.amount))]))
 
   const accounts = await prisma.user.findMany({
     where: {
@@ -258,9 +264,15 @@ export const GET = apiHandler(async () => {
     const modelUsage = mergeModelUsageSummaries(
       usageAccounts.map((account) => usageByAccount.get(account.id) || emptyModelUsageSummary()),
     )
+    const profile = (manager as ManagedAccountRecord & { workspaceTeamProfile?: { settings: unknown; seatLimit: number; mode: string } | null }).workspaceTeamProfile
     return {
       manager: {
         ...serializeManagedAccount(manager),
+        ...(operatorRole === 'super_admin' ? {
+          teamRemark: teamRemarkOf(profile?.settings),
+          memberLimit: !profile ? Math.max(9, subaccounts.length) : profile.mode === 'team' ? profile.seatLimit - 1 : null,
+          rechargePoints: rechargePoints.get(manager.id) ?? 0,
+        } : {}),
         usage: usageByAccount.get(manager.id) || emptyModelUsageSummary(),
         usageToday: dailyUsageFor(manager.id),
       },
@@ -307,6 +319,8 @@ export const POST = apiHandler(async (request: NextRequest) => {
   }
   const body = await request.json().catch(() => ({})) as Record<string, unknown>
   const accountType = readAccountType(body)
+  const policy = readTeamPolicy(body)
+  if (policy && (operatorRole !== 'super_admin' || accountType !== 'manager')) return forbidden('仅平台管理员可设置管理账号的团队信息。')
   const username = readUsername(body.username ?? body.name)
   const password = readPassword(body.password)
 
@@ -461,7 +475,8 @@ export const POST = apiHandler(async (request: NextRequest) => {
             userId: created.id,
             mode: 'team',
             displayName: created.name || username,
-            seatLimit: 10,
+            seatLimit: policy?.seatLimit ?? 10,
+            ...(policy?.remark ? { settings: { platformTeamRemark: policy.remark } } : {}),
           },
         })
       }

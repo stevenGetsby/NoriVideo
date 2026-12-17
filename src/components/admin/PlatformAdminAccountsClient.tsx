@@ -31,6 +31,9 @@ import {
 
 interface ManagedAccount {
   id: string
+  rechargePoints?: number
+  teamRemark?: string
+  memberLimit?: number | null
   username: string
   role: AccountRole
   status: AccountStatus
@@ -64,6 +67,8 @@ interface AccountDraft {
   status: AccountStatus
   coinCredits: string
   pointCredits: string
+  memberLimit?: string
+  teamRemark?: string
   dailyPointLimit: string
 }
 
@@ -98,6 +103,8 @@ const NEW_MANAGER_DRAFT: AccountDraft = {
   status: 'active',
   coinCredits: '0',
   pointCredits: '0',
+  memberLimit: '9',
+  teamRemark: '',
   dailyPointLimit: 'unlimited',
 }
 
@@ -256,7 +263,7 @@ export function PlatformAdminAccountsClient() {
       if (statusFilter === 'active' && manager.status !== 'active') return false
       if (statusFilter === 'disabled' && manager.status === 'active') return false
       if (!normalized) return true
-      return manager.username.toLowerCase().includes(normalized) || manager.id.toLowerCase().includes(normalized)
+      return (manager.teamRemark || '').toLowerCase().includes(normalized) || manager.username.toLowerCase().includes(normalized) || manager.id.toLowerCase().includes(normalized)
     })
     if (sortBy === 'default') return filtered
     return [...filtered].sort((a, b) => {
@@ -280,6 +287,8 @@ export function PlatformAdminAccountsClient() {
     setDraft({
       ...NEW_MANAGER_DRAFT,
       username: account.username,
+      memberLimit: account.memberLimit == null ? undefined : String(account.memberLimit),
+      teamRemark: account.teamRemark || '',
       status: account.status,
       coinCredits: String(account.credits.coins),
       pointCredits: String(account.credits.points),
@@ -294,6 +303,7 @@ export function PlatformAdminAccountsClient() {
     setDialogError('')
     try {
       const creating = mode === 'create'
+      if (draft.memberLimit !== undefined && !/^\d+$/.test(draft.memberLimit)) throw new Error('请输入整数子账号上限。')
       const response = await apiFetch(
         creating ? '/api/admin/accounts' : `/api/admin/accounts/${target?.id || ''}`,
         {
@@ -302,6 +312,8 @@ export function PlatformAdminAccountsClient() {
           body: JSON.stringify({
             ...(creating ? { accountType: 'manager' } : {}),
             username: draft.username.trim(),
+            ...(draft.memberLimit !== undefined && (creating || Number(draft.memberLimit) !== target?.memberLimit) ? { memberLimit: Number(draft.memberLimit) } : {}),
+            ...(draft.memberLimit !== undefined && draft.teamRemark !== target?.teamRemark ? { teamRemark: draft.teamRemark } : {}),
             dailyPointLimit: draft.dailyPointLimit === 'unlimited' ? 'unlimited' : Number(draft.dailyPointLimit),
             ...(!creating ? { status: draft.status } : {}),
             ...(draft.password ? { password: draft.password } : {}),
@@ -447,7 +459,7 @@ export function PlatformAdminAccountsClient() {
             <h2>管理工作区</h2>
             <p>每张卡片按模型类型列出工作区已计费金额，充值后余额实时累计。</p>
           </div>
-          <AdminSearch value={query} onChange={setQuery} placeholder="搜索管理账号" />
+          <AdminSearch value={query} onChange={setQuery} placeholder="搜索账号或团队备注" />
         </div>
         <div className="nori-admin-toolbar-bar">
           <div className="nori-admin-seg" role="group" aria-label="按账号状态筛选">
@@ -497,12 +509,12 @@ export function PlatformAdminAccountsClient() {
                     <span className="nori-admin-avatar">{manager.username.slice(0, 1).toUpperCase()}</span>
                     <div>
                       <div className="nori-admin-identity-row">
-                        <strong>{manager.username}</strong>
+                        <strong className="break-all">{manager.teamRemark || manager.username}</strong>
                         <span className={`nori-admin-pill ${manager.status === 'active' ? 'is-ok' : 'is-bad'}`}>
                           <i />{manager.status === 'active' ? '启用' : '停用'}
                         </span>
                       </div>
-                      <span className="nori-admin-subtle">创建于 {formatDate(manager.createdAt)}</span>
+                      <span className="nori-admin-subtle">{manager.teamRemark ? `${manager.username} · ` : ''}创建于 {formatDate(manager.createdAt)}</span>
                     </div>
                   </div>
                   <div className="nori-admin-actions">
@@ -521,16 +533,16 @@ export function PlatformAdminAccountsClient() {
                   </div>
                 </header>
                 <div className="nori-admin-statgrid">
-                  <div className="nori-admin-stat"><Credits credits={manager.credits} /></div>
+                  <div className="nori-admin-stat"><Credits credits={manager.credits} /><small>累计充值 {formatNumber(manager.rechargePoints ?? 0)} 积分</small></div>
                   <div className="nori-admin-stat">
                     <span>团队与内容</span>
-                    <strong>{subaccountCount} 个子账号</strong>
+                    <strong>{subaccountCount}{manager.memberLimit != null ? ` / ${manager.memberLimit}` : ''} 个子账号</strong>
                     <small>{usage.projects} 个作品 · {usage.assets} 项资产</small>
                   </div>
                   <div className="nori-admin-stat">
                     <span>模型用量（金额）</span>
                     <TypeCosts rows={usage.byType} />
-                    <small>{usage.calls} 次计费</small>
+                    <small>团队累计 {formatUsageMoney(usage.cost)} · {usage.calls} 次计费</small>
                   </div>
                   <div className="nori-admin-stat">
                     <span>今日用量（积分）</span>
@@ -570,7 +582,7 @@ export function PlatformAdminAccountsClient() {
       {rechargeTarget ? (
         <CreditOperationDialog
           operation="recharge"
-          target={rechargeTarget}
+          target={{ ...rechargeTarget, username: rechargeTarget.teamRemark ? `${rechargeTarget.teamRemark} · ${rechargeTarget.username}` : rechargeTarget.username }}
           sourceBalancePoints={rechargeTarget.credits.points}
           saving={creditSaving}
           error={creditError}
@@ -578,7 +590,7 @@ export function PlatformAdminAccountsClient() {
           onSubmit={(input) => void recharge(input)}
         />
       ) : null}
-      {ledgerTarget ? <CreditLedgerDialog target={ledgerTarget} onClose={() => setLedgerTarget(null)} /> : null}
+      {ledgerTarget ? <CreditLedgerDialog target={{ ...ledgerTarget, username: ledgerTarget.teamRemark ? `${ledgerTarget.teamRemark} · ${ledgerTarget.username}` : ledgerTarget.username }} onClose={() => setLedgerTarget(null)} /> : null}
       {opsModalOpen ? (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"

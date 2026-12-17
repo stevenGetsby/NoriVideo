@@ -454,6 +454,7 @@ export function FosAccountManagementClient() {
                   totalCount={subaccounts.length}
                   filteredCount={filteredSubaccounts.length}
                 />
+                <button type="button" className="fos-btn fos-btn-ghost" disabled={!visibleActiveSubaccounts.length} onClick={toggleSelectAllVisible}>{allVisibleActiveSelected ? '取消全选' : '全选启用成员'}（{visibleActiveSubaccounts.length}）</button>
                 <button type="button" data-testid="bulk-allocate-open" className="fos-btn fos-btn-ghost" disabled={!selectedIds.size} onClick={openBulkAllocate}>批量分配（{selectedIds.size}）</button>
               </div>
             </div>

@@ -13,9 +13,11 @@ const txMock = vi.hoisted(() => ({
     expect(query.values).toEqual([...query.values].sort())
     return []
   }),
+  user: { findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map(id => ({ id }))) },
   userBalance: {
     upsert: vi.fn(async ({ where, create, update }: { where: { userId: string }; create: { balance: number }; update: { balance?: { increment: number } } }) => {
-      const balance = (state.balances.get(where.userId) ?? create.balance) + (update.balance?.increment || 0)
+      const existing = state.balances.get(where.userId)
+      const balance = existing === undefined ? create.balance : existing + (update.balance?.increment || 0)
       state.balances.set(where.userId, balance)
       return { balance }
     }),
@@ -81,6 +83,20 @@ describe('atomic account transfers', () => {
     expect(replay.allocated.every((row) => row.idempotent)).toBe(true)
     expect(replay.operatorBalancePoints).toBe(80)
     expect(state.writes).toBe(4)
+  })
+  it('transfers to a school roster exactly once and re-checks membership under lock', async () => {
+    const ids = Array.from({ length: 150 }, (_, i) => `student-${i}`)
+    state.balances.set('manager', 20)
+    const input = { operatorId: 'manager', targetUserIds: ids, points: 10, idempotencyKey: 'school' }
+    txMock.user.findMany.mockResolvedValueOnce([])
+    await expect(allocateAccountPointsBulk(input)).rejects.toMatchObject({ code: 'ACCOUNT_NOT_FOUND' })
+    expect(state.writes).toBe(0)
+    await allocateAccountPointsBulk(input)
+    const retry = await allocateAccountPointsBulk(input)
+    expect(retry.allocated.filter(v => v.idempotent)).toHaveLength(150)
+    expect(state.writes).toBe(300)
+    expect(state.balances.get('manager')).toBeCloseTo(5)
+    for (const id of ids) expect(state.balances.get(id)).toBeCloseTo(0.1)
   })
   it('rolls back the whole batch when the manager balance is insufficient', async () => {
     await expect(allocateAccountPointsBulk({ operatorId: 'manager', targetUserIds: ['member-a', 'member-b'], points: 100, idempotencyKey: 'poor' })).rejects.toMatchObject({ code: 'INSUFFICIENT_POINTS' })
