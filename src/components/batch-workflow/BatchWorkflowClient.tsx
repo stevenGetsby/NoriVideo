@@ -19,6 +19,8 @@ import { ViewportDialogLayer } from '@/components/frameos/ViewportDialogLayer'
 import { ViewportPopover } from '@/components/ui/viewport-popover'
 import { AppIcon } from '@/components/ui/icons'
 import { StudioGallery } from '@/components/frameos/StudioGallery'
+import { useWorkflowGallery, runLabels } from './WorkflowGallery'
+import { ScriptImport } from './ScriptImport'
 import { MediaImage } from '@/components/media/MediaImage'
 import type { FrameosMaterialItem } from '@/components/frameos/materials/contracts'
 import {
@@ -628,7 +630,8 @@ export function BatchWorkflowClient({
   const modelPopoverAnchorRef = useRef<HTMLElement | null>(null)
   const [showGallery, setShowGallery] = useState(!projectId && !initialOpenStudio)
   const galleryVisible = !projectId && showGallery
-  const [showCreateRunModal, setShowCreateRunModal] = useState(false)
+  const gallery = useWorkflowGallery(galleryVisible, viewer?.id)
+  const [showCreateRunModal, setShowCreateRunModal] = useState(Boolean(!projectId && searchParams?.get('script')))
   const [showAddItemModal, setShowAddItemModal] = useState(false)
 
   // Admin-only Skill Refinement & Library state
@@ -742,7 +745,7 @@ export function BatchWorkflowClient({
   const [newRunVideoModelKey, setNewRunVideoModelKey] = useState('')
   const [newRunPastedScript, setNewRunPastedScript] = useState('')
   const [newRunSkipScriptRewrite, setNewRunSkipScriptRewrite] = useState(false)
-  const [newSourceMode, setNewSourceMode] = useState<'video' | 'script'>('video')
+  const [newSourceMode, setNewSourceMode] = useState<'video' | 'script'>(!projectId && searchParams?.get('script') ? 'script' : 'video')
   const [newRunVideo, setNewRunVideo] = useState<FrameosMaterialItem | null>(null)
   const [newRunUploading, setNewRunUploading] = useState(false)
   const [newRunUploadProgress, setNewRunUploadProgress] = useState<VideoMultipartUploadProgress | null>(null)
@@ -1029,7 +1032,7 @@ export function BatchWorkflowClient({
       rememberProjectCreationMode(projectId, 'batch_workflow')
     }
     try {
-      const runsQuery = projectId ? `?projectId=${encodeURIComponent(projectId)}&limit=50` : '?limit=50'
+      const runsQuery = projectId ? `?projectId=${encodeURIComponent(projectId)}&limit=50` : '?scope=mine&limit=50'
       const genConfigQuery = projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''
 
       const [skillsRes, templatesRes, runsRes, genConfigRes, projectRes, worksDirectory] = await Promise.all([
@@ -2925,15 +2928,12 @@ export function BatchWorkflowClient({
     }
   }, [flushDirtyDraftBeforeSwitch, loadRunDetail, notify])
 
-  const handleDeleteRun = useCallback(async (run: BatchRunDTO, confirmed = false) => {
+  const handleDeleteRun = useCallback(async (run: Pick<BatchRunDTO,'id'|'title'|'createdById'>, confirmed = false) => {
     if (!viewerEntryPermissions(viewer, run.createdById).canDelete) throw new Error('当前账号无权删除此批次。')
-    const isLastRunInProject = Boolean(projectId && runs.length <= 1)
     const ok = confirmed || await confirmAction({
-      title: `删除工作流批次「${run.title}」？`,
-      message: isLastRunInProject
-        ? '将移除此批次下的全部中间产出记录（作品本身仍保留在项目中；已同步到资产库和画布的素材不受影响）。'
-        : '将移除此批次下的全部中间产出记录（已同步到资产库和画布的素材不受影响）。',
-      confirmLabel: '确认删除',
+      title: `将工作流批次「${run.title}」移入回收站？`,
+      message: '批次和中间产出可从视频工作流回收站恢复。所属作品和已同步的素材会保留。',
+      confirmLabel: '移入回收站',
       danger: true,
     })
     if (!ok) return
@@ -2967,15 +2967,16 @@ export function BatchWorkflowClient({
   }, [loadRunDetail, notify, projectId, runs, selectedRunId, viewer])
 
   async function manageGalleryRun(id: string, name: string | null) {
-    const run = runs.find((item) => item.id === id)
+    const run = gallery.entries.find((item) => item.id === id)
     if (!run) throw new Error('该批次已不存在，请刷新。')
-    if (name === null) return handleDeleteRun(run, true)
+    if (name === null) { await handleDeleteRun(run, true); gallery.refresh(); return }
     const response = await apiFetch(`/api/batch-workflow/runs/${encodeURIComponent(id)}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: name }),
     })
     if (!response.ok) throw await readWorkflowMutationError(response, '重命名批次失败')
     const { run: updated } = await response.json() as { run: BatchRunDTO }
     mutationSeqRef.current += 1
+    gallery.refresh()
     const patch = { title: updated.title, updatedAt: updated.updatedAt }
     setRuns(prev => prev.map(item => item.id === id ? { ...item, ...patch } : item))
     if (activeRunRef.current?.id === id) {
@@ -4271,23 +4272,30 @@ export function BatchWorkflowClient({
       titlebarTitle={projectId ? `${projectName || '作品'} · 视频工作流` : '视频工作流工作台'}
       projectNavigation={projectNavigation}
     >
-      {galleryVisible && <StudioGallery title="视频工作流" noun="工作流" loading={loadingInitial}
-        mutate={manageGalleryRun}
-        entries={runs.map(run => {
+      {galleryVisible && <StudioGallery title="视频工作流" noun="工作流" loading={gallery.loading || loadingInitial}
+        tabs={gallery.tabs} controls={gallery.controls} empty={gallery.empty}
+        mutate={gallery.trash ? undefined : manageGalleryRun}
+        entries={loadingInitial ? [] : gallery.entries.map(run => {
           const project = projectOptionById.get(run.projectId)
           return {
-            ...viewerEntryPermissions(viewer, run.createdById),
+            canDelete:run.canDelete, canRename:run.canRename,
             id: run.id, name: run.title || project?.name || '未命名工作流',
-            group: [project?.workName, project?.name].filter(Boolean).join(' / '),
-            updatedAt: run.updatedAt, createdById: run.createdById, coverImageUrl: project?.coverImageUrl,
-            status: ({draft:'草稿', running:'制作中', waiting_review:'待审核', completed:'已完成', failed:'失败', paused:'已暂停'})[run.status],
+            group: run.group,
+            updatedAt: String(run.updatedAt), createdById: run.createdById, coverImageUrl: project?.coverImageUrl,
+            status: gallery.trash ? '点击恢复' : runLabels[run.status as keyof typeof runLabels],
             fallbackUrl: project?.fallbackUrl,
             badge: `${run.completedItems} / ${run.totalItems} 条完成`,
           }
         })}
         create={() => setShowCreateRunModal(true)}
         actions={<>{canManageSkills && <button type="button" onClick={() => openSkillStudio(activeStageSkill?.id)}>提示词工作室</button>}<button type="button" onClick={() => setShowGallery(false)}>进入工作台</button></>}
-        onOpen={id => { setShowGallery(false); void switchSelectedRun(id) }} />}
+        onOpen={id => {
+          if (gallery.trash) {
+            void gallery.restore(id).then(() => notify('已恢复到原作品', 'info')).catch(e => notify(e.message,'error'))
+            return
+          }
+          setShowGallery(false); void switchSelectedRun(id)
+        }} />}
       <div className="wf-studio is-unified" data-gallery-hidden={galleryVisible}>
         {/* Unified Command Header (Simple + Expert merged into one clear bar) */}
         <header className="wf-topbar is-simple is-unified" data-testid="wf-unified-topbar">
@@ -5886,6 +5894,9 @@ export function BatchWorkflowClient({
               ) : (
                 <div className="wf-modal-body">
                   <SkillSourcePicker value={newSkillSource} change={setNewSkillSource} />
+                  {newSourceMode === 'script' && <ScriptImport initialId={searchParams?.get('script')} episodeId={searchParams?.get('episode')} disabled={creatingRun} apply={(title,body) => {
+                    setNewRunTitle(title); setNewRunTitleTouched(true); setNewRunPastedScript(body); setNewRunSkipScriptRewrite(true)
+                  }}/>}
                   <WorkflowSourceInput
                     mode={newSourceMode}
                     video={sourceVideoView(newRunVideo)}

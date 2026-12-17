@@ -71,7 +71,7 @@ interface NavItem {
 const primaryNav: NavItem[] = [
   { key: 'projects', label: '我的项目', href: '/projects', icon: 'folder' },
   { key: 'assignments', label: '我的任务', href: '/my-assignments', icon: 'clipboardCheck' },
-  { key: 'screenwriter', label: '编剧工作台', href: '/writer-workbench', icon: 'edit' },
+  { key: 'screenwriter', label: '剧本库', href: '/writer-workbench', icon: 'edit' },
   { key: 'toolbox', label: '工具箱', href: '/toolbox', icon: 'settingsHexMinor' },
   { key: 'canvas', label: '无限画布', href: '/canvas', icon: 'monitor' },
   { key: 'interactive', label: '影游画布', href: '/interactive', icon: 'film' },

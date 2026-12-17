@@ -133,7 +133,7 @@ export function FosVideoRepaintProgress(props: FosVideoRepaintProgressProps) {
             <AppIcon name="arrowRight" className="rv2-done-arrow" />
             <article className="rv2-done-card rv2-done-card--target"><span>当前账号草稿</span><strong>{title}</strong><small>{cards || '文档已保存'}</small></article>
           </div>
-          <div className="rv2-done-actions"><button type="button" className="rv2-done-btn" onClick={onGoWorkbench}>返回编剧工作台</button></div>
+          <div className="rv2-done-actions"><button type="button" className="rv2-done-btn" onClick={onGoWorkbench}>返回剧本库</button></div>
           <p className="rv2-local-note">草稿 ID：{savedScriptId}</p>
         </div>
       </div>

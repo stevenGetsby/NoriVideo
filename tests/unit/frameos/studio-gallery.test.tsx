@@ -50,7 +50,7 @@ describe('Studio gallery', () => {
       act(() => button!.click())
     }
     select('删除')
-    expect(host.querySelector('dialog')?.textContent).toContain(noun === '画布' ? '15 天' : '永久删除')
+    expect(host.querySelector('dialog')?.textContent).toContain(noun === '画布' ? '15 天' : '工作流回收站')
     click('dialog footer button')
     expect(mutate).not.toHaveBeenCalled()
     select('重命名')

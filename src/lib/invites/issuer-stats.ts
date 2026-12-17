@@ -18,6 +18,7 @@ import {
   tryEncryptPhone,
   tryNormalizeChinesePhone,
 } from '@/lib/auth/personal-signup'
+import { businessTotals } from '@/lib/billing/business-totals'
 import { roundMoney, toMoneyNumber } from '@/lib/billing/money'
 import {
   isInternalBalanceTransactionRecord,
@@ -1994,6 +1995,7 @@ export async function listAdminUserConsumptionLedger(params?: {
     prisma.balanceTransaction.findMany({
       where: { userId: { in: userIds }, type: 'consume' },
       select: {
+        freezeId: true,
         userId: true,
         amount: true,
         taskType: true,
@@ -2082,6 +2084,7 @@ export async function listAdminUserConsumptionLedger(params?: {
 
   const startMs = range.startAt ? range.startAt.getTime() : null
   const endMs = range.endAt ? range.endAt.getTime() : null
+  const periodCharges: Parameters<typeof businessTotals>[0] = []
   const consumeByUser = new Map<
     string,
     { totalCny: number; periodCny: number; txCount: number; lastConsumedAt: Date | null }
@@ -2096,6 +2099,7 @@ export async function listAdminUserConsumptionLedger(params?: {
     const ts = row.createdAt.getTime()
     if ((startMs === null || ts >= startMs) && (endMs === null || ts <= endMs)) {
       acc.periodCny += absCny
+      periodCharges.push({row,amount:absCny})
     }
     if (!acc.lastConsumedAt || ts > acc.lastConsumedAt.getTime()) {
       acc.lastConsumedAt = row.createdAt
@@ -2433,6 +2437,7 @@ export async function listAdminUserConsumptionLedger(params?: {
       totalPaidCny: roundMoney(filteredPaidRaw, 2),
     },
     reconciliation: {
+      business: await businessTotals(periodCharges),
       all: {
         totalUsers: users.length,
         activeUsers: allActiveCount,

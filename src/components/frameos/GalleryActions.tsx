@@ -158,7 +158,7 @@ export function GalleryActions({
                 <strong>确认删除「{entry.name}」？</strong>
                 <p>
                   {workflow
-                    ? '此批次及其中间产出记录将永久删除，无法恢复。所属作品、其他批次及已同步到资产库和画布的素材不受影响。'
+                    ? '此批次和中间产出将移入工作流回收站，可在所属作品有效期间恢复。所属作品、其他批次及已同步到资产库和画布的素材不受影响。'
                     : '整个作品（含其中所有画布和工作流）将移入回收站，所有成员都将无法访问。15 天内可恢复，所属项目及其他作品不受影响。'}
                 </p>
               </>
@@ -169,7 +169,7 @@ export function GalleryActions({
                 取消
               </button>
               <button disabled={busy} className={rename ? 'sg-save' : 'sg-remove'} type="submit">
-                {busy ? '处理中…' : rename ? '保存' : workflow ? '永久删除' : '移入回收站'}
+                {busy ? '处理中…' : rename ? '保存' : '移入回收站'}
               </button>
             </footer>
           </form>

@@ -1945,11 +1945,11 @@ export function CreateProjectDialog({
                           aria-label="搜索可用剧本"
                           value={scriptSearch}
                           onChange={(event) => setScriptSearch(event.target.value)}
-                          placeholder="搜索编剧工作台中“可用”的剧本"
+                          placeholder="搜索剧本库中“可用”的剧本"
                         />
                       </div>
                       <div className="create-project-script-list">
-                        {scriptsLoading ? <div className="create-project-script-empty"><AppIcon name="loader" className="animate-spin" />加载可用剧本…</div> : filteredScripts.length === 0 ? <div className="create-project-script-empty">暂无“可用”剧本，请先在编剧工作台标记为可用，或改用本地上传。</div> : filteredScripts.map((script) => <button type="button" key={script.id} className={selectedScriptId === script.id ? 'is-selected' : ''} onClick={() => selectWriterScript(script.id)}><span><strong>{script.title}</strong><small>{script.episodes.length} 集 · 已标记可用</small></span>{selectedScriptId === script.id ? <AppIcon name="check" /> : null}</button>)}
+                        {scriptsLoading ? <div className="create-project-script-empty"><AppIcon name="loader" className="animate-spin" />加载可用剧本…</div> : filteredScripts.length === 0 ? <div className="create-project-script-empty">暂无“可用”剧本，请先在剧本库标记为可用，或改用本地上传。</div> : filteredScripts.map((script) => <button type="button" key={script.id} className={selectedScriptId === script.id ? 'is-selected' : ''} onClick={() => selectWriterScript(script.id)}><span><strong>{script.title}</strong><small>{script.episodes.length} 集 · 已标记可用</small></span>{selectedScriptId === script.id ? <AppIcon name="check" /> : null}</button>)}
                       </div>
                     </div>
                   ) : source === 'local' ? (

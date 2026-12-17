@@ -66,6 +66,10 @@ const SERVICE_LABELS: Record<string, string> = {
 const ACTION_LABELS: Record<string, string> = {
   video_panel: '分镜视频生成',
   image_panel: '分镜图片生成',
+  canvas_image: '画布图片生成',
+  canvas_video: '画布视频生成',
+  canvas_audio: '画布音频生成',
+  canvas_model_3d: '画布模型生成',
   workflow_video: '工作流视频生成',
   workflow_image: '工作流图片生成',
   toolbox_image: '工具箱图片生成',

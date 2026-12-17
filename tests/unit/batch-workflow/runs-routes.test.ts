@@ -56,7 +56,7 @@ describe('workflow gallery permissions', () => {
     service.deleteBatchRun.mockResolvedValue({id:'run-1'})
     expect((await PATCH(request('PATCH'),ctx)).status).toBe(rename?200:403)
     expect(db.batchRun.updateMany).toHaveBeenCalledTimes(Number(rename))
-    if(rename) expect(db.batchRun.updateMany).toHaveBeenCalledWith({where:{id:'run-1',userId:'ws',projectId:'p',createdById:'creator'},data:{title:'New title'}})
+    if(rename) expect(db.batchRun.updateMany).toHaveBeenCalledWith({where:{id:'run-1',deletedAt:null,userId:'ws',projectId:'p',createdById:'creator'},data:{title:'New title'}})
     expect((await DELETE(request('DELETE'),ctx)).status).toBe(remove?200:403)
     expect(service.deleteBatchRun).toHaveBeenCalledTimes(Number(remove))
   })

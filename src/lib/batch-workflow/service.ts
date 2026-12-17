@@ -1298,7 +1298,7 @@ export async function promoteBatchRunSkillsToPlatformDefaults(params: {
   stages: PromotedPlatformSkillStageResult[]
 }> {
   const runRow = await prisma.batchRun.findFirst({
-    where: { id: params.runId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.runId, userId: params.workspaceOwnerId },
     include: { items: { orderBy: { index: 'asc' }, take: 1 } },
   })
   if (!runRow) {
@@ -3415,6 +3415,7 @@ export async function findActiveBatchProjectIds(
 
 export async function listBatchRuns(params: {
   workspaceOwnerId: string
+  createdById?: string
   projectId?: string
   track?: string
   status?: BatchRunStatus
@@ -3425,6 +3426,8 @@ export async function listBatchRuns(params: {
   // The detail GET (`getBatchRunById`) still returns full outputs.
   const rows = await prisma.batchRun.findMany({
     where: {
+      deletedAt: null,
+      ...(params.createdById ? { createdById: params.createdById } : {}),
       userId: params.workspaceOwnerId,
       ...(params.projectId ? { projectId: params.projectId } : {}),
       ...(params.track ? { track: params.track } : {}),
@@ -3474,6 +3477,7 @@ export async function getBatchRunById(params: {
 }): Promise<BatchRunDTO | null> {
   const row = await prisma.batchRun.findFirst({
     where: {
+      deletedAt: null,
       id: params.runId,
       userId: params.workspaceOwnerId,
     },
@@ -3799,7 +3803,7 @@ export async function updateBatchRunModelConfig(params: {
   modelConfig: Partial<WorkflowModelConfig>
 }): Promise<BatchRunDTO> {
   const existing = await prisma.batchRun.findFirst({
-    where: { id: params.runId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.runId, userId: params.workspaceOwnerId },
     include: { items: { orderBy: { index: 'asc' } } },
   })
   if (!existing) {
@@ -3861,7 +3865,7 @@ export async function updateBatchRunStageConfig(params: {
     throw new ApiError('INVALID_PARAMS', { message: `无效的阶段标识：${String(params.stage)}` })
   }
   const existing = await prisma.batchRun.findFirst({
-    where: { id: params.runId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.runId, userId: params.workspaceOwnerId },
     include: { items: { orderBy: { index: 'asc' } } },
   })
   if (!existing) {
@@ -3930,7 +3934,7 @@ export async function updateBatchRun(params: {
   input: UpdateBatchRunInput
 }): Promise<BatchRunDTO> {
   const existing = await prisma.batchRun.findFirst({
-    where: { id: params.runId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.runId, userId: params.workspaceOwnerId },
     include: { items: { orderBy: { index: 'asc' } } },
   })
   if (!existing) {
@@ -4044,7 +4048,7 @@ export async function addItemsToBatchRun(params: {
   items: BatchRunItemSeedInput[]
 }): Promise<{ run: BatchRunDTO; addedItems: BatchItemDTO[] }> {
   const existing = await prisma.batchRun.findFirst({
-    where: { id: params.runId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.runId, userId: params.workspaceOwnerId },
     include: { items: { orderBy: { index: 'asc' } } },
   })
   if (!existing) {
@@ -4113,7 +4117,7 @@ export async function removeBatchItem(params: {
   itemId: string
 }): Promise<{ deleted: true; id: string; run: BatchRunDTO }> {
   const run = await prisma.batchRun.findFirst({
-    where: { id: params.runId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.runId, userId: params.workspaceOwnerId },
     select: { id: true },
   })
   if (!run) {
@@ -4140,13 +4144,18 @@ export async function deleteBatchRun(params: {
   runId: string
 }): Promise<{ deleted: true; id: string }> {
   const existing = await prisma.batchRun.findFirst({
-    where: { id: params.runId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.runId, userId: params.workspaceOwnerId },
     select: { id: true },
   })
   if (!existing) {
     throw new ApiError('NOT_FOUND', { message: '工作流批次不存在或无权删除。' })
   }
-  await prisma.batchRun.delete({ where: { id: existing.id } })
+  const archived = await prisma.batchRun.updateMany({
+    where: { id: existing.id, userId: params.workspaceOwnerId, deletedAt: null, status: { not: 'running' },
+      items: { none: { OR: [{ status: 'running' }, { executionKey: { not: null } }] } } },
+    data: { deletedAt: new Date() },
+  })
+  if (!archived.count) throw new ApiError('CONFLICT', { message: '请刷新并等待生成结束后再移入回收站。' })
   return { deleted: true, id: existing.id }
 }
 

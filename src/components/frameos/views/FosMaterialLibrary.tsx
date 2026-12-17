@@ -38,7 +38,7 @@ import {
 
 type FilterTab = 'all' | MaterialType
 type MaterialScope = 'personal' | 'project' | 'account' | 'all'
-type SourceFilter = 'all' | FrameosMaterialItem['source']
+type SourceFilter = 'all' | keyof typeof MATERIAL_SOURCE_LABELS
 type TimeFilter = 'all' | 'today' | '7d' | '30d'
 
 export interface MaterialUploadProjectItem {
@@ -62,6 +62,8 @@ const FILTER_TABS: Array<{ key: FilterTab; label: string }> = [
 
 const SOURCE_FILTERS: Array<{ key: SourceFilter; label: string }> = [
   { key: 'all', label: '全部来源' },
+  { key: 'batch_workflow', label: MATERIAL_SOURCE_LABELS.batch_workflow },
+  { key: 'canvas', label: MATERIAL_SOURCE_LABELS.canvas },
   { key: 'toolbox', label: MATERIAL_SOURCE_LABELS.toolbox },
   { key: 'creative', label: MATERIAL_SOURCE_LABELS.creative },
   { key: 'production', label: MATERIAL_SOURCE_LABELS.production },
@@ -148,7 +150,7 @@ function MaterialCard({
         <div className="truncate px-3 pt-2.5 text-[13px] font-bold text-white" title={item.title || ''}>{item.title || '未命名素材'}</div>
         <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1 text-[11px] text-[var(--fos-text-4)]">
           <span className="min-w-0 truncate">{item.projectName} · {FRAMEOS_ASSET_CATEGORY_LABELS[assetCategory]}{characterBinding ? ` · @${characterBinding.characterName || '已绑定角色'}` : ''}</span>
-          <span className={`shrink-0 rounded px-1.5 py-0.5 ${inherited ? 'nori-origin-inherited' : 'bg-[var(--fos-fill-mid)]'}`} title={inherited ? materialSourceLabel(item) : undefined}>{inherited ? '继承' : MATERIAL_SOURCE_LABELS[item.source]}</span>
+          <span className={`shrink-0 rounded px-1.5 py-0.5 ${inherited ? 'nori-origin-inherited' : 'bg-[var(--fos-fill-mid)]'}`} title={inherited ? materialSourceLabel(item) : undefined}>{inherited ? '继承' : materialSourceLabel(item)}</span>
         </div>
       </button>
       <div className="flex min-h-[38px] items-center justify-between gap-2 border-t border-[var(--fos-border-soft)] px-3 py-2">

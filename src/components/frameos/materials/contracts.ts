@@ -12,6 +12,7 @@ export interface FrameosMaterialItem {
   personal?: boolean
   title: string | null
   type: MaterialType
+  businessSource?: 'canvas' | 'batch_workflow' | FrameosMaterialItem['source']
   source: 'toolbox' | 'creative' | 'production' | 'upload'
   status: 'ready' | 'processing' | 'failed'
   isFavorited: boolean
@@ -47,14 +48,16 @@ export interface FrameosMaterialLibraryCapabilities {
   }
 }
 
-export const MATERIAL_SOURCE_LABELS: Record<FrameosMaterialItem['source'], string> = {
+export const MATERIAL_SOURCE_LABELS: Record<NonNullable<FrameosMaterialItem['businessSource']>, string> = {
+  canvas: '画布',
+  batch_workflow: '视频工作流',
   toolbox: '工具箱',
   creative: '资产生成',
   production: '作品制作',
   upload: '本地上传',
 }
 
-export function materialSourceLabel(item: Pick<FrameosMaterialItem, 'source' | 'metadata'>): string {
+export function materialSourceLabel(item: Pick<FrameosMaterialItem, 'source' | 'metadata' | 'businessSource'>): string {
   const inherited = inheritedMaterialSource(item.metadata)
-  return inherited ? `继承自「${inherited.projectName}」` : MATERIAL_SOURCE_LABELS[item.source]
+  return inherited ? `继承自「${inherited.projectName}」` : MATERIAL_SOURCE_LABELS[item.businessSource || item.source]
 }

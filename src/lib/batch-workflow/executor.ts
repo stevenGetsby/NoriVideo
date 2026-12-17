@@ -3580,7 +3580,7 @@ async function submitStage3AssetImageTasks(params: {
         userId: params.workspaceOwnerId,
         projectId: params.projectId,
         type: 'image',
-        source: 'toolbox',
+        source: 'batch_workflow',
         bizType: 'image_generation',
         modelId: resolved.actualModelKey,
         status: 'pending',
@@ -3594,6 +3594,8 @@ async function submitStage3AssetImageTasks(params: {
           batchRunId: params.item.batchRunId,
           batchItemId: params.item.id,
           workflowAssetId: asset.id,
+          versionIndex: nextVersionIndex,
+          itemTitle: params.item.title,
         }),
       },
     })
@@ -5937,7 +5939,7 @@ async function executeStage5VideoGenCore(params: {
         userId: params.workspaceOwnerId,
         projectId: params.projectId,
         type: 'video',
-        source: 'toolbox',
+        source: 'batch_workflow',
         bizType: 'video_generation',
         modelId: shotCtx.videoResolved.actualModelKey,
         status: 'pending',
@@ -5954,6 +5956,7 @@ async function executeStage5VideoGenCore(params: {
           batchItemId: params.item.id,
           shotId: shot.shotId,
           shotIndex: shot.shotIndex,
+          itemTitle: params.item.title,
           takeIndex: nextTakeIndex,
         }),
       },
@@ -6939,7 +6942,7 @@ export async function syncBatchItemTaskStatuses(params: {
   itemId?: string
 }): Promise<{ changed: boolean; hasPendingAsyncTasks: boolean }> {
   const run = await prisma.batchRun.findFirst({
-    where: { id: params.batchRunId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.batchRunId, userId: params.workspaceOwnerId },
     include: {
       items: {
         where: params.itemId ? { id: params.itemId } : undefined,
@@ -7621,7 +7624,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
     throw new ApiError('INVALID_PARAMS', { message: `无效的阶段标识：${String(params.stage)}` })
   }
   const runRow = await prisma.batchRun.findFirst({
-    where: { id: params.batchRunId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.batchRunId, userId: params.workspaceOwnerId },
     include: { items: { orderBy: { index: 'asc' } } },
   })
   if (!runRow) throw new ApiError('NOT_FOUND', { message: '工作流批次不存在或无权操作。' })
@@ -8588,7 +8591,7 @@ export async function generateBatchItemAssets(params: {
   taskIds: string[]
 }> {
   const runRow = await prisma.batchRun.findFirst({
-    where: { id: params.batchRunId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.batchRunId, userId: params.workspaceOwnerId },
     include: { items: { orderBy: { index: 'asc' } } },
   })
   if (!runRow) {
@@ -8851,7 +8854,7 @@ export async function generateBatchItemReverseAngleAsset(params: {
   taskIds: string[]
 }> {
   const runRow = await prisma.batchRun.findFirst({
-    where: { id: params.batchRunId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.batchRunId, userId: params.workspaceOwnerId },
     include: { items: { orderBy: { index: 'asc' } } },
   })
   if (!runRow) {
@@ -9020,7 +9023,7 @@ export async function bindBatchItemAssetMaterial(params: {
   expectedRevision?: number
 }): Promise<{ item: BatchItemDTO; run: BatchRunDTO }> {
   const runRow = await prisma.batchRun.findFirst({
-    where: { id: params.batchRunId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.batchRunId, userId: params.workspaceOwnerId },
     include: { items: { orderBy: { index: 'asc' } } },
   })
   if (!runRow) {
@@ -9184,7 +9187,7 @@ export async function selectShotTake(params: {
   expectedRevision?: number
 }): Promise<{ item: BatchItemDTO; run: BatchRunDTO }> {
   const runRow = await prisma.batchRun.findFirst({
-    where: { id: params.batchRunId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.batchRunId, userId: params.workspaceOwnerId },
     include: { items: { orderBy: { index: 'asc' } } },
   })
   if (!runRow) {
@@ -9361,7 +9364,7 @@ export async function reviewBatchItemStage(params: {
   }
 
   const runRow = await prisma.batchRun.findFirst({
-    where: { id: params.batchRunId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.batchRunId, userId: params.workspaceOwnerId },
     include: { items: { orderBy: { index: 'asc' } } },
   })
   if (!runRow) {
@@ -9829,7 +9832,7 @@ export async function runStageSkillTrial(params: {
   }
 
   const runRow = await prisma.batchRun.findFirst({
-    where: { id: params.batchRunId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.batchRunId, userId: params.workspaceOwnerId },
     include: { items: { orderBy: { index: 'asc' } } },
   })
   if (!runRow) {
@@ -10281,7 +10284,7 @@ export async function advanceBatchRun(params: {
   })
 
   const runRow = await prisma.batchRun.findFirst({
-    where: { id: params.batchRunId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.batchRunId, userId: params.workspaceOwnerId },
     include: { items: { orderBy: { index: 'asc' } } },
   })
   if (!runRow) {

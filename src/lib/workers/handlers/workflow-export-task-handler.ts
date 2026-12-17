@@ -289,7 +289,7 @@ export async function handleWorkflowExportTask(job: Job<TaskJobData>) {
       where: {
         id: itemId,
         ...(batchRunId ? { batchRunId } : {}),
-        batchRun: { userId: workspaceOwnerId },
+        batchRun: { userId: workspaceOwnerId, deletedAt: null },
       },
       include: {
         batchRun: { select: { id: true, title: true, projectId: true } },
@@ -433,6 +433,7 @@ export async function handleWorkflowExportTask(job: Job<TaskJobData>) {
         storageKey,
         metadata: {
           originType: 'workflow-export',
+          businessSource: 'batch_workflow',
           exportKind: 'final_mp4',
           taskId: job.data.taskId,
           batchRunId: itemRow.batchRun.id,

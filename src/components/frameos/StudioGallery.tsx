@@ -27,6 +27,7 @@ export function StudioGallery({
   entries,
   actions,
   controls,
+  tabs,
   loading,
   onOpen,
   mutate,
@@ -38,6 +39,7 @@ export function StudioGallery({
   entries: GalleryEntry[]
   actions?: ReactNode
   controls?: ReactNode
+  tabs?: ReactNode
   loading: boolean
   mutate?: MutateEntry
   onOpen: (id: string) => void
@@ -64,7 +66,7 @@ export function StudioGallery({
       </header>
       <div className="sg-controls">
         <div className="sg-tabs">
-          {['最近编辑', '我的' + noun, '团队共享'].map((name, i) => (
+          {tabs ?? ['最近编辑', '我的' + noun, '团队共享'].map((name, i) => (
             <button
               type="button"
               key={name}

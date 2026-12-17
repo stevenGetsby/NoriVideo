@@ -728,7 +728,7 @@ async function submitStoryboardShot(input: {
       userId: input.userId,
       projectId: input.projectId,
       type: 'image',
-      source: 'toolbox',
+      source: 'canvas',
       bizType: 'image_generation',
       modelId: input.payload.imageRequest.modelKey,
       status: 'pending',
