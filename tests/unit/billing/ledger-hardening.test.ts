@@ -124,6 +124,10 @@ const prismaMock = vi.hoisted(() => {
       return []
     }),
     user: {
+      findFirst: vi.fn(async ({ where }: { where: { id: string; role: string } }) => {
+        const user = state.users.get(where.id)
+        return user?.role === where.role ? user : null
+      }),
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => state.users.get(where.id) || null),
       findMany: vi.fn(async ({ where }: { where?: { id?: { in?: string[] } } }) => {
         const ids = where?.id?.in || []
@@ -324,6 +328,7 @@ vi.mock('@/lib/logging/core', () => ({
 
 import {
   allocateAccountPoints,
+  adjustPlatformWallet,
   allocateAccountPointsBulk,
   reclaimAccountPoints,
 } from '@/lib/billing/credit-ledger'
@@ -351,6 +356,54 @@ describe('billing ledger hardening (BILL-004, BILL-008, BILL-009, BILL-024, B2, 
     state.rawQueries = []
     state.bucketSeq = 1
     state.txSeq = 1
+  })
+
+  it('platform sponsorship never turns partial settlement or cancellation into transferable points', async () => {
+    const user = { id: 'root', role: 'super_admin', status: 'active', workspaceOwnerId: null, pointMode: 'sponsored', dailyPointLimit: null }
+    state.users.set('root', user)
+    const id = await freezeBalance('root', 2)
+    expect(id).toBeTruthy()
+    expect(await increasePendingFreezeAmount(id!, 1)).toBe(true)
+    expect(state.balances.get('root')).toMatchObject({ balance: 0, frozenAmount: 3 })
+    user.pointMode = 'allocated'
+    expect(await confirmChargeWithRecord(id!, { projectId: 'p', action: 'img', apiType: 'image', model: 'm', quantity: 1, unit: 'image' }, { chargedAmount: 1 })).toBe(true)
+    expect(state.balances.get('root')).toMatchObject({ balance: 0, frozenAmount: 0, totalSpent: 1 })
+    expect(state.transactions.filter(t => t.type === 'platform_cover')).toHaveLength(1)
+    expect(await freezeBalance('root', 2, { metadata: { platformSponsoredV1: true } })).toBeNull()
+    user.pointMode = 'sponsored'
+    const second = await freezeBalance('root', 5)
+    expect(await rollbackFreeze(second!)).toBe(true)
+    expect(state.balances.get('root')).toMatchObject({ balance: 0, frozenAmount: 0 })
+  })
+
+  it('sponsors unlimited team members only, never legacy managers or fixed members', async () => {
+    const manager = { id: 'mgr', role: 'admin', status: 'active', workspaceOwnerId: null, pointMode: 'unlimited', dailyPointLimit: null }
+    const member = { ...manager, id: 'sub', role: 'writer', pointMode: 'allocated', workspaceOwnerId: 'mgr' }
+    state.users.set('mgr', manager)
+    state.users.set('sub', member)
+    expect(await freezeBalance('mgr', 1)).toBeNull()
+    manager.pointMode = 'sponsored'
+    expect(await freezeBalance('sub', 1)).toBeNull()
+    member.pointMode = 'unlimited'
+    const id = await freezeBalance('sub', 1)
+    expect(id).toBeTruthy()
+    member.pointMode = 'allocated'
+    expect(await increasePendingFreezeAmount(id!, 1)).toBe(false)
+    expect(await rollbackFreeze(id!)).toBe(true)
+    expect(state.balances.get('sub')?.balance).toBe(0)
+  })
+
+  it('platform reclaim is bounded, idempotent and rejects a non-platform actor', async () => {
+    state.users.set('root', { id: 'root', role: 'super_admin', status: 'active', workspaceOwnerId: null, pointMode: 'allocated', dailyPointLimit: null })
+    state.balances.set('root', { id: 'b', userId: 'root', balance: 1, frozenAmount: 4, totalSpent: 0, createdAt: new Date(), updatedAt: new Date() })
+    const input = { points: 80, idempotencyKey: 'adjust' }
+    await expect(adjustPlatformWallet('other', 'root', input)).rejects.toThrow()
+    await adjustPlatformWallet('root', 'root', input)
+    expect((await adjustPlatformWallet('root', 'root', input)).idempotent).toBe(true)
+    await expect(adjustPlatformWallet('root', 'root', { ...input, points: 1 })).rejects.toThrow()
+    await expect(adjustPlatformWallet('root', 'root', { ...input, idempotencyKey: 'more' })).rejects.toThrow()
+    expect(state.balances.get('root')?.balance).toBeCloseTo(0.2)
+    expect(state.balances.get('root')?.frozenAmount).toBe(4)
   })
 
   it('BILL-004: allocateAccountPoints syncs buckets FIFO (earliest expiry first) and reclaim preserves expiresAt without laundering', async () => {

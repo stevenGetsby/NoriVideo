@@ -13,7 +13,7 @@ import { getSpendableBalance } from './ledger'
 export async function requireGenerationCredit(userId: string) {
   const payerId = resolveGenerationPayerId(userId)
   const spendable = await getSpendableBalance(payerId)
-  if (!canStartGeneration(spendable.spendableCny)) {
+  if (!spendable.sponsored && !canStartGeneration(spendable.spendableCny)) {
     const availablePoints = cnyToPoints(spendable.own.balance)
     const message = spendable.isMember && spendable.pointMode === 'unlimited'
       ? '管理账号积分不足，暂时无法生成，请联系管理账号充值'

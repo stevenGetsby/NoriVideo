@@ -7,6 +7,7 @@ import { normalizeAccountRole, isSubaccountRole } from '@/lib/account/permission
 import { isDirectSubaccountOf, managedAccountSelect, serializeManagedAccount } from '@/lib/account/management'
 import {
   CreditLedgerError,
+  adjustPlatformWallet,
   allocateAccountPoints,
   reclaimAccountPoints,
   rechargeAccountPoints,
@@ -162,6 +163,17 @@ export const POST = apiHandler(async (
   const canManageTeam = canAccessTeamWorkspaceManagement(authResult.session.user)
   const { userId } = await context.params
   const body = await request.json().catch(() => ({})) as Record<string, unknown>
+  if (body.operation === 'setFunding') {
+    if (operatorRole !== 'super_admin' || typeof body.sponsored !== 'boolean') return forbidden('仅平台管理员可更改积分模式。')
+    try {
+      const result = await adjustPlatformWallet(operatorId, userId, { sponsored: body.sponsored })
+      logInfo('[AccountCredits] 调整管理账号积分模式', { operatorId, userId, sponsored: body.sponsored })
+      return NextResponse.json({ success: true, result })
+    } catch (error) {
+      if (error instanceof CreditLedgerError) return forbidden(error.message)
+      throw error
+    }
+  }
   const operation = readOperation(body.operation)
   const points = readPoints(body.points, operation)
   const note = readOptionalText(body.note, 200)
@@ -176,8 +188,13 @@ export const POST = apiHandler(async (
   const targetRole = normalizeAccountRole(target.role)
 
   try {
-    const result = operation === 'recharge'
+    const result = operation === 'reclaim' && operatorRole === 'super_admin'
+      ? adjustPlatformWallet(operatorId, target.id, { points, idempotencyKey, note })
+      : operation === 'recharge'
       ? (() => {
+          if (operatorRole === 'super_admin' && targetRole === 'super_admin' && operatorId === target.id) {
+            return rechargeAccountPoints(target.id, points, { operatorId, idempotencyKey, note })
+          }
           if (
             operatorRole !== 'super_admin'
             || targetRole !== 'admin'

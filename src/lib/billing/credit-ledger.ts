@@ -5,6 +5,8 @@ import { prisma } from '@/lib/prisma'
 import { cnyToPoints, pointsToCny } from './credit-policy'
 import { toMoneyNumber } from './money'
 import {
+  allocateBucketsForFreezeInTx,
+  settleBucketAllocationsInTx,
   expireUserDueBucketsInTx,
   hasBucketDelegate,
   syncBucketsForTransferInTx,
@@ -503,6 +505,39 @@ export async function allocateAccountPointsBulk(input: {
     }
   }
   return await execute(0)
+}
+
+// Platform grants are issued without a source wallet. Retire them symmetrically.
+export async function adjustPlatformWallet(operatorId: string, userId: string, change:
+  | { sponsored: boolean }
+  | { points: number; idempotencyKey: string; note?: string | null }) {
+  return prisma.$transaction(async tx => {
+    await lockAccounts(tx, [operatorId, userId])
+    const operator = await tx.user.findFirst({ where: { id: operatorId, role: 'super_admin', status: 'active' }, select: { id: true } })
+    const account = operatorId === userId ? operator : await tx.user.findFirst({
+      where: { id: userId, parentAccountId: operatorId, role: 'admin', accountLayer: 'team_admin', billingOrigin: 'b2b_managed', status: { not: 'deleted' } }, select: { id: true },
+    })
+    if (!operator || !account) throw new CreditLedgerError('ACCOUNT_NOT_FOUND', '只能管理本人或直属企业管理账号。')
+    if ('sponsored' in change) {
+      await tx.user.update({ where: { id: userId }, data: { pointMode: change.sponsored ? 'sponsored' : 'allocated' } })
+      return { sponsored: change.sponsored, amountCny: 0, idempotent: false }
+    }
+    const points = readPositiveReclaimPoints(change.points)
+    const amountCny = pointsToCny(points)
+    const where = { userId, type: 'platform_reclaim', idempotencyKey: change.idempotencyKey }
+    const previous = await tx.balanceTransaction.findFirst({ where, select: { amount: true } })
+    if (previous) assertIdempotentAmount(previous.amount, amountCny)
+    else {
+      if (hasBucketDelegate(tx)) await expireUserDueBucketsInTx(tx, userId)
+      const result = await tx.userBalance.updateMany({ where: { userId, balance: { gte: toAmountDecimal(amountCny) } }, data: { balance: { decrement: amountCny } } })
+      if (!result.count) throw new CreditLedgerError('INSUFFICIENT_POINTS', '可用积分不足，冻结积分不能收回。')
+      const allocations = await allocateBucketsForFreezeInTx(tx, userId, amountCny)
+      if (allocations?.length) await settleBucketAllocationsInTx(tx, userId, allocations, amountCny, amountCny)
+    }
+    const { balance } = await tx.userBalance.findUniqueOrThrow({ where: { userId } })
+    if (!previous) await tx.balanceTransaction.create({ data: { ...where, amount: -amountCny, balanceAfter: balance, operatorId, description: change.note || '平台收回固定积分' } })
+    return { amountCny, target: snapshot(userId, balance), idempotent: !!previous }
+  })
 }
 
 export async function reclaimAccountPoints(

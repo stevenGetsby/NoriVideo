@@ -121,9 +121,9 @@ export const PATCH = apiHandler(async (
 
   const target = await prisma.user.findUnique({
     where: { id: userId },
-    select: { id: true, role: true, parentAccountId: true, status: true },
+    select: { id: true, role: true, accountLayer: true, parentAccountId: true, status: true },
   })
-  if (!target || target.role !== 'admin' || target.parentAccountId !== null) {
+  if (!target || (target.role !== 'admin' && !(target.role === 'personal' && target.accountLayer === 'personal_user')) || target.parentAccountId !== null || target.status === 'deleted') {
     throw new ApiError('NOT_FOUND', { message: '个人用户不存在或非 C2C 自助账号。' })
   }
 

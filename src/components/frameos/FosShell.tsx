@@ -141,7 +141,8 @@ export function FosTitlebar({ title }: { title?: string }) {
   )
 }
 
-function BalancePill({ points, dailyUsage, isMember, pointMode, creditAvailable }: {
+function BalancePill({ sponsored, points, dailyUsage, isMember, pointMode, creditAvailable }: {
+  sponsored?: boolean
   points: number
   dailyUsage: DailyBalanceUsage | null
   isMember: boolean
@@ -188,10 +189,10 @@ function BalancePill({ points, dailyUsage, isMember, pointMode, creditAvailable 
 
   return (
     <div ref={rootRef} className="relative">
-      <button type="button" className="fos-credits" aria-label={`${unlimitedMember ? '我的积分（无限）' : '我的积分'} ${display(points)}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+      <button type="button" className="fos-credits" aria-label={`${unlimitedMember ? '我的积分（无限）' : '我的积分'} ${sponsored ? '无限' : display(points)}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
         <span className="fos-cr-badge blue"><Bolt /></span>
         <span className="fos-cr-label">{unlimitedMember ? '我的积分（无限）' : '我的积分'}</span>
-        <span className={short ? 'text-[var(--fos-danger-text)]' : ''}>{display(points)}</span>
+        <span className={short ? 'text-[var(--fos-danger-text)]' : ''}>{sponsored ? '无限' : display(points)}</span>
       </button>
       {open ? (
         <div className="fos-balance-pop" role="menu">
@@ -199,8 +200,8 @@ function BalancePill({ points, dailyUsage, isMember, pointMode, creditAvailable 
           <div className="fos-bp-cards is-single">
             <div className="fos-bp-card">
               <div className="fos-bp-card-label">可用积分</div>
-              <div className={`fos-bp-card-value${short ? ' text-[var(--fos-danger-text)]' : ''}`}>{display(points)}</div>
-              <div className="fos-bp-card-desc">¥1 = 100 积分 · {isMember
+              <div className={`fos-bp-card-value${short ? ' text-[var(--fos-danger-text)]' : ''}`}>{sponsored ? '无限' : display(points)}</div>
+              <div className="fos-bp-card-desc">¥1 = 100 积分 · {sponsored ? '平台承担生成费用，每日额度仍有效' : isMember
                 ? unlimitedMember
                   ? '无限积分：自己的积分不够时，自动从管理账号补足'
                   : '积分由管理账号分配，不足时请联系管理账号'
@@ -281,7 +282,7 @@ function WorkspaceNavHeader({ collapsed, onToggle, projectNavigation }: {
 
 export function FosHeader({ canvasMode = false, navigation, studio = false }: { canvasMode?: boolean; navigation?: ReactNode; studio?: boolean }) {
   const { data: session } = useSession()
-  const { points, dailyUsage, isMember, pointMode, creditAvailable, inviteIssuerEnabled } = useAccountBalance()
+  const { sponsored, points, dailyUsage, isMember, pointMode, creditAvailable, inviteIssuerEnabled } = useAccountBalance()
   const [screencastCleanMode, setScreencastCleanMode] = useScreencastCleanMode()
   const role = session?.user?.role
   const actionsRef = useRef<HTMLDivElement>(null)
@@ -357,6 +358,7 @@ export function FosHeader({ canvasMode = false, navigation, studio = false }: { 
         ) : null}
         {studio && <StudioSearchTrigger canvas={canvasMode} />}
         <BalancePill
+          sponsored={sponsored}
           points={points}
           dailyUsage={dailyUsage}
           isMember={isMember}

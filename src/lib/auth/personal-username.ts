@@ -1,3 +1,4 @@
+export const generatedUsername = /^创作者[_-]?(?:[0-9a-f]{4}(?:[0-9a-f]{2}){0,2}|\d+)$/i
 export const PERSONAL_USERNAME_MIN_LENGTH = 2
 export const PERSONAL_USERNAME_MAX_LENGTH = 64
 
