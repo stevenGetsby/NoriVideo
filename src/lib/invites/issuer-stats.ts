@@ -1103,7 +1103,7 @@ export async function listIssuerInviteCodes(params: {
         ? legacyUnusedItems.filter((item) => item.status === 'active')
         : invitedItems
 
-  if (params.batchId) filteredItems = invitedItems.filter(selected)
+  if (params.batchId) filteredItems = filteredItems.filter(selected)
   if (accessStatusFilter && accessStatusFilter !== 'all') {
     filteredItems = filteredItems.filter((item) => {
       const st = item.account?.accessStatus

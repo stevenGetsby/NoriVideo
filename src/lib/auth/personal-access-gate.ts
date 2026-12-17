@@ -1300,13 +1300,20 @@ export async function ensureFixedInviteCodeForIssuer(input: {
 async function recordInviteBatch(tx: Prisma.TransactionClient, code: {
   id: string; label: string | null; expiresAt: Date | null; trialDurationHours: number | null
 }, force = false) {
+  const inviteBatch = (tx as unknown as {
+    inviteBatch?: {
+      findFirst?: (args: unknown) => Promise<{ id: number; label: string | null; expiresAt: Date | null; trialDurationHours: number | null } | null>
+      create?: (args: unknown) => Promise<{ id: number }>
+    }
+  }).inviteBatch
+  if (typeof inviteBatch?.findFirst !== 'function' || typeof inviteBatch?.create !== 'function') return null
   const {id: codeId, label, expiresAt, trialDurationHours} = code
   if (!force) {
-    const last = await tx.inviteBatch.findFirst({where: {codeId}, orderBy: {id: 'desc'}})
+    const last = await inviteBatch.findFirst({where: {codeId}, orderBy: {id: 'desc'}})
     if (last && last.label === label && last.expiresAt?.getTime() === expiresAt?.getTime()
       && last.trialDurationHours === trialDurationHours) return last.id
   }
-  return (await tx.inviteBatch.create({data: {codeId, label, expiresAt, trialDurationHours}})).id
+  return (await inviteBatch.create({data: {codeId, label, expiresAt, trialDurationHours}})).id
 }
 
 export async function updateIssuerFixedInviteCode(input: {
@@ -1376,16 +1383,24 @@ export async function updateIssuerFixedInviteCode(input: {
       throw new ApiError('NOT_FOUND', { message: '固定邀请码不存在或无权操作。' })
     }
 
+    const fixedExpiresMs = fixed.expiresAt ? Date.parse(fixed.expiresAt) : null
+    const expiresChanged =
+      nextExpiresAt !== undefined && (nextExpiresAt ? nextExpiresAt.getTime() : null) !== fixedExpiresMs
+    const trialChanged =
+      nextTrialDurationHours !== undefined && nextTrialDurationHours !== (fixed.trialDurationHours ?? null)
+    const statusChanged = input.status !== undefined && input.status !== fixed.status
+    const labelChanged = nextLabel !== undefined && nextLabel !== (fixed.label ?? null)
+
     const updateData: {
       expiresAt?: Date | null
       trialDurationHours?: number | null
       status?: string
       label?: string | null
     } = {}
-    if (nextExpiresAt !== undefined) updateData.expiresAt = nextExpiresAt
-    if (nextTrialDurationHours !== undefined) updateData.trialDurationHours = nextTrialDurationHours
-    if (input.status !== undefined) updateData.status = input.status
-    if (nextLabel !== undefined) updateData.label = nextLabel
+    if (expiresChanged) updateData.expiresAt = nextExpiresAt
+    if (trialChanged) updateData.trialDurationHours = nextTrialDurationHours
+    if (statusChanged) updateData.status = input.status
+    if (labelChanged) updateData.label = nextLabel
 
     if (Object.keys(updateData).length === 0) {
       return fixed
@@ -1395,7 +1410,7 @@ export async function updateIssuerFixedInviteCode(input: {
       where: { id: fixed.id },
       data: updateData,
     })
-    if (nextExpiresAt !== undefined || nextTrialDurationHours !== undefined || nextLabel !== undefined) {
+    if (expiresChanged || trialChanged || labelChanged) {
       await recordInviteBatch(tx, updated, true)
     }
     return formatFixedInviteCode(updated)
