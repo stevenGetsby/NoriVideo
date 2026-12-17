@@ -1,6 +1,6 @@
 import { getProviderConfig } from '@/lib/api-config'
 import type { PollResult } from '@/lib/async-poll'
-import { sanitizePublicError } from '@/lib/errors/sanitize-public-error'
+import { providerFailure } from '@/lib/errors/provider-failure'
 import { pickVideoResultMetadata } from '@/lib/video-result'
 import { asRecord, readFiniteNumber, readString, requestHuimengi } from './client'
 import { decodeHuimengiExternalToken, type HuimengiAsyncType } from './external-id'
@@ -40,7 +40,7 @@ export async function queryHuimengiTaskStatus(input: {
     if (status === 'failed' || status === 'cancelled' || status === 'canceled' || status === 'expired') {
       return {
         status: 'failed',
-        error: sanitizePublicError(readString(record.error_message) || `HuiMeng task ${status || 'failed'}`),
+        error: providerFailure(record, `HuiMeng task ${status || 'failed'}`),
       }
     }
     if (status !== 'completed' && status !== 'succeeded') return { status: 'pending' }

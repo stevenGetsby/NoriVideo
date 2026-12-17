@@ -119,6 +119,14 @@ describe('Team Invite Codes (T-prefix, zero distribution coupling, seat locking)
     db.idSeq = 1
   })
 
+  it('issues a school invite for 150 students without enabling manager top-ups', async () => {
+    db.users.set('school', { id: 'school', role: 'admin', accountLayer: 'team_admin', billingOrigin: 'b2b_managed', status: 'active' })
+    db.teamProfiles.set('school', { userId: 'school', mode: 'team', seatLimit: 151, teamSeatsFrozen: false })
+    const params = { workspaceOwnerId: 'school', createdByUserId: 'school', maxUses: 150, defaultPointMode: 'allocated' }
+    expect(await createTeamInviteCode(params)).toMatchObject({ maxUses: 150, defaultPointMode: 'allocated' })
+    await expect(createTeamInviteCode({ ...params, maxUses: 201 })).rejects.toMatchObject({ code: 'INVALID_PARAMS' })
+  })
+
   it('keeps team invite domain physically isolated from src/lib/distribution/*', () => {
     const src = fs.readFileSync(path.join(process.cwd(), 'src/lib/team/invite-codes.ts'), 'utf8')
     expect(src).not.toMatch(/from\s+['"]@\/lib\/distribution/)

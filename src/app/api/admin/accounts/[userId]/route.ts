@@ -1,3 +1,4 @@
+import { readTeamPolicy, updateTeamPolicy } from '@/lib/account/team-policy'
 import { Prisma } from '@prisma/client'
 import bcrypt from 'bcryptjs'
 import { NextRequest, NextResponse } from 'next/server'
@@ -101,6 +102,8 @@ export const PATCH = apiHandler(async (
   }
 
   const body = await request.json().catch(() => ({})) as Record<string, unknown>
+  const policy = readTeamPolicy(body)
+  if (policy && operatorRole !== 'super_admin') return forbidden('仅平台管理员可设置团队信息。')
   const username = readUsername(body.username ?? body.name)
   const password = readPassword(body.password)
   const projectLeader = body.projectLeader === undefined ? undefined : body.projectLeader === true
@@ -140,7 +143,7 @@ export const PATCH = apiHandler(async (
     && projectLeader === undefined
     && status === undefined
     && !dailyPointLimitProvided
-    && !pointModeProvided
+    && !pointModeProvided && !policy
   ) {
     throw new ApiError('INVALID_PARAMS', { message: '没有可更新的账号字段。' })
   }
@@ -148,6 +151,7 @@ export const PATCH = apiHandler(async (
   const passwordHash = password ? await bcrypt.hash(password, 12) : undefined
   try {
     const account = await prisma.$transaction(async (tx) => {
+      if (policy) await updateTeamPolicy(tx, current.id, operatorId, policy)
       await tx.user.update({
         where: { id: current.id },
         data: {
@@ -168,6 +172,8 @@ export const PATCH = apiHandler(async (
     logInfo('[AccountAdmin] 账号已更新', {
       operatorUserId: operatorId,
       targetUserId: account.id,
+      changedTeamRemark: policy?.remark !== undefined,
+      memberLimit: policy?.seatLimit !== undefined ? policy.seatLimit - 1 : undefined,
       changedUsername: username !== undefined,
       changedProjectLeader: projectLeader !== undefined,
       changedStatus: status !== undefined,

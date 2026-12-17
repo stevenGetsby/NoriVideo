@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { TEAM_BATCH_LIMIT } from '@/lib/account/team-limits'
 import { useLocale } from 'next-intl'
 import { ViewportDialogLayer } from '@/components/frameos/ViewportDialogLayer'
 import '@/components/frameos/team-accounts.css'
@@ -163,8 +164,8 @@ export function TeamInviteCodesModal({ onClose }: { onClose: () => void }) {
               <input type="text" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={64} className="fos-input w-full py-1.5 text-[12px]" />
             </label>
             <label className="space-y-1 text-[12px]">
-              <span className="text-[var(--fos-text-2)]">可用人数</span>
-              <input type="number" min={1} max={50} value={maxUses} onChange={(e) => setMaxUses(e.target.value)} className="fos-input w-full py-1.5 text-[12px]" />
+              <span className="text-[var(--fos-text-2)]">可用人数（最多 {TEAM_BATCH_LIMIT}）</span>
+              <input type="number" required min={1} max={TEAM_BATCH_LIMIT} value={maxUses} onChange={(e) => setMaxUses(e.target.value)} className="fos-input w-full py-1.5 text-[12px]" />
             </label>
             <label className="space-y-1 text-[12px]">
               <span className="text-[var(--fos-text-2)]">有效天数</span>
@@ -180,6 +181,7 @@ export function TeamInviteCodesModal({ onClose }: { onClose: () => void }) {
                 <AppIcon name="plus" className="h-3.5 w-3.5" />{creating ? '生成中…' : '生成团队邀请码'}
               </button>
             </div>
+            <p className="text-[12px] text-[var(--fos-text-2)] sm:col-span-4">{defaultPointMode === 'allocated' ? '成员仅能使用自己的积分。加入后，在团队管理中全选成员并批量分配。' : '成员余额不足时会自动使用管理员积分。学校按人限额时，请选择「分配积分」。'} 邀请人数仍受剩余席位限制。</p>
           </form>
 
           <div className="space-y-2">

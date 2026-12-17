@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
+import { logWarn } from '@/lib/logging/core'
 import { getServiceLlmConfig, resolveEffectiveServiceConfigPath } from '@/lib/service-config'
 import { mergeQuotes, type Report } from './quotes'
 
@@ -81,5 +82,5 @@ export async function syncBop(force = false) {
   }
 }
 export function refreshBop() {
-  void syncBop().catch(() => console.warn('[pricing] BOPBOP 同步未完成，请检查同步状态'))
+  void syncBop().catch(() => logWarn('[pricing] BOPBOP 同步未完成，请检查同步状态'))
 }

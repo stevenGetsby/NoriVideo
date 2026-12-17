@@ -68,7 +68,15 @@ export async function bindCanvasToolboxTaskToNode(input: {
   ) return false
 
   const data = record(node.data)
-  const generation = record(data.generation)
+  const generation = { ...record(data.generation) }
+  if ((input.type === 'image' || input.type === 'video') && !Object.hasOwn(input.options, 'resolution')) {
+    delete generation.resolution
+  }
+  if (input.type === 'video') {
+    for (const optionalVideoField of ['fps', 'superresolveTarget', 'omniReferenceTaskType', 'generateAudio'] as const) {
+      if (!Object.hasOwn(input.options, optionalVideoField)) delete generation[optionalVideoField]
+    }
+  }
   const existingHistory = history(data.history)
   const historyId = `asset:${input.assetId}`
   const nextHistory = [
@@ -156,6 +164,14 @@ export async function projectCanvasToolboxSubmissionFailure(input: {
   const data = record(node.data)
   const generation = { ...record(data.generation) }
   delete generation.taskId
+  if ((input.type === 'image' || input.type === 'video') && !Object.hasOwn(input.options, 'resolution')) {
+    delete generation.resolution
+  }
+  if (input.type === 'video') {
+    for (const optionalVideoField of ['fps', 'superresolveTarget', 'omniReferenceTaskType', 'generateAudio'] as const) {
+      if (!Object.hasOwn(input.options, optionalVideoField)) delete generation[optionalVideoField]
+    }
+  }
   const historyId = `asset:${input.assetId}`
   const nextHistory = [
     {

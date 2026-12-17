@@ -1,3 +1,4 @@
+import { providerFailure } from '@/lib/errors/provider-failure'
 import { getProviderConfig } from '@/lib/api-config'
 import type { PollResult } from '@/lib/async-poll'
 import { pickVideoResultMetadata } from '@/lib/video-result'
@@ -83,8 +84,7 @@ export async function queryKuaiziTaskStatus(input: {
       if (!record) throw new Error('KUAIZI_SEEDANCE_STATUS_RESPONSE_INVALID')
       const status = readString(record.status).toLowerCase()
       if (status === 'failed' || status === 'cancelled' || status === 'canceled' || status === 'expired') {
-        const error = asRecord(record.error)
-        return { status: 'failed', error: readString(error?.message) || readString(record.message) || `Kuaizi Seedance task ${status}` }
+        return { status: 'failed', error: providerFailure(record, `Kuaizi Seedance task ${status}`) }
       }
       if (status !== 'succeeded' && status !== 'completed') return { status: 'pending' }
       const url = mediaUrlFromSeedanceContent(record.content)
@@ -123,7 +123,7 @@ export async function queryKuaiziTaskStatus(input: {
     if (!record) throw new Error('KUAIZI_STATUS_RESPONSE_INVALID')
     const status = readString(record.status).toLowerCase()
     if (status === 'failed' || status === 'cancelled' || status === 'canceled' || status === 'expired') {
-      return { status: 'failed', error: readString(record.error) || readString(record.message) || 'Kuaizi task failed' }
+      return { status: 'failed', error: providerFailure(record, 'Kuaizi task failed') }
     }
     if (status !== 'succeeded' && status !== 'completed' && status !== 'success') {
       return { status: 'pending' }

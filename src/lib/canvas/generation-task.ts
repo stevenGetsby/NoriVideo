@@ -6,6 +6,8 @@ import { prisma } from '@/lib/prisma'
 import { TASK_STATUS, TASK_TYPE } from '@/lib/task/types'
 import { normalizeCanvasImageGenerationOptions } from '@/lib/canvas/generator-options'
 import { normalizeCanvasGlobalStylePrompt } from '@/lib/canvas/global-style-prompt'
+import { checkImagePreset, OPENLUX_IMAGE_SIZES } from '@/lib/providers/openlux/image-sizes'
+import { getCapabilityOptionFields, resolveBuiltinCapabilitiesByModelKey } from '@/lib/model-capabilities/lookup'
 
 export const CANVAS_GENERATION_TASK_TYPES = [
   TASK_TYPE.CANVAS_TEXT_GENERATION,
@@ -22,6 +24,7 @@ export type CanvasStoryboardImageRequest = {
   referenceMaterialIds: string[]
   inputMode: 'text' | 'image'
   aspectRatio: string
+  size?: string
   resolution: string
   quality: 'low' | 'medium' | 'high'
 }
@@ -153,9 +156,28 @@ export function parseCanvasGenerationTaskPayload(
   const imageRequest = record(payload.imageRequest)
   const modelKey = text(imageRequest?.modelKey, 240)
   if (!analysisModel || !modelKey) return null
+  const imageCapabilities = resolveBuiltinCapabilitiesByModelKey('image', modelKey)
+  const imageCapabilityFields = getCapabilityOptionFields('image', imageCapabilities)
+  const allowedResolutions = imageRequest?.resolution === ''
+    ? []
+    : imageCapabilities?.image
+      ? (Array.isArray(imageCapabilityFields.resolution)
+          ? imageCapabilityFields.resolution.filter((item): item is string => typeof item === 'string')
+          : [])
+      : undefined
+  const allowedAspectRatios = Array.isArray(imageCapabilityFields.aspectRatio)
+    ? imageCapabilityFields.aspectRatio.filter((item): item is string => typeof item === 'string')
+    : undefined
   let imageOptions: ReturnType<typeof normalizeCanvasImageGenerationOptions>
   try {
-    imageOptions = normalizeCanvasImageGenerationOptions(imageRequest)
+    imageOptions = normalizeCanvasImageGenerationOptions(imageRequest, {
+      modelKey,
+      ...(allowedAspectRatios?.length ? { allowedAspectRatios } : {}),
+      ...(imageRequest?.size && imageRequest.resolution === '' ? { allowedAspectRatios: Object.keys(OPENLUX_IMAGE_SIZES) } : {}),
+      ...(allowedResolutions !== undefined ? { allowedResolutions } : {}),
+    })
+    // Stored public model aliases do not necessarily expose the runtime provider.
+    if (imageRequest?.size && imageRequest.resolution === '') imageOptions.size = checkImagePreset(imageOptions.aspectRatio, imageRequest.size)
   } catch {
     return null
   }
@@ -177,7 +199,8 @@ export function parseCanvasGenerationTaskPayload(
       referenceMaterialIds: stringArray(imageRequest?.referenceMaterialIds),
       inputMode: imageRequest?.inputMode === 'image' ? 'image' : 'text',
       aspectRatio: imageOptions.aspectRatio,
-      resolution: imageOptions.resolution,
+      ...(imageOptions.size ? { size: imageOptions.size } : {}),
+      resolution: imageOptions.resolution || '',
       quality: imageOptions.quality,
     },
     maxInputTokens: integer(payload.maxInputTokens, 8_000, 1, 60_000),
@@ -250,7 +273,10 @@ export async function bindCanvasGenerationTaskToNode(params: {
 
   const current = record(node.data) || {}
   const currentGeneration = record(current.generation) || {}
-  if (params.payload.kind === 'storyboard_plan') delete currentGeneration.assetId
+  if (params.payload.kind === 'storyboard_plan') {
+    delete currentGeneration.assetId
+    if (!params.payload.imageRequest.resolution) delete currentGeneration.resolution
+  }
   const generation = params.payload.kind === 'text'
     ? {
         ...currentGeneration,
@@ -264,7 +290,8 @@ export async function bindCanvasGenerationTaskToNode(params: {
         referenceNodeIds: params.payload.imageRequest.referenceNodeIds,
         inputMode: params.payload.imageRequest.inputMode,
         aspectRatio: params.payload.imageRequest.aspectRatio,
-        resolution: params.payload.imageRequest.resolution,
+        size: params.payload.imageRequest.size,
+        ...(params.payload.imageRequest.resolution ? { resolution: params.payload.imageRequest.resolution } : {}),
         quality: params.payload.imageRequest.quality,
         count: params.payload.count,
         taskId: params.taskId,

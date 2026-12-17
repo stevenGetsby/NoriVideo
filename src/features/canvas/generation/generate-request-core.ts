@@ -1,4 +1,4 @@
-import type { CanvasImageQuality } from '@/lib/canvas/generator-options'
+import { isOpenLuxImageModelKey, type CanvasImageQuality } from '@/lib/canvas/generator-options'
 import { readMediaDurationSeconds, type CanvasGenerationInputSchema, type CanvasReferenceMediaSummary } from '@/lib/canvas/generation-input-schema'
 import type { CanvasGenerationReferenceRole } from '@/lib/canvas/generation-reference-contract'
 import type { CanvasFlowNode } from '../editor-types'
@@ -8,6 +8,7 @@ export type CanvasGenerationModelOption = {
   name: string
   provider: string
   tier?: 'mini' | 'fast' | 'standard' | 'pro'
+  imageSizeOptions?: { sizes: Readonly<Record<string, readonly string[]>>; limited: boolean }
   options: Record<string, Array<string | number | boolean>>
   firstLastFrame?: boolean
   mediaRules?: import('@/lib/canvas/media-rules').MediaRules
@@ -73,6 +74,7 @@ export type CanvasGenerateRequest = {
   referenceMentionNames?: Record<string, string[]>
   inputMode: 'text' | 'image' | 'firstlastframe'
   aspectRatio: string
+  size?: string
   resolution: string
   quality: CanvasImageQuality
   duration: number
@@ -119,6 +121,9 @@ export function canvasProviderResolution(type: CanvasGenerateRequest['type'], re
 }
 
 export function usesCanvasProviderDefaultResolution(type: CanvasGenerateRequest['type'], model?: CanvasGenerationModelOption) {
+  if (type !== 'image' && type !== 'video') return false
+  if (Array.isArray(model?.options?.resolution) && model.options.resolution.length === 0) return true
+  if (type === 'image' && isOpenLuxImageModelKey(model?.runtimeModelKey || model?.modelKey)) return true
   return type === 'video' && model?.runtimeModelKey?.split(':')[0] === 'tgg' && modelOptions(model, 'resolution').length === 0
 }
 
@@ -205,7 +210,7 @@ export function buildQuoteParams(input: QuoteInput, referenceNodes: CanvasFlowNo
   const params = new URLSearchParams({ type, model: modelKey })
   if (type === 'image') {
     params.set('count', String(storyboard ? normalizeStoryboardCount(count) : count))
-    params.set('resolution', resolution)
+    if (resolution) params.set('resolution', resolution)
     params.set('quality', quality)
   } else if (type === 'video') {
     if (resolution) params.set('resolution', resolution)

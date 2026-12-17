@@ -1,76 +1,62 @@
-/* ============================================================================
- * Team Management · Subaccounts Table & Sticky Action Column
- * Uses FrameOS semantic tokens (--fos-*) for clean contrast, opaque sticky
- * surfaces across row hover states, and zero vertical shadow bleed in both
- * Day (Paper v2) and Dark Studio themes.
- * ============================================================================ */
-
-.fos-accounts-table {
-  --fos-accounts-head-bg: var(--fos-bg-2);
-  --fos-accounts-row-bg: var(--fos-bg-2);
-  --fos-accounts-sticky-shadow: -8px 0 14px -8px rgba(0, 0, 0, 0.45);
+.fos-accounts-table { container-type: inline-size; }
+.fos-accounts-card { box-shadow: var(--fos-shadow-card); }
+.fos-accounts-table .member-grid {
+  display: grid;
+  grid-template-columns: 16px minmax(0,1.45fr) 1fr .9fr 1.15fr 204px;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fos-text-2);
+  overflow-wrap: anywhere;
 }
-
-html[data-nori-theme="light"] :is(.fos-app, .fos-viewport-theme):not(.nori-force-dark) .fos-accounts-card {
-  border-color: var(--fos-border-soft);
-  box-shadow: var(--fos-shadow-card);
+.member-grid > * { min-width: 0; }
+.member-grid strong { color: var(--fos-text-1); font-weight: 600; }
+.member-grid > div > small, .member-grid strong + small {
+  display: block;
+  margin-top: 2px;
+  color: var(--fos-text-3);
+  font-size: 11px;
 }
-
-html[data-nori-theme="light"] :is(.fos-app, .fos-viewport-theme):not(.nori-force-dark) .fos-accounts-table {
-  --fos-accounts-head-bg: var(--fos-bg-4);
-  --fos-accounts-row-bg: var(--fos-bg-2);
-  --fos-accounts-sticky-shadow: -8px 0 12px -8px rgba(23, 24, 28, 0.08);
+.fos-accounts-table .fos-accounts-head {
+  background: var(--fos-fill-soft);
+  color: var(--fos-text-3);
+  font-size: 12px;
 }
-
-.fos-accounts-head {
-  background-color: var(--fos-accounts-head-bg);
+.fos-accounts-row { border-top: 1px solid var(--fos-border-soft); }
+.fos-accounts-row:hover { background: var(--fos-fill-soft); }
+.fos-accounts-row:has(> input:checked) { background: var(--fos-primary-soft); }
+.member-actions { display: flex; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+.member-actions button[aria-expanded=true] { color: var(--fos-primary-text); background: var(--fos-primary-soft); }
+.member-detail {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  border-top: 1px solid var(--fos-border-soft);
+  padding-top: 12px;
+  font-size: 12px;
 }
-
-.fos-accounts-row {
-  background-color: var(--fos-accounts-row-bg);
-  transition: background-color 0.15s var(--fos-ease);
+@container (max-width: 810px) {
+  .fos-accounts-table .member-grid { grid-template-columns: 18px 1fr 1fr 1fr; padding: 12px; gap: 10px; }
+  .member-grid > :nth-child(2) { grid-column: 2 / -1; }
+  .fos-accounts-head > :nth-child(n+3) { display: none; }
+  .member-grid > [data-label]:first-of-type { grid-column: 2; }
+  .member-grid > :nth-child(3) { grid-column: 2; }
+  .member-grid [data-label]::before { content: attr(data-label); display: block; color: var(--fos-text-3); font-size: 11px; margin-bottom: 4px; }
+  .member-grid [data-label] { align-self: start; }
+  .member-actions { grid-column: 1 / -1; }
 }
-
-.fos-accounts-row:hover {
-  --fos-accounts-row-bg: var(--fos-bg-3);
-}
-
-html[data-nori-theme="light"] :is(.fos-app, .fos-viewport-theme):not(.nori-force-dark) .fos-accounts-row:hover {
-  --fos-accounts-row-bg: var(--fos-bg-4);
-}
-
-html[data-nori-theme="light"] :is(.fos-app, .fos-viewport-theme):not(.nori-force-dark) .fos-accounts-row:hover .fos-btn-ghost:hover:not(:disabled) {
-  background: var(--fos-bg-5);
-}
-
-.fos-accounts-sticky-col {
-  background-color: var(--fos-accounts-row-bg);
-  border-left: 1px solid var(--fos-border-mid);
-  box-shadow: var(--fos-accounts-sticky-shadow);
-  clip-path: inset(0 0 0 -18px);
-  transition: background-color 0.15s var(--fos-ease);
-}
-
-.fos-accounts-sticky-col.is-head {
-  background-color: var(--fos-accounts-head-bg);
-}
-
+.fos-accounts-toolbar { max-width: 100%; }
+.fos-accounts-search { width: 240px; max-width: 100%; }
+.fos-accounts-search input::-webkit-search-cancel-button,
+.fos-accounts-search input::-webkit-search-decoration { -webkit-appearance: none; appearance: none; }
 html[data-nori-theme="light"] :is(.fos-app, .fos-viewport-theme):not(.nori-force-dark) .fos-accounts-dialog.fos-dialog {
   border-color: var(--fos-border-soft);
   box-shadow: var(--fos-shadow-pop);
 }
-
-.fos-accounts-search {
-  width: 240px;
-  max-width: 100%;
-}
-
-.fos-accounts-search input::-webkit-search-cancel-button,
-.fos-accounts-search input::-webkit-search-decoration {
-  -webkit-appearance: none;
-  appearance: none;
-}
-
 html[data-nori-theme="light"] :is(.fos-app, .fos-viewport-theme):not(.nori-force-dark) .fos-activity-drawer {
   box-shadow: var(--fos-shadow-pop);
 }

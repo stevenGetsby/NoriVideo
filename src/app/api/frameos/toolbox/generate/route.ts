@@ -60,6 +60,8 @@ import {
 } from '@/lib/canvas/panorama-contract'
 import { prepareCanvasToolboxImageOutputs } from '@/lib/canvas/toolbox-output-nodes'
 import { frameosAssetAliasesFromMetadata, isFrameosAssetCategory, normalizeFrameosAssetCategory } from '@/lib/frameos/material-category'
+import { checkImagePreset } from '@/lib/providers/openlux/image-sizes'
+import { isOpenLuxImageModelKey } from '@/lib/canvas/generator-options'
 import { canvasMaterialWhere } from '@/lib/frameos/canvas-material-scope'
 import { requireCanvasInProject } from '@/lib/canvas/access'
 import { characterVoiceMaterialId } from '@/lib/frameos/character-voice-reference'
@@ -695,7 +697,7 @@ async function executeToolboxGeneration(
   modelKey = viewerAccess.modelKey
   const selection = await resolveModelSelection(session.user.id, modelKey, type, viewer)
   const actualModelKey = selection.modelKey
-  const capabilities = resolveBuiltinCapabilitiesByModelKey(type, actualModelKey)
+  const capabilities = resolveBuiltinCapabilitiesByModelKey(type, actualModelKey, viewer)
   const videoSurfaceFlags = type === 'video' ? resolveVideoModelSurfaceFlags(actualModelKey) : null
   const videoReferenceSyntax = type === 'video' ? resolveVideoReferenceSyntax(actualModelKey) : null
   const isBopbopTarget = isBopbopModelKey(actualModelKey)
@@ -789,7 +791,7 @@ async function executeToolboxGeneration(
       return [`第 ${i + 1} 项${title ? `「${title}」` : ''}`]
     })
     throw new ApiError('INVALID_PARAMS', {
-      message: `画布引用不可用：${unavailable.join('、')}。请在「管理引用」中暂停或移除这些引用，再从本人个人库或当前项目共享素材中选择。其他项目或公共库的素材需先由有权限的用户共享到当前项目。`,
+      message: `画布引用不可用：${unavailable.join('、')}。如果是其他成员的个人素材，请让本人在素材库共享到当前项目，再重新选择。请在「管理引用」中暂停或移除不可用的引用，或换成本人个人库或当前项目共享素材。`,
     })
   }
 
@@ -810,11 +812,22 @@ async function executeToolboxGeneration(
 
   const capabilityFields = getCapabilityOptionFields(type, capabilities)
   const rawOptions = { ...record(body.options) }
-  // Older canvases always send a resolution, including when TGG chooses it.
-  // Remove the synthetic value before validation, pricing, and queueing.
+  // Older canvases always send a resolution, including when TGG or a resolution-less
+  // image model (e.g. OpenLux GPT Image) owns output dimensions. Remove stale canvas
+  // resolution before validation, pricing, and queueing while keeping direct non-canvas
+  // contract checks strict.
   if (type === 'video' && selection.provider?.split(':')[0] === 'tgg'
     && capabilities?.video && !Object.hasOwn(capabilityFields, 'resolution')) {
     delete rawOptions.resolution
+  }
+  if (type === 'image' && capabilities?.image && !Object.hasOwn(capabilityFields, 'resolution')) {
+    if (canvasId) {
+      delete rawOptions.resolution
+    } else if (cleanText(rawOptions.resolution)) {
+      throw new ApiError('INVALID_PARAMS', {
+        message: `当前模型不支持 options.resolution=${cleanText(rawOptions.resolution)}。`,
+      })
+    }
   }
   let superresolveTarget: CanvasVideoSuperresolveTarget | null = null
   if (type === 'video' && rawOptions.superresolveTarget !== undefined) {
@@ -843,6 +856,13 @@ async function executeToolboxGeneration(
     rawOptions.omniReferenceTaskType = omniReferenceTaskType
   }
   const options = cleanOptions(type, rawOptions, capabilityFields)
+  if (type === 'image' && canvasId && isOpenLuxImageModelKey(actualModelKey) && rawOptions.size != null) {
+    try {
+      options.size = checkImagePreset(cleanText(options.aspectRatio), rawOptions.size)
+    } catch {
+      throw new ApiError('INVALID_PARAMS', { message: '图片尺寸与比例不匹配，请重新选择生成参数。' })
+    }
+  }
   // Remove unsupported output switches before resolving bound voices. Explicit
   // per-shot exclusions still apply through voiceDetachedMaterialIds below.
   if (canvasId && type === 'video' && videoSoundPolicy(actualModelKey) === 'default-on') delete options.generateAudio

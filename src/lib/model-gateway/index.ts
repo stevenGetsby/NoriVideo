@@ -3,6 +3,7 @@ export type {
   ModelGatewayRoute,
   CompatibleProviderKey,
   OpenAICompatClientConfig,
+  OpenAICompatChatMessage,
   OpenAICompatChatRequest,
 } from './types'
 export {

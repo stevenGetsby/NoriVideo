@@ -6,6 +6,7 @@ import { setAccountActorContext } from '@/lib/account/request-context'
 import { getWorkspaceActor, isProjectHiddenFromActor } from '@/lib/collaboration/access'
 import { getBatchRunById } from '@/lib/batch-workflow/service'
 import { runStageSkillTrial } from '@/lib/batch-workflow/executor'
+import { parseSkillPackageInputPayload } from '@/lib/batch-workflow/skill-package'
 import {
   isWorkflowStage,
   type StageParams,
@@ -93,6 +94,15 @@ export const POST = apiHandler(async (
     }
     if (patch.modelPreferences !== undefined && patch.modelPreferences !== null && !isPlainObject(patch.modelPreferences)) {
       throw new ApiError('INVALID_PARAMS', { message: 'skillPatch.modelPreferences 必须为对象或 null。' })
+    }
+    if (patch.skillPackage !== undefined && patch.skillPackage !== null) {
+      try {
+        parseSkillPackageInputPayload(patch.skillPackage)
+      } catch (err) {
+        throw new ApiError('INVALID_PARAMS', {
+          message: err instanceof Error ? err.message : 'skillPatch.skillPackage 格式无效。',
+        })
+      }
     }
   }
 

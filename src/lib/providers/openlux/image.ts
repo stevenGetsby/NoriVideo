@@ -1,3 +1,5 @@
+import { providerFailure } from '@/lib/errors/provider-failure'
+import { OPENLUX_IMAGE_SIZES } from './image-sizes'
 import { getProviderConfig } from '@/lib/api-config'
 import { sanitizePublicError } from '@/lib/errors/sanitize-public-error'
 import type { GenerateResult } from '@/lib/generators/base'
@@ -29,17 +31,6 @@ const OPENLUX_OUTPUT_FORMATS = new Set(['png', 'jpeg', 'webp'])
 const OPENLUX_RESPONSE_FORMATS = new Set(['url', 'b64_json'])
 const OPENLUX_BACKGROUND_VALUES = new Set(['auto', 'opaque', 'transparent'])
 const OPENLUX_MODERATION_VALUES = new Set(['auto', 'low'])
-
-const ASPECT_RATIO_SIZES: Readonly<Record<string, string>> = {
-  '1:1': '1024x1024',
-  '16:9': '2048x1152',
-  '9:16': '2160x3840',
-  '3:2': '1536x1024',
-  '2:3': '1024x1536',
-  '4:3': '1024x768',
-  '3:4': '768x1024',
-  '21:9': '2016x864',
-}
 
 type JsonRecord = Record<string, unknown>
 
@@ -158,11 +149,11 @@ export function buildOpenLuxImageFields(input: {
   }
 
   const options = input.options || {}
-  const sizeInput = readString(options.size) || readString(options.resolution)
+  const sizeInput = readString(options.size)
   const aspectRatio = readString(options.aspectRatio)
   const resolvedSize = sizeInput
     ? resolveSize(sizeInput)
-    : resolveSize(ASPECT_RATIO_SIZES[aspectRatio] || 'auto')
+    : resolveSize(OPENLUX_IMAGE_SIZES[aspectRatio]?.[0] || 'auto')
 
   const n = options.n === undefined ? 1 : readInteger(options.n)
   if (n === null || n < 1 || n > 10) {
@@ -286,17 +277,6 @@ function appendFields(form: FormData, fields: OpenLuxImageFields): void {
   if (fields.moderation) form.append('moderation', fields.moderation)
 }
 
-function responseMessage(payload: unknown, fallback: string): string {
-  const record = asRecord(payload)
-  if (!record) return fallback
-  const nestedError = asRecord(record.error)
-  return sanitizePublicError(
-    readString(nestedError?.message)
-    || readString(record.message)
-    || readString(record.error)
-    || fallback,
-  )
-}
 
 function parseImageResult(payload: unknown): Omit<GenerateResult, 'success'> {
   const record = asRecord(payload)
@@ -398,8 +378,8 @@ export async function generateOpenLuxImage(params: OpenLuxImageGenerateParams): 
       throw new Error(`OPENLUX_RESPONSE_INVALID_JSON: HTTP ${response.status}`)
     }
   }
-  if (!response.ok) {
-    throw new Error(`OPENLUX_HTTP_ERROR(${response.status}): ${responseMessage(payload, response.statusText || 'request failed')}`)
+  if (!response.ok || asRecord(payload)?.error) {
+    throw new Error(`OPENLUX_HTTP_ERROR(${response.status}): ${providerFailure(payload, response.statusText || 'request failed', response.headers)}`)
   }
 
   return { success: true, ...parseImageResult(payload) }

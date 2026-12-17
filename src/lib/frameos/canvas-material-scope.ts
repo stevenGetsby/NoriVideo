@@ -26,6 +26,8 @@ export function canvasMaterialWhere(
                 { source: { not: 'creative' } },
                 { metadata: { path: '$.canvasId', equals: canvasId } },
                 { metadata: { path: '$.assetShared', equals: true } },
+                // Older inherited creative assets intentionally have no source canvasId.
+                { metadata: { path: '$.inheritedFrom.materialId', gt: '' } },
                 { metadata: { path: '$.originType', string_contains: 'character' } },
                 { metadata: { path: '$.originType', string_contains: 'location' } },
                 { metadata: { path: '$.originType', string_contains: 'prop' } },

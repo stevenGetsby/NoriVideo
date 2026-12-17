@@ -93,6 +93,7 @@ const state = vi.hoisted(() => ({
   auditLogs: [] as Record<string, unknown>[],
   buckets: [] as Record<string, unknown>[],
   phoneLedgers: new Map<string, Record<string, unknown>>(),
+  batches: [] as Array<{id: number; codeId: string; createdAt: Date}>,
   codeSeq: 1,
   redSeq: 1,
 }))
@@ -284,7 +285,22 @@ const prismaMock = vi.hoisted(() => {
         },
       ),
     },
+    inviteBatch: {
+      create: async ({data}: {data: {codeId: string}}) => {
+        const batch = {...data, createdAt: new Date(), id: state.batches.length + 1}
+        state.batches.unshift(batch)
+        return batch
+      },
+      findFirst: async ({where}: {where: {codeId: string}}) => state.batches.find(b => b.codeId === where.codeId),
+      findMany: async ({where}: {where: {codeId: string}}) => state.batches.filter(b => b.codeId === where.codeId),
+    },
     platformAccessInviteRedemption: {
+      updateMany: async ({where, data}: {where: Partial<MockRedemption>; data: {studentNote: string | null}}) => {
+        const row = state.redemptions.get(where.id!)
+        if (!row || Object.entries(where).some(([k,v]) => row[k as keyof MockRedemption] !== v)) return {count: 0}
+        Object.assign(row, data)
+        return {count: 1}
+      },
       findUnique: vi.fn(async ({ where }: { where: { id?: string; redeemedByUserId?: string } }) => {
         for (const r of state.redemptions.values()) {
           if (where.id && r.id === where.id) return r
@@ -320,6 +336,7 @@ const prismaMock = vi.hoisted(() => {
           id: `red_${state.redSeq++}`,
           ...data,
         }
+        Object.assign(row, {batch: state.batches.find(b => b.id === (data as {batchId?: number}).batchId)})
         state.redemptions.set(row.id, row)
         return row
       }),
@@ -514,6 +531,7 @@ describe('Admin whitelist invite issuer, unique one-code-per-account CAS & consu
     state.currentRole = 'personal'
     state.users.clear()
     state.codes.clear()
+    state.batches.length = 0
     state.redemptions.clear()
     state.balances.clear()
     state.transactions = []
@@ -556,6 +574,36 @@ describe('Admin whitelist invite issuer, unique one-code-per-account CAS & consu
       phoneMasked: '138****2222',
       accessUnlockedAt: null,
     })
+  })
+
+  it('keeps invitation batches separate after changing a blank label and trial', async () => {
+    state.users.get('issuer_1')!.inviteIssuerEnabled = true
+    state.currentUserId = 'issuer_1'
+    for (const days of [3, 7]) {
+      const res = await patchInvitesCodes(new NextRequest('http://localhost/api/invites/codes', {
+        method: 'PATCH', body: JSON.stringify({label: days === 3 ? null : '第二期', expiresInDays: days, trialDurationDays: days}),
+      }), routeCtx)
+      const {fixedCode} = await res.json()
+      seedUser({id: `student_${days}`, name: `学员${days}`, accessUnlockedAt: null})
+      await redeemPersonalAccessInviteCode({userId: `student_${days}`, rawCode: fixedCode.code})
+    }
+    const list = async (query = '') => (await getInvitesCodes(new NextRequest(`http://localhost/api/invites/codes?${query}`), routeCtx)).json()
+    const {items, batches} = await list()
+    expect(items.find((r: {redeemedByUserId:string}) => r.redeemedByUserId === 'student_3').label).toBeNull()
+    expect(batches).toMatchObject([{label:'第二期',trialDurationHours:168,count:1},{label:null,trialDurationHours:72,count:1}])
+    expect((await list(`batchId=${batches[1].id}`)).items).toMatchObject([{redeemedByUserId:'student_3'}])
+    const first = items.find((r: {redeemedByUserId:string}) => r.redeemedByUserId === 'student_3')
+    const note = (studentNote: string, studentUserId = 'student_3') => patchInviteCode(
+      new NextRequest(`http://localhost/api/invites/codes/${first.codeId}`, {
+        method:'PATCH', body:JSON.stringify({action:'student-note',studentNote,studentUserId,redemptionId:first.redemptionId}),
+      }), {params: Promise.resolve({id:first.codeId})},
+    )
+    expect((await note('单独标记')).status).toBe(200)
+    expect((await list('q=单独标记')).items).toMatchObject([{redeemedByUserId:'student_3',studentNote:'单独标记',label:null}])
+    expect((await note('不可跨人', 'student_7')).status).toBe(404)
+    expect((await note('')).status).toBe(200)
+    expect((await list('q=单独标记')).total).toBe(0)
+    expect((await list()).batches).toHaveLength(2)
   })
 
   it('blocks non-whitelisted ordinary users with 403 on all /api/invites/* endpoints', async () => {

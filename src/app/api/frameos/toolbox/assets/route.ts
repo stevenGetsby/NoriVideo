@@ -7,6 +7,7 @@ import { resolveProjectAssetScope } from '@/lib/frameos/project-asset-scope'
 import { cnyToPoints } from '@/lib/billing'
 import { prisma } from '@/lib/prisma'
 import { extractStorageKey, getSignedUrl } from '@/lib/storage'
+import { specificFailure } from '@/lib/errors/generation-failure'
 import { publicGenerationTaskId, publicTaskError } from '@/lib/task/public-presentation'
 import { publicHistoryModelId } from '@/lib/task/public-model-presentation'
 
@@ -180,7 +181,7 @@ export const GET = apiHandler(async (request: NextRequest) => {
           ? Object.fromEntries(Object.entries(asset.params).filter(([key]) => key !== 'externalTaskId'))
           : asset.params,
         url: storageKey ? await getSignedUrl(storageKey, 3600) : asset.resultUrl,
-        errorMessage: asset.errorMessage ? publicTaskError(null, asset.errorMessage)?.message || null : null,
+        errorMessage: asset.errorMessage ? publicTaskError(null, specificFailure(asset.errorMessage, task?.errorMessage))?.message || null : null,
         materialMetadata: asset.materialId ? materialMetadata.get(asset.materialId) || null : null,
         task: task ? {
           id: task.id,

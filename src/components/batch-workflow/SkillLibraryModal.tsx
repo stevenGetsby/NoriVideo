@@ -23,9 +23,25 @@ import {
   type WorkflowTemplateStageConfig,
 } from '@/lib/batch-workflow/types'
 import type { GenerationConfigOption } from './ModelConfigPopover'
+import {
+  normalizeSkillDirectoryName,
+  normalizeSkillPackageFilesForCompare,
+  parseSkillMarkdown,
+  resolveSkillPackage,
+  serializeSkillMarkdown,
+  SKILL_MD_FILENAME,
+} from '@/lib/batch-workflow/skill-package'
 import { PromptDiffViewer } from './skill-studio/PromptDiffViewer'
 import { SkillConfigDiffSummary } from './skill-studio/SkillConfigDiffSummary'
 import { SkillModelPreferencesEditor } from './skill-studio/SkillModelPreferencesEditor'
+import { SkillPackageBrowserEditor } from './skill-studio/SkillPackageBrowserEditor'
+import {
+  exportSkillPackageZip,
+  SkillPackageImportSummaryBanner,
+  SkillPackageUploadControl,
+  type SkillPackageImportResult,
+  type SkillPackageImportSummary,
+} from './skill-studio/SkillPackageUploadControl'
 import {
   buildSelectableSkillTracks,
   canDeleteWorkflowSkill,
@@ -63,7 +79,20 @@ export interface SkillLibraryModalProps {
 }
 
 type LibraryTab = 'skills' | 'templates'
-type SkillEditorSubTab = 'prompt' | 'fewshot' | 'qc' | 'model' | 'history'
+type SkillEditorSubTab = 'prompt' | 'package' | 'fewshot' | 'qc' | 'model' | 'history'
+
+function syncPromptIntoSkillPackageFiles(
+  currentFiles: Record<string, string>,
+  nextInstructions: string,
+  meta: { name: string; description: string; slug: string; stage: WorkflowStage; track: string },
+): Record<string, string> {
+  const existingMd = currentFiles[SKILL_MD_FILENAME] || ''
+  const parsed = parseSkillMarkdown(existingMd, meta)
+  return {
+    ...currentFiles,
+    [SKILL_MD_FILENAME]: serializeSkillMarkdown(parsed.frontmatter, nextInstructions),
+  }
+}
 
 const SKILL_LIBRARY_STAGES: readonly WorkflowStage[] = WORKFLOW_STAGES.filter((stage) => stage !== 'video_gen')
 
@@ -187,7 +216,19 @@ export function SkillLibraryModal({
   const [skQcForbidden, setSkQcForbidden] = useState('')
   const [skQcChecklist, setSkQcChecklist] = useState('')
   const [skModelPrefs, setSkModelPrefs] = useState<WorkflowSkillModelPreferences | null>(null)
+  const [skPackageDirName, setSkPackageDirName] = useState<string>('custom-skill')
+  const [skPackageFiles, setSkPackageFiles] = useState<Record<string, string>>({})
+  const [skPackageBaselineFiles, setSkPackageBaselineFiles] = useState<Record<string, string>>({})
   const [skChangeNote, setSkChangeNote] = useState('')
+  const [quickUploadOpen, setQuickUploadOpen] = useState(false)
+  const [quickUploadStage, setQuickUploadStage] = useState<WorkflowStage>('script_rewrite')
+  const [openPackageImportSignal, setOpenPackageImportSignal] = useState(0)
+  const [exportingZipSkillId, setExportingZipSkillId] = useState<string | null>(null)
+  const [recentImportBanner, setRecentImportBanner] = useState<{
+    skillId: string | null
+    summary: SkillPackageImportSummary
+    title: string
+  } | null>(null)
 
   // AI Prompt Optimizer inside Studio
   const [aiFeedback, setAiFeedback] = useState('')
@@ -222,10 +263,14 @@ export function SkillLibraryModal({
       setComparingVersionId(null)
       setAiProposal(null)
       setSkillSaveError(null)
+      setQuickUploadOpen(false)
+      setRecentImportBanner(null)
+      setOpenPackageImportSignal(0)
       pendingInitialSelectionRef.current = true
     } else if (!open && wasOpenRef.current) {
       pendingInitialSelectionRef.current = false
       setCreatingSkill(false)
+      setQuickUploadOpen(false)
     }
     wasOpenRef.current = open
 
@@ -326,6 +371,8 @@ export function SkillLibraryModal({
         || Boolean(skDescription.trim())
         || Boolean(buildSkillQcRules())
         || normalizeModelPrefsForCompare(skModelPrefs) !== '{}'
+        || JSON.stringify(normalizeSkillPackageFilesForCompare(skPackageFiles))
+          !== JSON.stringify(normalizeSkillPackageFilesForCompare(skPackageBaselineFiles))
       )
     }
     if (!selectedSkill) return false
@@ -350,11 +397,17 @@ export function SkillLibraryModal({
     if (normalizeModelPrefsForCompare(skModelPrefs) !== normalizeModelPrefsForCompare(selectedSkill.modelPreferences)) {
       return true
     }
+    if (
+      JSON.stringify(normalizeSkillPackageFilesForCompare(skPackageFiles))
+      !== JSON.stringify(normalizeSkillPackageFilesForCompare(skPackageBaselineFiles))
+    ) {
+      return true
+    }
     return false
   }, [
     buildSkillQcRules, creatingSkill, selectedSkill, skDescription, skFewShots, skIsDefault,
-    skModelPrefs, skName, skQcChecklist, skQcForbidden, skQcMaxChars, skQcMaxShotDur,
-    skQcMaxShots, skQcMinShots, skQcRequired, skSystemPrompt,
+    skModelPrefs, skName, skPackageBaselineFiles, skPackageFiles, skQcChecklist, skQcForbidden,
+    skQcMaxChars, skQcMaxShotDur, skQcMaxShots, skQcMinShots, skQcRequired, skSystemPrompt,
   ])
 
   const isSkillDirty = creatingSkill ? isContentDirty : (isMetaDirty || isContentDirty)
@@ -445,6 +498,10 @@ export function SkillLibraryModal({
     setSkQcForbidden((skill.qcRules?.forbiddenKeywords || []).join(', '))
     setSkQcChecklist((skill.qcRules?.checklist || []).join('\n'))
     setSkModelPrefs(skill.modelPreferences ? { ...skill.modelPreferences } : null)
+    const pkg = resolveSkillPackage(skill)
+    setSkPackageDirName(pkg.dirName)
+    setSkPackageFiles(pkg.files)
+    setSkPackageBaselineFiles(pkg.files)
     setSkChangeNote('')
     setSkillSaveError(null)
     setShowLiveDiff(false)
@@ -557,9 +614,108 @@ export function SkillLibraryModal({
     setSkQcForbidden('')
     setSkQcChecklist('')
     setSkModelPrefs(null)
+    const initPkg = resolveSkillPackage({
+      slug: `custom-${defaultStage}`,
+      name: defaults.name,
+      track: WORKFLOW_TRACK_SHORT_DRAMA_COMMERCE,
+      stage: defaultStage,
+      version: 1,
+      description: '',
+      systemPrompt: defaults.prompt,
+      fewShotExamples: [],
+      outputSchema: null,
+      qcRules: null,
+    })
+    setSkPackageDirName(initPkg.dirName)
+    setSkPackageFiles(initPkg.files)
+    setSkPackageBaselineFiles(initPkg.files)
     setSkChangeNote('初始创建')
     setSkillSaveError(null)
     setAiProposal(null)
+    setQuickUploadOpen(false)
+  }
+
+  const openQuickUploadPanel = async () => {
+    const ok = await confirmDiscardIfDirty('skills')
+    if (!ok) return
+    const fallbackStage: WorkflowStage =
+      stageFilter !== 'all' && stageFilter !== 'video_gen'
+        ? stageFilter
+        : (selectedSkill?.stage && selectedSkill.stage !== 'video_gen' ? selectedSkill.stage : skStage)
+    setQuickUploadStage(fallbackStage)
+    setQuickUploadOpen(true)
+  }
+
+  const handleQuickPackageCreated = async (result: SkillPackageImportResult) => {
+    const created = result.skill ?? null
+    setQuickUploadOpen(false)
+    setCreatingSkill(false)
+    setRecentImportBanner({
+      skillId: created?.id ?? null,
+      summary: result.summary,
+      title: created
+        ? `已上传并创建 Skill「${created.name}」`
+        : `已导入标准 Skill 包「${result.summary.dirName}/」`,
+    })
+    if (created) {
+      pendingInitialSelectionRef.current = false
+      setStageFilter((prev) => normalizeSkillStageFilterAfterCreate(prev, created.stage))
+      setSkillSearch('')
+      setVersionCacheById((prev) => ({ ...prev, [created.id]: created }))
+      setSelectedSkillId(created.id)
+      hydrateSkillFields(created)
+      setEditorSubTab('package')
+    }
+    await onChanged()
+    if (created) {
+      await onSkillSaved?.(created)
+    }
+    onNotify(
+      created
+        ? `已上传并创建 Skill「${created.name}」（共 ${result.summary.fileCount} 个文件）`
+        : `已上传标准 Skill 包「${result.summary.dirName}/」`,
+      'success',
+    )
+  }
+
+  const handleEditorPackageImported = (result: SkillPackageImportResult) => {
+    setSkPackageDirName(result.skillPackage.dirName)
+    setSkPackageFiles(result.skillPackage.files)
+    if (result.skillPackage.instructions.trim()) {
+      setSkSystemPrompt(result.skillPackage.instructions)
+    }
+    const fm = result.skillPackage.frontmatter
+    const isNameUnfilled = !skName.trim() || (creatingSkill && skName === newSkillBaselineRef.current.name)
+    if (isNameUnfilled && fm.name?.trim()) {
+      setSkName(fm.name.trim())
+    }
+    if (!skDescription.trim() && fm.description?.trim()) {
+      setSkDescription(fm.description.trim())
+    }
+    if (creatingSkill && fm.stage && SKILL_LIBRARY_STAGES.includes(fm.stage)) {
+      setSkStage(fm.stage)
+    }
+    setSkChangeNote((prev) =>
+      prev.trim() && prev !== '初始创建'
+        ? prev
+        : `导入技能包 ${result.summary.dirName}/（${result.summary.fileCount} 个文件）`,
+    )
+  }
+
+  const handleExportSkillZip = async (target: WorkflowSkillDTO) => {
+    if (exportingZipSkillId) return
+    setExportingZipSkillId(target.id)
+    try {
+      const { fileName } = await exportSkillPackageZip({
+        skillId: target.id,
+        fallbackDirName: target.skillPackage?.dirName || target.slug,
+      })
+      onNotify(`已导出标准 Skill 包「${fileName}」`, 'success')
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '导出 Skill 压缩包失败', 'error')
+    } finally {
+      setExportingZipSkillId(null)
+    }
   }
 
   const handleSaveSkill = async (overrideProposal?: SkillRefineProposal | null) => {
@@ -590,6 +746,21 @@ export function SkillLibraryModal({
       await handleSaveMetaOnly()
       return
     }
+    const effectivePackageFiles = overrideProposal?.nextSkillPackage?.files || syncPromptIntoSkillPackageFiles(
+      skPackageFiles,
+      effectivePrompt,
+      {
+        name: effectiveName,
+        description: effectiveDesc || '',
+        slug: selectedSkill?.slug || 'custom-skill',
+        stage: selectedSkill?.stage || skStage,
+        track: selectedSkill?.track || skTrack,
+      },
+    )
+    const effectivePackageDir = normalizeSkillDirectoryName(
+      overrideProposal?.nextSkillPackage?.dirName || skPackageDirName || selectedSkill?.skillPackage?.dirName,
+      selectedSkill?.slug || effectiveName,
+    )
     setSkillSaveError(null)
     setBusyAction(isCreating ? 'create-skill' : 'publish-skill')
     try {
@@ -606,6 +777,7 @@ export function SkillLibraryModal({
             fewShotExamples: effectiveFewShots,
             qcRules: effectiveQc,
             modelPreferences: effectiveModelPrefs,
+            skillPackage: { dirName: effectivePackageDir, files: effectivePackageFiles },
             isDefault: skIsDefault,
             changeNote: skChangeNote.trim() || '新建自定义 Skill',
           }),
@@ -637,6 +809,7 @@ export function SkillLibraryModal({
             fewShotExamples: effectiveFewShots,
             qcRules: effectiveQc,
             modelPreferences: effectiveModelPrefs,
+            skillPackage: { dirName: effectivePackageDir, files: effectivePackageFiles },
             isDefault: skIsDefault,
             changeNote:
               skChangeNote.trim()
@@ -880,6 +1053,18 @@ export function SkillLibraryModal({
     setSkQcForbidden((aiProposal.nextQcRules?.forbiddenKeywords || []).join(', '))
     setSkQcChecklist((aiProposal.nextQcRules?.checklist || []).join('\n'))
     setSkModelPrefs(aiProposal.nextModelPreferences ? { ...aiProposal.nextModelPreferences } : null)
+    if (aiProposal.nextSkillPackage?.files) {
+      if (aiProposal.nextSkillPackage.dirName) setSkPackageDirName(aiProposal.nextSkillPackage.dirName)
+      setSkPackageFiles(aiProposal.nextSkillPackage.files)
+    } else {
+      setSkPackageFiles((prev) => syncPromptIntoSkillPackageFiles(prev, aiProposal.nextSystemPrompt, {
+        name: aiProposal.nextName || skName,
+        description: aiProposal.nextDescription ?? skDescription,
+        slug: selectedSkill?.slug || 'custom-skill',
+        stage: selectedSkill?.stage || skStage,
+        track: selectedSkill?.track || skTrack,
+      }))
+    }
     if (aiProposal.changeNote) setSkChangeNote(aiProposal.changeNote)
     setEditorSubTab('prompt')
     setShowLiveDiff(true)
@@ -897,6 +1082,9 @@ export function SkillLibraryModal({
     setSkQcForbidden((ver.qcRules?.forbiddenKeywords || []).join(', '))
     setSkQcChecklist((ver.qcRules?.checklist || []).join('\n'))
     setSkModelPrefs(ver.modelPreferences ? { ...ver.modelPreferences } : null)
+    const restoredPkg = resolveSkillPackage(ver)
+    setSkPackageDirName(restoredPkg.dirName)
+    setSkPackageFiles(restoredPkg.files)
     setSkChangeNote(`回滚恢复自 v${ver.version}`)
     setEditorSubTab('prompt')
     setShowLiveDiff(true)
@@ -1105,6 +1293,25 @@ export function SkillLibraryModal({
             </div>
 
             <div className="wf-studio-head-right">
+              {activeTab === 'skills' ? (
+                <button
+                  type="button"
+                  className={`wf-btn wf-btn-sm ${quickUploadOpen ? 'wf-btn-primary' : 'wf-btn-stage'}`}
+                  aria-pressed={quickUploadOpen}
+                  data-testid="wf-studio-head-upload-package"
+                  disabled={Boolean(busyAction)}
+                  onClick={() => {
+                    if (quickUploadOpen) {
+                      setQuickUploadOpen(false)
+                    } else {
+                      void openQuickUploadPanel()
+                    }
+                  }}
+                >
+                  <AppIcon name="cloudUpload" className="h-3.5 w-3.5" />
+                  <span>上传 Skill 包（.zip / 文件夹）</span>
+                </button>
+              ) : null}
               {activeTab === 'skills' && !creatingSkill && selectedSkill ? (
                 <button
                   type="button"
@@ -1143,6 +1350,8 @@ export function SkillLibraryModal({
                     placeholder="搜名称、slug、提示词关键词…"
                     aria-label="搜索系统提示词或 Skill"
                   />
+                </div>
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     className="wf-btn wf-btn-sm wf-btn-primary shrink-0"
@@ -1160,6 +1369,23 @@ export function SkillLibraryModal({
                   >
                     <AppIcon name="plus" className="h-3.5 w-3.5" />
                     <span>新建</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`wf-btn wf-btn-sm flex-1 justify-center ${quickUploadOpen ? 'wf-btn-primary' : 'wf-btn-stage'}`}
+                    data-testid="wf-studio-upload-skill-package"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => {
+                      if (quickUploadOpen) {
+                        setQuickUploadOpen(false)
+                      } else {
+                        void openQuickUploadPanel()
+                      }
+                    }}
+                    title="直接上传标准 .zip 或本地 Skill 文件夹创建入库"
+                  >
+                    <AppIcon name="upload" className="h-3.5 w-3.5" />
+                    <span>上传 Skill 包</span>
                   </button>
                 </div>
 
@@ -1237,6 +1463,45 @@ export function SkillLibraryModal({
 
               {/* Center Workspace: Tabbed Editor */}
               <section className="wf-modal-main wf-studio-editor" data-stage={skStage}>
+                {quickUploadOpen ? (
+                  <div className="wf-studio-pane-stack" data-testid="wf-studio-quick-upload-panel">
+                    <div className="wf-studio-notice is-info">
+                      <AppIcon name="folderOpen" className="h-4 w-4 shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <strong>一键上传标准 Skill 包入库（支持 .zip 压缩包或本地文件夹）</strong>
+                        <p>
+                          自动解析 <code>SKILL.md</code> 元数据及 <code>scripts/</code>、<code>references/</code>、<code>assets/</code> 目录文件并直接创建自定义 Skill。
+                        </p>
+                      </div>
+                      <label className="flex items-center gap-1.5 shrink-0 text-xs">
+                        <span>兜底环节</span>
+                        <select
+                          className="wf-select wf-select-sm"
+                          style={{ width: 'auto', minWidth: 128 }}
+                          data-testid="wf-studio-quick-upload-stage"
+                          aria-label="默认归属环节"
+                          value={quickUploadStage}
+                          onChange={(e) => setQuickUploadStage(e.target.value as WorkflowStage)}
+                        >
+                          {SKILL_LIBRARY_STAGES.map((st) => (
+                            <option key={st} value={st}>
+                              {WORKFLOW_STAGE_META[st].code} · {WORKFLOW_STAGE_META[st].label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                    <SkillPackageUploadControl
+                      mode="create"
+                      stage={quickUploadStage}
+                      track={skTrack}
+                      onImported={handleQuickPackageCreated}
+                      onClose={() => setQuickUploadOpen(false)}
+                      onNotify={onNotify}
+                    />
+                  </div>
+                ) : null}
+
                 {loading && !creatingSkill && !selectedSkill ? (
                   <div className="wf-empty">
                     <span className="wf-spinner" style={{ width: 22, height: 22 }} />
@@ -1248,7 +1513,7 @@ export function SkillLibraryModal({
                     <div className="wf-empty-icon"><AppIcon name="sparkles" className="h-5 w-5" /></div>
                     <div className="wf-empty-title">选择一个 Skill 开始编辑系统提示词</div>
                     <div className="wf-empty-desc">支持管理 S1–S4 的系统提示词、Few-Shot 范例、质检规则、模型偏好与历史版本。</div>
-                    <div className="wf-empty-actions">
+                    <div className="wf-empty-actions flex items-center gap-2 flex-wrap justify-center">
                       <button
                         type="button"
                         className="wf-btn wf-btn-primary wf-btn-sm"
@@ -1257,6 +1522,15 @@ export function SkillLibraryModal({
                       >
                         <AppIcon name="plus" className="h-3.5 w-3.5" />
                         <span>新建自定义 Skill</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="wf-btn wf-btn-stage wf-btn-sm"
+                        data-testid="wf-studio-empty-upload-package"
+                        onClick={() => void openQuickUploadPanel()}
+                      >
+                        <AppIcon name="upload" className="h-3.5 w-3.5" />
+                        <span>上传 Skill 包（.zip / 文件夹）</span>
                       </button>
                     </div>
                   </div>
@@ -1332,6 +1606,38 @@ export function SkillLibraryModal({
                               <span>去工作台 A/B 试跑</span>
                             </button>
                           ) : null}
+                          {!inputsDisabled ? (
+                            <button
+                              type="button"
+                              className="wf-btn wf-btn-xs wf-btn-subtle"
+                              data-testid="wf-studio-replace-package"
+                              disabled={Boolean(busyAction)}
+                              title="上传标准 .zip 或文件夹替换当前编辑器内的 Skill 包内容"
+                              onClick={() => {
+                                setQuickUploadOpen(false)
+                                setEditorSubTab('package')
+                                setOpenPackageImportSignal((n) => n + 1)
+                              }}
+                            >
+                              <AppIcon name="upload" className="h-3 w-3" />
+                              <span>上传替换包</span>
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            className="wf-btn wf-btn-xs wf-btn-subtle"
+                            data-testid="wf-studio-export-zip"
+                            disabled={Boolean(busyAction) || exportingZipSkillId === selectedSkill.id}
+                            title="下载当前 Skill 的标准化 .zip 压缩包"
+                            onClick={() => void handleExportSkillZip(selectedSkill)}
+                          >
+                            {exportingZipSkillId === selectedSkill.id ? (
+                              <span className="wf-spinner" style={{ width: 11, height: 11 }} />
+                            ) : (
+                              <AppIcon name="download" className="h-3 w-3" />
+                            )}
+                            <span>{exportingZipSkillId === selectedSkill.id ? '导出中…' : '导出 .zip'}</span>
+                          </button>
                           <button
                             type="button"
                             className="wf-btn wf-btn-xs wf-btn-subtle"
@@ -1362,6 +1668,7 @@ export function SkillLibraryModal({
                     <div className="wf-studio-subtabs" role="tablist" aria-label="Skill 编辑分区">
                       {([
                         { id: 'prompt' as const, label: '系统提示词', badge: `${skSystemPrompt.length}字` },
+                        { id: 'package' as const, label: 'Skill 目录架构', badge: `${Object.keys(skPackageFiles).length}文件` },
                         { id: 'fewshot' as const, label: 'Few-Shot 范例', badge: skFewShots.length > 0 ? String(skFewShots.length) : undefined },
                         { id: 'qc' as const, label: '质检规则', badge: currentDraftQc ? '已配置' : undefined },
                         { id: 'model' as const, label: '模型偏好', badge: skModelPrefs ? '已定制' : undefined },
@@ -1382,6 +1689,15 @@ export function SkillLibraryModal({
                         </button>
                       ))}
                     </div>
+
+                    {/* Recent Direct Package Import Summary & Warnings */}
+                    {recentImportBanner && (!recentImportBanner.skillId || recentImportBanner.skillId === selectedSkill?.id) ? (
+                      <SkillPackageImportSummaryBanner
+                        summary={recentImportBanner.summary}
+                        title={recentImportBanner.title}
+                        onDismiss={() => setRecentImportBanner(null)}
+                      />
+                    ) : null}
 
                     {/* Calm Status Notices */}
                     {!creatingSkill && selectedSkill?.isBuiltin ? (
@@ -1585,12 +1901,52 @@ export function SkillLibraryModal({
                               rows={14}
                               disabled={inputsDisabled}
                               value={skSystemPrompt}
-                              placeholder="在此编写该环节的系统提示词（角色定义、输出铁律、JSON Schema 约束等）…"
-                              onChange={(event) => setSkSystemPrompt(event.target.value)}
+                              placeholder="在此编写 SKILL.md 核心指令（建议保持精炼，复杂细则/模板/脚本拆分到「Skill 目录架构」）…"
+                              onChange={(event) => {
+                                const nextPrompt = event.target.value
+                                setSkSystemPrompt(nextPrompt)
+                                setSkPackageFiles((prev) => syncPromptIntoSkillPackageFiles(prev, nextPrompt, {
+                                  name: skName,
+                                  description: skDescription,
+                                  slug: selectedSkill?.slug || 'custom-skill',
+                                  stage: selectedSkill?.stage || skStage,
+                                  track: selectedSkill?.track || skTrack,
+                                }))
+                              }}
                             />
                           )}
                         </div>
                       </div>
+                    ) : null}
+
+                    {/* Sub-Tab 1b: Standard Agent Skill Directory Package */}
+                    {editorSubTab === 'package' ? (
+                      <SkillPackageBrowserEditor
+                        skillId={creatingSkill ? null : selectedSkill?.id}
+                        dirName={skPackageDirName || selectedSkill?.skillPackage?.dirName || selectedSkill?.slug || 'custom-skill'}
+                        files={skPackageFiles}
+                        stage={selectedSkill?.stage || skStage}
+                        track={selectedSkill?.track || skTrack}
+                        disabled={inputsDisabled}
+                        openImportSignal={openPackageImportSignal}
+                        onImportPackage={handleEditorPackageImported}
+                        onChangeFiles={(nextFiles) => {
+                          setSkPackageFiles(nextFiles)
+                          if (nextFiles[SKILL_MD_FILENAME]) {
+                            const parsed = parseSkillMarkdown(nextFiles[SKILL_MD_FILENAME], {
+                              name: skName || 'Skill',
+                              description: skDescription,
+                              slug: selectedSkill?.slug || 'custom-skill',
+                              stage: selectedSkill?.stage || skStage,
+                              track: selectedSkill?.track || skTrack,
+                            })
+                            if (parsed.instructions && parsed.instructions !== skSystemPrompt) {
+                              setSkSystemPrompt(parsed.instructions)
+                            }
+                          }
+                        }}
+                        onNotify={onNotify}
+                      />
                     ) : null}
 
                     {/* Sub-Tab 2: Few-Shot Examples */}

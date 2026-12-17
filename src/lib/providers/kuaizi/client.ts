@@ -1,4 +1,4 @@
-import { sanitizePublicError } from '@/lib/errors/sanitize-public-error'
+import { providerFailure as responseMessage } from '@/lib/errors/provider-failure'
 
 export const KUAIZI_DEFAULT_BASE_URL = 'https://aiopenapi.kuaizi.cn'
 
@@ -24,16 +24,7 @@ export function buildKuaiziUrl(baseUrl: string | undefined, path: string): strin
   return `${base}${normalizedPath}`
 }
 
-function responseMessage(payload: unknown, fallback: string): string {
-  const record = asRecord(payload)
-  if (!record) return fallback
-  const nestedError = asRecord(record.error)
-  return sanitizePublicError(readString(record.message)
-    || readString(record.reason)
-    || readString(record.error)
-    || readString(nestedError?.message)
-    || fallback)
-}
+
 
 async function readJsonResponse(response: Response): Promise<unknown> {
   const text = await response.text().catch(() => '')

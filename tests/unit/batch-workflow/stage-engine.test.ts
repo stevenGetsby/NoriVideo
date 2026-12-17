@@ -1,0 +1,36 @@
+import { describe, expect, it } from 'vitest'
+import { originalProducts, verifyProducts } from '@/lib/batch-workflow/product-protection'
+import { stageEngine, requiredReferences } from '@/lib/batch-workflow/stage-engine'
+import type { WorkflowSkillDTO } from '@/lib/batch-workflow/types'
+
+const skill = { stage: 'script_rewrite', persistedPackage: true, packageOrigin: 'stored',
+  skillPackage: { files: { 'SKILL.md': 'x', 'references/rules.md': 'x' } } } as unknown as WorkflowSkillDTO
+
+describe('manual package execution', () => {
+  it('keeps explicit prompt, auto mode and generated packages outside the agent', () => {
+    expect(stageEngine(skill, 'script_rewrite', undefined, true)).toBe('package_agent')
+    expect(stageEngine(skill, 'script_rewrite', 'system_prompt', true)).toBe('system_prompt')
+    expect(stageEngine(skill, 'script_rewrite', undefined, false)).toBe('legacy')
+    expect(stageEngine({ ...skill, packageOrigin: 'generated' }, 'script_rewrite', undefined, true)).toBe('legacy')
+    expect(stageEngine({ ...skill, persistedPackage: false }, 'script_rewrite', undefined, true)).toBe('legacy')
+    expect(stageEngine(skill, 'storyboard', 'skill_package', true)).toBe('legacy')
+  })
+  it('keeps reading order and leaves optional files on demand', () => {
+    expect(requiredReferences('强制先读取 `references/z.md`，再读取 `references/a.md`。按需 references/b.md；必读 references/a.md')).toEqual(['references/z.md','references/a.md'])
+  })
+})
+
+describe('S2 source merchandise', () => {
+  const script = '买一盘梅菜扣肉。今天做梅菜扣肉，端出梅菜扣肉。撕开一袋清香蒸炒酱。拿起这款清香蒸炒酱。手拿清香蒸炒酱，点小黄车下单。'
+  const names = originalProducts(script)
+  it('tracks the product and the demo independently and avoids ordinary scripts', () => {
+    expect(names).toEqual(['梅菜扣肉','清香蒸炒酱'])
+    expect(originalProducts('端来一盘水果，孩子吃水果，再买水果。')).toEqual([])
+    expect(originalProducts(script.replaceAll('清香蒸炒酱','五六十'))).toEqual(['梅菜扣肉'])
+  })
+  it('blocks a rename before parallel work and a missing product even if the title contains it', () => {
+    expect(() => verifyProducts(names, '总纲', { propRenameMap: { 梅菜扣肉酱袋: '老鸭汤料包' } })).toThrow('总纲商品保护')
+    expect(() => verifyProducts(names, '终稿', { title: '清香蒸炒酱', scenes: [{ dialogue: '梅菜扣肉' }] })).toThrow('缺少「清香蒸炒酱」')
+    expect(() => verifyProducts(names, '终稿', { scenes: [{ visualAction: '拿出清香蒸炒酱', dialogue: '梅菜扣肉' }] })).not.toThrow()
+  })
+})

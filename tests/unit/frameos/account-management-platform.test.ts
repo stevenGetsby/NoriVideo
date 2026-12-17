@@ -50,7 +50,9 @@ describe('three-level account management wiring', () => {
     expect(platformSignIn).toContain('href={workspaceSignInUrl}')
     expect(platformSignInPage).toContain("process.env.PUBLIC_APP_URL || 'http://localhost:3000'")
     expect(rootMiddleware).toContain('isPlatformAdminPage(pathname)')
-    expect(rootMiddleware).toContain("target.port = process.env.ADMIN_PUBLIC_PORT || '8080'")
+    expect(rootMiddleware).toContain('return buildSafePlatformAdminUrl({')
+    expect(rootMiddleware).toContain('NextResponse.redirect(platformAdminUrl(request, targetPath))')
+    expect(rootMiddleware).toContain("process.env.ADMIN_PUBLIC_PORT || '8080'")
     expect(shell).toContain("session?.user?.role === 'admin'")
     expect(shell).toContain("pathname: '/account-management'")
     expect(shell).toContain('团队管理')
@@ -186,7 +188,7 @@ describe('three-level account management wiring', () => {
     expect(platform).toContain('formatUsageMoney(row.cost)')
     expect(platform).not.toContain('Token 用量（工作区合计）')
     expect(subaccounts).toContain('account.usage.byType')
-    expect(subaccounts).toContain('formatUsageMoney(row.cost)')
+    expect(subaccounts).toContain('points(cnyToPoints(row.cost))')
   })
 
   it('lets a manager permanently remove a child without cascading team data', () => {
@@ -200,7 +202,7 @@ describe('three-level account management wiring', () => {
     expect(updateRoute).toContain('tx.projectMember.deleteMany')
     expect(subaccounts).toContain('title="删除子账号"')
     expect(subaccounts).toContain("deletingId === account.id ? '删除中…' : '删除'")
-    expect(subaccounts).toContain('sticky right-0')
+    expect(subaccounts).not.toContain('sticky right-0')
   })
 
   it('lets both management levels cap a child account daily usage', () => {
@@ -256,7 +258,7 @@ describe('three-level account management wiring', () => {
     expect(dialog).toContain("title: '分配积分'")
     // 列表行与账本都展示成员的积分方式。
     expect(subaccounts).toContain("account.pointMode === 'allocated' ? '分配积分' : '无限积分'")
-    expect(subaccounts).toContain('成员可用积分合计')
+    expect(subaccounts).toContain('成员可用积分')
     // 余额接口只下发身份与模式，不泄露管理账号钱包金额。
     expect(balanceRoute).toContain('pointMode: spendable.pointMode')
     expect(balanceRoute).toContain('creditAvailable')
@@ -273,7 +275,7 @@ describe('three-level account management wiring', () => {
     const route = readSource('src/app/api/admin/accounts/[userId]/credits/route.ts')
     const bulkRoute = readSource('src/app/api/admin/accounts/bulk-credits/route.ts')
     const dialog = readSource('src/components/frameos/FosAccountManagementParts.tsx')
-    expect(subaccounts).toContain('>设置额度</button>')
+    expect(subaccounts).toContain('>编辑与设置额度</button>')
     expect(subaccounts).toContain('个人积分')
     expect(subaccounts).toContain("openCreditOperation('allocate'")
     expect(subaccounts).toContain('data-testid="bulk-allocate-open"')

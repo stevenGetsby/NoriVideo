@@ -1,3 +1,4 @@
+import { TEAM_BATCH_LIMIT } from '@/lib/account/team-limits'
 import { NextRequest, NextResponse } from 'next/server'
 import { apiHandler, ApiError, getIdempotencyKey } from '@/lib/api-errors'
 import { forbidden, isErrorResponse, requireUserAuth } from '@/lib/api-auth'
@@ -27,8 +28,8 @@ export const POST = apiHandler(async (request: NextRequest) => {
     throw new ApiError('INVALID_PARAMS', { message: '请选择要分配积分的子账号。' })
   }
   const userIds = Array.from(new Set(body.userIds.map((id) => id.trim())))
-  if (userIds.length < 1 || userIds.length > 100) {
-    throw new ApiError('INVALID_PARAMS', { message: '一次请选择 1–100 个子账号。' })
+  if (userIds.length < 1 || userIds.length > TEAM_BATCH_LIMIT) {
+    throw new ApiError('INVALID_PARAMS', { message: `一次请选择 1–${TEAM_BATCH_LIMIT} 个子账号。` })
   }
   if (body.note !== undefined && (typeof body.note !== 'string' || body.note.trim().length > 200)) {
     throw new ApiError('INVALID_PARAMS', { message: '备注不能超过 200 个字符。' })

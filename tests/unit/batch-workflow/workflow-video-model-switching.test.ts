@@ -557,7 +557,7 @@ describe('workflow video model switching contracts', () => {
       resolution: '480p',
       aspectRatio: '16:9',
       generateAudio: true,
-      prompt: '小宇 推门而入',
+      prompt: '小宇 推门而入\n禁止生成字幕、花字或其他叠加文字。对白和旁白仅作声音及口型参考，保留场景中原有的实物文字。',
     })
     expect(s2Placeholder).toMatchObject({
       modelKey: 'textonly::t2v-model',
@@ -595,7 +595,7 @@ describe('workflow video model switching contracts', () => {
       duration: 8,
       resolution: '480p',
       referenceSyntax: 'wan',
-      prompt: '小宇 推门而入',
+      prompt: s1Placeholder?.prompt,
     })
     expect(callsByPrompt.get('textonly::t2v-model')).toMatchObject({
       videoModel: 'textonly::t2v-model',

@@ -4,6 +4,8 @@ import { TASK_TYPE, type TaskJobData } from '@/lib/task/types'
 
 const runBatchItemStageMock = vi.hoisted(() => vi.fn())
 const reportTaskProgressMock = vi.hoisted(() => vi.fn(async () => undefined))
+const activeMock = vi.hoisted(() => vi.fn(async () => true))
+vi.mock('@/lib/task/service', () => ({ isTaskActive: activeMock }))
 const flushMock = vi.hoisted(() => vi.fn(async () => undefined))
 const callbacksMock = vi.hoisted(() => vi.fn(() => ({ flush: flushMock })))
 
@@ -59,6 +61,30 @@ describe('handleBatchWorkflowStageTask', () => {
     vi.clearAllMocks()
   })
 
+  it('keeps a committed Agent result after a late stream failure but honors cancellation', async () => {
+    const job = buildJob({ batchRunId: 'run-1', executionKey: 'execution-1', stage: 'script_rewrite', stageParamsOverride: { packageAgentV2: { id: 'a' } } })
+    runBatchItemStageMock.mockResolvedValue(result('waiting_review'))
+    flushMock.mockRejectedValueOnce(new Error('Task terminated during worker_llm_stream'))
+    await expect(handleBatchWorkflowStageTask(job)).resolves.toMatchObject({ outcome: 'waiting_review' })
+    expect(callbacksMock).toHaveBeenCalledWith(job, expect.anything(), undefined, { progressOnly: true, packageProgress: expect.any(Function) })
+    expect(runBatchItemStageMock).toHaveBeenCalledTimes(1)
+    activeMock.mockResolvedValueOnce(false)
+    flushMock.mockRejectedValueOnce(new Error('cancelled'))
+    await expect(handleBatchWorkflowStageTask(job)).rejects.toThrow('cancelled')
+  })
+
+  it('reports completed storyboard chunks without going backwards as new requests start',async()=>{
+    const job=buildJob({batchRunId:'run-1',executionKey:'exec',stage:'storyboard',stageParamsOverride:{packageAgentV2:{id:'a'}}})
+    runBatchItemStageMock.mockImplementationOnce(async({onPackageRequest,onChunk})=>{
+      for (const n of [2,1]) {await onPackageRequest(`storyboard.chunk_${n}`,n,8);await onChunk(n,2)}
+      return result('waiting_review',{stageStates:{storyboard:{status:'waiting_review'}}})
+    })
+    await handleBatchWorkflowStageTask(job)
+    const progress=reportTaskProgressMock.mock.calls as unknown as [unknown,number,{message?:string}][]
+    expect(progress.map(p=>p[1])).toEqual(progress.map(p=>p[1]).sort((a,b)=>a-b))
+    expect(progress.map(p=>p[2]?.message)).toContain('分镜已完成 2/2 段')
+  })
+
   it('restores workspace owner and actor from the trusted task data', async () => {
     runBatchItemStageMock.mockResolvedValue(result('waiting_review'))
     const job = buildJob()
@@ -111,6 +137,17 @@ describe('handleBatchWorkflowStageTask', () => {
     expect(reportTaskProgressMock).toHaveBeenLastCalledWith(job, 100, expect.objectContaining({
       stage: 'batch_workflow_stage_skipped', executionKey: 'execution-1',
     }))
+  })
+
+  it('reports the real package phase and keeps the failure visible even while an earlier artifact is reviewable',async()=>{
+    const job=buildJob({batchRunId:'run-1',stage:'script_rewrite',executionKey:'x',stageParamsOverride:{packageAgentV2:{}}})
+    runBatchItemStageMock.mockImplementationOnce(async ({onPackageRequest})=>{
+      await onPackageRequest('batch-workflow.script_rewrite.g1_1',1,16)
+      await onPackageRequest('batch-workflow.script_rewrite.bible',2,16)
+      return {...result('failed'),attemptError:'outline is invalid'}
+    })
+    await expect(handleBatchWorkflowStageTask(job)).rejects.toThrow('outline is invalid')
+    expect(reportTaskProgressMock).toHaveBeenLastCalledWith(job,32,expect.objectContaining({stepTitle:'编制总纲'}))
   })
 
   it('maps QC failures to QC_FAILED and forwards qc report details', async () => {

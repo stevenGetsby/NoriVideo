@@ -4,7 +4,7 @@ import { confirmAction } from '@/lib/ui/feedback'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { AppIcon } from '@/components/ui/icons'
-import { statTileStyle } from '@/components/workspace/stat-tile-hue'
+import { cnyToPoints } from '@/lib/billing/credit-policy'
 import { apiFetch } from '@/lib/api-fetch'
 import { readApiErrorMessage } from '@/lib/api/read-error-message'
 import type { AccountCredits } from '@/lib/account/credits'
@@ -18,7 +18,6 @@ import {
 } from '@/lib/account/permissions'
 import {
   emptyModelUsageSummary,
-  formatUsageMoney,
   type ModelUsageSummary,
 } from '@/lib/platform-services/model-type-usage'
 import { FosShell } from './FosShell'
@@ -81,7 +80,7 @@ interface AccountDraft {
   pointMode: PointMode
 }
 
-const SUBACCOUNT_GRID_COLS = 'grid-cols-[36px_minmax(145px,1.1fr)_96px_68px_118px_96px_128px_132px_178px_112px_400px]'
+const points = (value: number) => value.toLocaleString('zh-CN', {maximumFractionDigits: 6})
 
 const NEW_ACCOUNT_DRAFT: AccountDraft = {
   accountType: 'subaccount',
@@ -114,16 +113,8 @@ function formatNumber(value: number) {
   }).format(value)
 }
 
-function Credits({ credits }: { credits: AccountCredits }) {
-  return (
-    <span className="flex items-center gap-2 text-[10px] text-[var(--fos-text-2)]">
-      <span className="inline-flex items-center gap-1"><i className="flex h-4 w-4 items-center justify-center rounded-full bg-amber-400 text-[9px] not-italic text-amber-950">¥</i>{credits.coins}</span>
-      <span className="inline-flex items-center gap-1"><i className="flex h-4 w-4 items-center justify-center rounded-full bg-[var(--fos-brand-solid)] text-[8px] not-italic text-on-brand">◆</i>{credits.points}</span>
-    </span>
-  )
-}
-
 export function FosAccountManagementClient() {
+  const [expanded, setExpanded] = useState<string | null>(null)
   const { data: session } = useSession()
   const [workspace, setWorkspace] = useState<ManagedWorkspace | null>(null)
   const [loading, setLoading] = useState(true)
@@ -405,11 +396,11 @@ export function FosAccountManagementClient() {
   return (
     <FosShell activeKey="accounts">
       <div className="fos-scroll">
-        <section className="mx-auto w-full max-w-[1180px] px-8 py-7">
+        <section className="mx-auto w-full max-w-[1180px] px-3 py-6 sm:px-6">
           <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
             <div>
               <h1 className="text-[24px] font-bold text-[var(--fos-text-1)]">团队管理</h1>
-              <p className="mt-1 text-[12px] text-[var(--fos-text-3)]">统一创作能力，集中管理账号、项目组长、状态、密码、积分和用量。</p>
+
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" className="fos-btn fos-btn-ghost" data-testid="team-invite-codes-open" onClick={() => setInviteModalOpen(true)}>
@@ -423,25 +414,24 @@ export function FosAccountManagementClient() {
 
           <TeamManagementTabs active="members" />
 
-          <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {([
-              ['total', '我的可用积分', formatNumber(workspace?.manager.credits.points || 0)],
-              ['memberTotal', '成员可用积分合计', formatNumber(subaccounts.reduce((sum, account) => sum + (account.credits.points || 0), 0))],
-              ['subaccounts', '角色子账号', subaccounts.length],
-              ['projects', '工作区作品', workspace?.usage.projects || 0],
-              ['assets', '工作区资产', workspace?.usage.assets || 0],
-              ...((workspace?.usage.byType || emptyModelUsageSummary().byType).map((row): [string, string, string] => (
-                [row.type, `${row.label}模型`, formatUsageMoney(row.cost)]
-              ))),
-            ] as Array<[string, string, string | number]>).map(([key, label, value]) => (
-              <div key={label} style={statTileStyle(key)} className="fos-stat-tile px-5 py-4">
-                <span className="text-[12px] text-[var(--fos-text-3)]">{label}</span>
-                <strong className="mt-2 block text-[22px] text-[var(--hue)]">{value}</strong>
+          <div className="mb-4 grid grid-cols-2 gap-4 rounded-2xl border border-[var(--fos-border-soft)] bg-[var(--fos-bg-2)] p-5 sm:grid-cols-4">
+            {[
+              ['我的可用积分', points(workspace?.manager.credits.points || 0)],
+              ['成员可用积分', points(subaccounts.reduce((sum, account) => sum + account.credits.points, 0))],
+              ['团队成员', subaccounts.length],
+              ['作品 / 资产', `${workspace?.usage.projects || 0} / ${workspace?.usage.assets || 0}`],
+            ].map(([label, value]) => (
+              <div key={label} className="min-w-0 text-xs text-[var(--fos-text-3)]">{label}
+                <strong className="mt-1 block break-all text-lg tabular-nums text-[var(--fos-text-1)]">{value}</strong>
               </div>
             ))}
           </div>
-
-          <AccountCapabilitiesNotice />
+          <details className="mb-4 text-xs text-[var(--fos-text-3)]">
+            <summary className="cursor-pointer">模型用量与积分规则</summary>
+            <div className="my-3 flex flex-wrap gap-4">{(workspace?.usage.byType || emptyModelUsageSummary().byType).map(row => <span key={row.type}>{row.label} {points(cnyToPoints(row.cost))} 积分</span>)}</div>
+            <p className="mb-3 leading-5">无限积分模式下，成员余额不足时由管理账号补足。分配积分模式下，成员只能使用自己的余额。每日额度为 0 时禁止生成。</p>
+            <AccountCapabilitiesNotice />
+          </details>
           {pageNotice ? <div role="status" className="mb-4 rounded-[9px] border border-[var(--fos-success)]/25 bg-[var(--fos-success-soft)] px-4 py-3 text-[12px] text-[var(--fos-success)]">{pageNotice}</div> : null}
 
           {pageError ? (
@@ -455,7 +445,7 @@ export function FosAccountManagementClient() {
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--fos-border-soft)] px-5 py-4">
               <div className="min-w-0 flex-1">
                 <h2 className="text-[13px] font-bold text-[var(--fos-text-1)]">{workspace?.manager.username || '当前管理账号'}的子账号</h2>
-                <p className="mt-1 text-[11px] leading-5 text-[var(--fos-text-3)]">成员点生成，积分记在成员自己的账上。“无限积分”的成员积分不够时，自动从你的账号补足差额；“分配积分”的成员只用分配给他的积分。每日额度 0 禁止生成，unlimited 不限每日用量。</p>
+
               </div>
               <div className="fos-accounts-toolbar flex flex-wrap items-center gap-2.5">
                 <SubaccountSearchInput
@@ -464,14 +454,15 @@ export function FosAccountManagementClient() {
                   totalCount={subaccounts.length}
                   filteredCount={filteredSubaccounts.length}
                 />
+                <button type="button" className="fos-btn fos-btn-ghost" disabled={!visibleActiveSubaccounts.length} onClick={toggleSelectAllVisible}>{allVisibleActiveSelected ? '取消全选' : '全选启用成员'}（{visibleActiveSubaccounts.length}）</button>
                 <button type="button" data-testid="bulk-allocate-open" className="fos-btn fos-btn-ghost" disabled={!selectedIds.size} onClick={openBulkAllocate}>批量分配（{selectedIds.size}）</button>
               </div>
             </div>
             <div className="overflow-x-auto">
-              <div className="fos-accounts-table min-w-[1660px] w-full">
-                <div className={`fos-accounts-head grid ${SUBACCOUNT_GRID_COLS} items-stretch gap-3 border-b border-[var(--fos-border-mid)] pl-5 text-[11px] font-semibold text-[var(--fos-text-3)] [&>*]:min-w-0 [&>*]:py-3`}>
-                  <span className="flex items-center"><input type="checkbox" className="accent-[var(--fos-primary)] cursor-pointer disabled:cursor-not-allowed" data-testid="account-select-all" aria-label="全选启用子账号" checked={allVisibleActiveSelected} disabled={visibleActiveSubaccounts.length === 0} onChange={toggleSelectAllVisible} /></span><span className="flex items-center">子账号</span><span className="flex items-center">身份</span><span className="flex items-center">状态</span><span className="flex items-center">个人积分</span><span className="flex items-center" title="近 90 天管理账号为该成员承担的积分：切换前直接从管理账号扣的生成，加上切换后自动补足给该成员的积分。">近90天代付</span><span className="flex items-center">今日额度 / 用量</span><span className="flex items-center">并发上限</span><span className="flex items-center">模型金额</span><span className="flex items-center">最后登录</span>
-                  <span className="fos-accounts-sticky-col is-head sticky right-0 z-10 flex items-center justify-end pl-3 pr-5 text-[var(--fos-text-2)]">操作</span>
+              <div className="fos-accounts-table w-full">
+                <div className="fos-accounts-head member-grid">
+                  <span className="flex items-center"><input type="checkbox" className="accent-[var(--fos-primary)] cursor-pointer disabled:cursor-not-allowed" data-testid="account-select-all" aria-label="全选启用子账号" checked={allVisibleActiveSelected} disabled={visibleActiveSubaccounts.length === 0} onChange={toggleSelectAllVisible} /></span><span>成员</span><span>个人积分</span><span>近90天代付</span><span>今日用量 / 额度</span>
+                  <span className="text-right">操作</span>
                 </div>
                 {loading ? (
                   <div className="px-5 py-12 text-center text-[11px] text-[var(--fos-text-4)]">正在加载子账号…</div>
@@ -485,26 +476,27 @@ export function FosAccountManagementClient() {
                     </button>
                   </div>
                 ) : filteredSubaccounts.map((account) => (
-                    <div key={account.id} className={`fos-accounts-row grid ${SUBACCOUNT_GRID_COLS} items-center gap-3 border-b border-[var(--fos-border-soft)] pl-5 last:border-b-0 [&>*]:min-w-0 [&>*:not(input)]:py-4`}>
+                    <div key={account.id} className="fos-accounts-row member-grid">
                       <input type="checkbox" className="accent-[var(--fos-primary)] cursor-pointer disabled:cursor-not-allowed" data-testid={`account-select-${account.id}`} aria-label={`选择 ${account.username}`} checked={selectedIds.has(account.id)} disabled={account.status !== 'active'} title={account.status !== 'active' ? '已停用的账号不能分配' : '选择成员'} onChange={() => toggleSelected(account.id)} />
                       <div className="flex min-w-0 items-center gap-2">
                         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fos-primary-soft)] text-[var(--fos-primary-text)]"><AppIcon name="user" className="h-4 w-4" /></span>
-                        <span className="truncate text-[12px] font-semibold text-[var(--fos-text-1)]">{account.username}</span>
+                        <div className="min-w-0"><strong className="block truncate" title={account.username}>{account.username}</strong>
+                          <small>{account.projectLeader ? '项目组长' : '创作成员'} · <span className={account.status === 'active' ? 'text-[var(--fos-success)]' : ''}>{account.status === 'active' ? '启用' : '停用'}</span></small>
+                        </div>
                       </div>
-                      <span className={`w-fit rounded-full border px-2 py-1 text-[10px] font-semibold ${account.projectLeader ? 'border-[var(--fos-info)]/25 bg-[var(--fos-info-soft,rgb(56_189_248_/_0.12))] text-[var(--fos-info)]' : 'border-[var(--fos-border-strong)] bg-[var(--fos-fill-soft)] text-[var(--fos-text-2)]'}`}>{account.projectLeader ? '项目组长' : '创作成员'}</span>
-                      <span className={`flex w-fit items-center gap-1.5 text-[10px] font-medium ${account.status === 'active' ? 'text-[var(--fos-success)]' : 'text-[var(--fos-text-4)]'}`}>
-                        <i className={`h-1.5 w-1.5 rounded-full ${account.status === 'active' ? 'bg-[var(--fos-success)]' : 'bg-[var(--fos-text-5)]'}`} />
-                        {account.status === 'active' ? '启用' : '停用'}
-                      </span>
-                      <span className="flex flex-col gap-1">
-                        <Credits credits={account.credits} />
-                        <span className={`w-fit rounded-full border px-2 py-1 text-[10px] font-semibold ${account.pointMode === 'allocated' ? 'border-[var(--fos-border-strong)] bg-[var(--fos-fill-soft)] text-[var(--fos-text-2)]' : 'border-[var(--fos-success)]/25 bg-[var(--fos-success-soft)] text-[var(--fos-success)]'}`}>
-                          {account.pointMode === 'allocated' ? '分配积分' : '无限积分'}
-                        </span>
-                      </span>
-                      <span className="text-[11px] text-[var(--fos-text-2)]">{formatNumber(account.managerPaid90dPoints || 0)}</span>
-                      <DailyUsageCell usage={account.usageToday} />
-                      <span className="flex flex-col gap-1" data-testid={`subaccount-concurrency-cell-${account.id}`}>
+                      <div data-label="个人积分"><strong>{points(account.credits.points)}</strong>
+                        <small>{account.pointMode === 'allocated' ? '分配积分' : '无限积分'}</small>
+                      </div>
+                      <div data-label="近90天代付" title={points(account.managerPaid90dPoints || 0)}>{formatNumber(account.managerPaid90dPoints || 0)}</div>
+                      <div data-label="今日额度"><DailyUsageCell usage={account.usageToday} /></div>
+                      <div className="member-actions">
+                        <button type="button" className="fos-btn fos-btn-ghost fos-btn-sm" onClick={() => setLedgerTarget(account)}>流水</button>
+                        <button type="button" className="fos-btn fos-btn-ghost fos-btn-sm" onClick={() => openCreditOperation('allocate', account)}>分配</button>
+                        <button type="button" className="fos-btn fos-btn-ghost fos-btn-sm" aria-expanded={expanded === account.id} onClick={() => setExpanded(expanded === account.id ? null : account.id)}>{expanded === account.id ? '收起' : '管理'}</button>
+                      </div>
+                      {expanded === account.id && <div className="member-detail">
+                      <span>最后登录 {formatDate(account.lastLoginAt)}</span>
+                      <span className="flex items-center gap-2" data-testid={`subaccount-concurrency-cell-${account.id}`}>
                         {(() => {
                           const c = concurrencyByUserId[account.id] ?? { analysis: 5, image: 5, video: 5, voice: 5, cap: 10 }
                           return (
@@ -519,22 +511,19 @@ export function FosAccountManagementClient() {
                         {(account.usage.byType || emptyModelUsageSummary().byType).map((row) => (
                           <span key={row.type}>
                             {row.label}
-                            <strong className="ml-1 text-[12px] text-[var(--fos-text-1)]">{formatUsageMoney(row.cost)}</strong>
+                            <strong className="ml-1 text-[12px] text-[var(--fos-text-1)]">{points(cnyToPoints(row.cost))} 分</strong>
                           </span>
                         ))}
                       </span>
-                      <span className="text-[10px] text-[var(--fos-text-4)]">{formatDate(account.lastLoginAt)}</span>
-                      <span className="fos-accounts-sticky-col sticky right-0 z-10 flex shrink-0 self-stretch items-center justify-end gap-2 pl-3 pr-5">
-                        <button type="button" className="fos-btn fos-btn-ghost fos-btn-sm" onClick={() => setLedgerTarget(account)}>流水</button>
-                        <button type="button" className="fos-btn fos-btn-ghost fos-btn-sm" onClick={() => openCreditOperation('allocate', account)}>分配</button>
+                      <span className="ml-auto flex flex-wrap gap-2">
                         <button type="button" className="fos-btn fos-btn-ghost fos-btn-sm" disabled={account.credits.points <= 0} title="把该成员的积分收回到管理账号" onClick={() => openCreditOperation('reclaim', account)}>收回</button>
-                        <button type="button" className="fos-btn fos-btn-primary fos-btn-sm" onClick={() => openEdit(account)}>设置额度</button>
-                        <button type="button" className="fos-btn fos-btn-ghost fos-btn-sm" onClick={() => openEdit(account)}>编辑</button>
+                        <button type="button" className="fos-btn fos-btn-ghost fos-btn-sm" onClick={() => openEdit(account)}>编辑与设置额度</button>
                         <button type="button" className="fos-btn fos-btn-danger fos-btn-sm" title="删除子账号" aria-label={`删除子账号 ${account.username}`} disabled={deletingId === account.id} onClick={() => void deleteAccount(account)}>
                           <AppIcon name="trash" className="h-3.5 w-3.5" />
                           {deletingId === account.id ? '删除中…' : '删除'}
                         </button>
                       </span>
+                      </div>}
                     </div>
                 ))}
               </div>

@@ -185,45 +185,34 @@ describe('FosAccountManagement Day-mode sticky column & contrast polish', () => 
     delete document.documentElement.dataset.noriTheme
   })
 
-  it('renders sticky 操作 header and row cells without hardcoded dark shadow or negative margin overlap', async () => {
+  it('keeps points and primary controls visible and expands secondary actions per member', async () => {
     await act(async () => {
       root.render(<FosAccountManagementClient />)
     })
 
-    const table = host.querySelector('.min-w-\\[1660px\\]')
+    const table = host.querySelector('.fos-accounts-table')
     expect(table).not.toBeNull()
     expect(table?.classList.contains('fos-accounts-table')).toBe(true)
 
     const headerRow = table?.firstElementChild
     expect(headerRow?.classList.contains('fos-accounts-head')).toBe(true)
 
-    const stickyHeader = headerRow?.querySelector('span.sticky')
-    expect(stickyHeader).not.toBeNull()
-    expect(stickyHeader?.textContent).toBe('操作')
-    expect(stickyHeader?.className).toContain('fos-accounts-sticky-col')
-    expect(stickyHeader?.className).toContain('is-head')
-    expect(stickyHeader?.className).toContain('sticky')
-    expect(stickyHeader?.className).toContain('right-0')
-    expect(stickyHeader?.className).toContain('pr-5')
-    expect(stickyHeader?.className).not.toContain('rgba(19,19,25,.92)')
-    expect(stickyHeader?.className).not.toContain('-my-3')
+    expect(headerRow?.textContent).toContain('操作')
+    expect(table?.querySelector('.sticky')).toBeNull()
+    expect(table?.textContent).not.toContain('¥')
 
     const rows = Array.from(table?.querySelectorAll(':scope > div:not(:first-child)') ?? [])
     expect(rows).toHaveLength(2)
 
     for (const row of rows) {
       expect(row.classList.contains('fos-accounts-row')).toBe(true)
-      const stickyCell = row.querySelector('span.sticky')
-      expect(stickyCell).not.toBeNull()
-      expect(stickyCell?.className).toContain('fos-accounts-sticky-col')
-      expect(stickyCell?.className).toContain('sticky')
-      expect(stickyCell?.className).toContain('right-0')
-      expect(stickyCell?.className).toContain('self-stretch')
-      expect(stickyCell?.className).toContain('pr-5')
-      expect(stickyCell?.className).not.toContain('rgba(19,19,25,.92)')
-      expect(stickyCell?.className).not.toContain('-my-4')
-      const buttons = Array.from(stickyCell?.querySelectorAll('button') ?? []).map((btn) => btn.textContent?.trim())
-      expect(buttons).toEqual(['流水', '分配', '收回', '设置额度', '编辑', '删除'])
+      const buttons = Array.from(row.querySelectorAll<HTMLButtonElement>('.member-actions button'))
+      expect(buttons.map(b => b.textContent)).toEqual(['流水', '分配', '管理'])
+      expect(row.querySelector('.member-detail')).toBeNull()
+      await act(async () => { buttons[2].click() })
+      expect(table?.querySelectorAll('.member-detail')).toHaveLength(1)
+      expect(row.querySelector('.member-detail')?.textContent).toContain('编辑与设置额度')
+      expect(row.querySelector('.member-detail')?.textContent).toContain('删除')
     }
 
     const html = host.innerHTML
@@ -315,14 +304,11 @@ describe('FosAccountManagement Day-mode sticky column & contrast polish', () => 
     }
 
     expect(client).toContain("import './team-accounts.css'")
-    expect(client).toContain('fos-accounts-sticky-col')
-    expect(client).toContain('sticky right-0')
-
+    expect(client).not.toContain('sticky right-0')
     expect(css).toContain('html[data-nori-theme="light"]')
-    expect(css).toContain('--fos-accounts-head-bg')
-    expect(css).toContain('--fos-accounts-row-bg')
-    expect(css).toContain('--fos-accounts-sticky-shadow')
-    expect(css).toContain('clip-path: inset(0 0 0 -18px)')
+    expect(css).toContain('container-type: inline-size')
+    expect(css).toContain('@container')
+    expect(css).toContain('var(--fos-border-soft)')
     expect(css).not.toContain('linear-gradient')
     expect(css).not.toContain('radial-gradient')
   })

@@ -1,3 +1,4 @@
+import { providerFailure } from '@/lib/errors/provider-failure'
 import { getProviderConfig } from '@/lib/api-config'
 import type { PollResult } from '@/lib/async-poll'
 import { sanitizePublicError } from '@/lib/errors/sanitize-public-error'
@@ -42,14 +43,9 @@ async function queryTopenrouterWanTaskStatus(input: {
 
     const status = readString(output.task_status).toUpperCase()
     if (status === 'FAILED' || status === 'CANCELED' || status === 'CANCELLED') {
-      const code = readString(output.code)
-      const message = readString(output.message)
-      const rawError = code && message && !message.includes(code)
-        ? `${code}: ${message}`
-        : (message || code || `TopenRouter task ${status.toLowerCase()}`)
       return {
         status: 'failed',
-        error: sanitizePublicError(rawError),
+        error: providerFailure(output, `TopenRouter task ${status.toLowerCase()}`),
       }
     }
     // PENDING, RUNNING, and UNKNOWN continue polling conservatively per Wan 3.0 gateway spec.
@@ -126,10 +122,9 @@ export async function queryTopenrouterTaskStatus(input: {
     if (!record) throw new Error('TOPENROUTER_STATUS_RESPONSE_INVALID')
     const status = readString(record.status).toLowerCase()
     if (status === 'failed' || status === 'cancelled' || status === 'canceled' || status === 'expired') {
-      const error = asRecord(record.error)
       return {
         status: 'failed',
-        error: sanitizePublicError(readString(error?.message) || `TopenRouter task ${status}`),
+        error: providerFailure(record, `TopenRouter task ${status}`),
       }
     }
     if (status !== 'succeeded') return { status: 'pending' }

@@ -1,9 +1,15 @@
 'use client'
 
 import './batch-workflow.css'
+import './skill-source.css'
+import './workflow-layout.css'
+import { StageSkillSource, SkillSourcePicker } from './StageSkillSource'
+import { stageEngine } from '@/lib/batch-workflow/stage-engine'
+import { newSkillPreferences, stageSource } from '@/lib/batch-workflow/skill-source'
+import type { SkillSourceMode } from '@/lib/batch-workflow/types'
 import { workflowErrorText } from '@/lib/batch-workflow/workflow-error-text'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { useSession } from 'next-auth/react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import * as NextAuthReact from 'next-auth/react'
 import { viewerEntryPermissions } from '@/lib/permissions/gallery-entry'
 import { useSearchParams } from 'next/navigation'
 import { Link, useRouter } from '@/i18n/navigation'
@@ -22,6 +28,8 @@ import {
 } from '@/lib/frameos/multipart-upload-client'
 import { apiFetch } from '@/lib/api-fetch'
 import { readApiErrorMessage } from '@/lib/api/read-error-message'
+import { stageConflict } from '@/lib/batch-workflow/stage-integrity'
+import { stage3Reminder } from '@/lib/batch-workflow/rewrite-revision'
 import { confirmAction } from '@/lib/ui/feedback'
 import { toCanvasDisplayImageUrl, toVideoPosterUrl } from '@/lib/media/image-url'
 import { notifyProjectChanged } from '@/lib/projects/change-client'
@@ -76,6 +84,7 @@ import {
 import {
   WORKFLOW_IMAGE_RATIO_LABELS,
   WORKFLOW_VIDEO_RATIO_LABELS,
+  modelDeclaresNoImageResolution,
   normalizeImageAspectRatioForOptions,
   normalizeVideoAspectRatioForOptions,
   resolveImageAspectRatioOptions,
@@ -83,6 +92,7 @@ import {
 } from './model-config-normalize'
 import { SkillRefinementDock } from './SkillRefinementDock'
 import { SkillLibraryModal } from './SkillLibraryModal'
+import { PackageStageControl } from './PackageStageControl'
 import {
   describeWorkflowApiError,
   buildQcPanelViewModel,
@@ -524,6 +534,19 @@ const EMPTY_GEN_CONFIG: GenerationConfigState = {
   modelDisplayNames: {},
 }
 
+const FALLBACK_VIEWER_SESSION_CTX = createContext<
+  { data?: ReturnType<typeof NextAuthReact.useSession>['data'] } | undefined
+>(undefined)
+
+function useOptionalViewerSession() {
+  const rawCtx = (
+    NextAuthReact as unknown as { SessionContext?: typeof FALLBACK_VIEWER_SESSION_CTX }
+  ).SessionContext
+  const ctxVal = useContext(rawCtx ?? FALLBACK_VIEWER_SESSION_CTX)
+  if (rawCtx) return ctxVal?.data ?? null
+  return NextAuthReact.useSession()?.data ?? null
+}
+
 export function BatchWorkflowClient({
   projectId,
   canManageSkills = false,
@@ -537,7 +560,7 @@ export function BatchWorkflowClient({
 }) {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const { data: viewerSession } = useSession()
+  const viewerSession = useOptionalViewerSession()
   const viewer = viewerSession?.user
   const bootstrapCacheKey = `${viewer?.id || 'loading'}:${canManageSkills ? 'admin' : 'user'}:${projectId || '__standalone__'}`
   const initialBootstrap = WORKFLOW_BOOTSTRAP_CACHE.get(bootstrapCacheKey) ?? null
@@ -582,6 +605,16 @@ export function BatchWorkflowClient({
   const [openRunSwitcher, setOpenRunSwitcher] = useState(false)
   const [openWorkMenu, setOpenWorkMenu] = useState(false)
   const [openModelPopover, setOpenModelPopover] = useState<ModelSlotKind | null>(null)
+  // Keep the content edge aligned with the action bar on both overlay and classic scrollbars.
+  const alignWorkbench = useCallback((node: HTMLDivElement | null) => {
+    if (!node || typeof ResizeObserver === 'undefined') return
+    const sync = () => node.style.setProperty('--wf-scroll-width', `${node.offsetWidth - node.clientWidth}px`)
+    const observer = new ResizeObserver(sync)
+    observer.observe(node)
+    sync()
+    return () => observer.disconnect()
+  }, [])
+  const [modelSettingsOpen, setModelSettingsOpen] = useState(false)
   const [openModelMenu, setOpenModelMenu] = useState(false)
   const [openStageSkillPopover, setOpenStageSkillPopover] = useState<WorkflowStage | null>(null)
   const [renamingSkillId, setRenamingSkillId] = useState<string | null>(null)
@@ -690,6 +723,7 @@ export function BatchWorkflowClient({
   const [newRunTitle, setNewRunTitle] = useState('')
   const [newRunTemplateId, setNewRunTemplateId] = useState('')
   const [newRunMode, setNewRunMode] = useState<BatchRunMode>('gated')
+  const [newSkillSource, setNewSkillSource] = useState<SkillSourceMode>('skill_package')
   const [newRunVideoUnderstandingModel, setNewRunVideoUnderstandingModel] = useState<VideoUnderstandingModelId>(
     DEFAULT_WORKFLOW_MODEL_CONFIG.videoUnderstandingModel,
   )
@@ -1394,6 +1428,9 @@ export function BatchWorkflowClient({
     () => resolveStageSkill(activeStage),
     [activeStage, resolveStageSkill],
   )
+  const activeSource = stageSource(activeRun?.templateSnapshot.stageParams, activeStage)
+  const manualStage = activeRun?.runMode === 'gated' && activeRun.templateSnapshot.stages.some(s => s.stage === activeStage && s.gateMode === 'manual_review')
+  const nextEngine = stageEngine(activeStageSkill, activeStage, activeSource, manualStage)
   const resolvedStoryboardSkill = useMemo(() => {
     const base = resolveStageSkill('storyboard')
     if (!base) return null
@@ -1969,6 +2006,10 @@ export function BatchWorkflowClient({
           }
         : baseItem
       const blockReason = getStageRunBlockReason(itemForBlockCheck, stage)
+      const boardReviewOnly = stage === 'storyboard' && Boolean((opts?.stageParamsOverride as {packageAgentV2?:{boardCheck?:unknown}})?.packageAgentV2?.boardCheck)
+      if (boardReviewOnly && activeStageDirtyRef.current) throw Error('请先保存当前分镜草稿，再复核或修订。')
+      const reuseWarning = stage === 'storyboard' && !boardReviewOnly && stageConflict(itemForBlockCheck,stage)
+      if (!blockReason && reuseWarning && !await confirmAction({title:'沿用现有资产生成分镜？',message:`${reuseWarning} 本次按当前剧本生成并按量计费，不会重新出图。`,cancelLabel:'返回核对',confirmLabel:'沿用资产生成'})) return
       if (blockReason) throw new Error(blockReason)
       if (activeStageDirtyRef.current && opts?.forceRerun) {
         const ok = await confirmAction({
@@ -2160,6 +2201,11 @@ export function BatchWorkflowClient({
     options?: boolean | { silent?: boolean; clearStale?: boolean; syncFromStoryboard?: boolean; skipScriptRewrite?: boolean; skipStaleConflictPrompt?: boolean },
   ): Promise<boolean> => {
     if (!activeRun || !activeItem) throw new Error('当前没有可保存的工作流条目。')
+    if (stage === 'script_rewrite' && action === 'approve') {
+      const script = (editedOutput as RewrittenScriptArtifact | null) || activeItem.stageOutputs.script_rewrite
+      const warning = script && stage3Reminder(activeItem,script)
+      if (warning && !await confirmAction({title:'进入资产出图前再核对一下？',message:`${warning}。建议先在「对白核对」中查看。继续将以当前稿件进入 S3。`,cancelLabel:'返回核对',confirmLabel:'仍然进入 S3'})) return false
+    }
     const requestRunId = activeRun.id
     const requestItemId = activeItem.id
     const silent = typeof options === 'boolean' ? options : Boolean(options?.silent)
@@ -3103,6 +3149,7 @@ export function BatchWorkflowClient({
   }
 
   const resetNewRunDraft = () => {
+    setNewSkillSource('skill_package')
     setNewRunTitle('')
     setNewRunTitleTouched(false)
     setNewRunPastedScript('')
@@ -3202,6 +3249,7 @@ export function BatchWorkflowClient({
           templateId: tpl?.id || undefined,
           track: tpl?.track || undefined,
           runMode: newRunMode,
+          stageParams: newSkillPreferences(newSkillSource),
           modelConfig: newRunModelPatch,
           ...(seedItem ? { items: [seedItem] } : {}),
           ...(video
@@ -3266,6 +3314,7 @@ export function BatchWorkflowClient({
           track: tpl?.track || undefined,
           title: runTitle,
           runMode: newRunMode,
+          stageParams: newSkillPreferences(newSkillSource),
           modelConfig: buildNewRunModelConfig(),
           items: initialItems,
         }),
@@ -3772,6 +3821,14 @@ export function BatchWorkflowClient({
   const videoModelLabel = resolveModelDisplayLabel(modelConfig.videoModelKey, genConfig.rawVideoModels, mergedModelDisplayNames)
   const compactImageModelLabel = compactControlModelLabel(imageModelLabel)
   const compactVideoModelLabel = compactControlModelLabel(videoModelLabel)
+  const activeRawImageModel = useMemo(
+    () => genConfig.rawImageModels.find((m) => m.modelKey === modelConfig.imageModelKey) || null,
+    [genConfig.rawImageModels, modelConfig.imageModelKey],
+  )
+  const hideImageResolutionInChip = useMemo(
+    () => modelDeclaresNoImageResolution(activeRawImageModel || { modelKey: modelConfig.imageModelKey }),
+    [activeRawImageModel, modelConfig.imageModelKey],
+  )
 
   const projectOptionById = useMemo(
     () => new Map(projectOptions.map((item) => [item.id, item])),
@@ -4082,6 +4139,13 @@ export function BatchWorkflowClient({
                 </span>
                 <span className="wf-stage-text">
                   <span className="wf-stage-title">{({script_analysis:'视频理解', script_rewrite:'剧本改编', asset_extraction:'资产配图', storyboard:'分镜设计', video_gen:'视频生成与审片'})[stage]}</span>
+                  {compact && <span className="wf-step-hint">{({
+                    script_analysis: '从原片提取剧情',
+                    script_rewrite: '改写并确认剧本',
+                    asset_extraction: '为角色和场景配图',
+                    storyboard: '核对镜头、台词和时长',
+                    video_gen: '逐镜生成并检查成片',
+                  })[stage]}</span>}
                   {compact ? null : (
                     <>
                   <span className="wf-stage-status-tag wf-num">
@@ -4375,10 +4439,96 @@ export function BatchWorkflowClient({
         </header>
         {renderStepper(true)}
 
-        {/* One-Screen Visual Style, Skill, Understanding, Image & Video Control Strip */}
         {activeRun ? (
-          <div className="wf-control-strip" data-testid="wf-control-strip" role="toolbar" aria-label="画面风格、技巧、理解、图片与视频参数">
-            {/* 1. 画风 */}
+          <div className="wf-step-controls" data-testid="wf-control-strip">
+            {activeStage !== 'video_gen' && <div className="wf-step-tools" role="group" aria-label="本步设置">
+              <button
+                ref={skillChipRef}
+                type="button"
+                className={`wf-ctrl-chip is-skill${openStageSkillPopover === activeStage ? ' is-open' : ''}`}
+                data-testid="wf-control-skill"
+                aria-haspopup="menu"
+                aria-expanded={openStageSkillPopover === activeStage}
+                title={`本步技巧（${WORKFLOW_STAGE_META[activeStage].label}）：${activeStageSkill?.name || '默认配方'}${activeStageSkill?.description ? ` — ${activeStageSkill.description}` : ''}`}
+                onClick={() => {
+                  stageSkillPopoverAnchorRef.current = skillChipRef.current
+                  setOpenStageSkillPopover((cur) => (cur === activeStage ? null : activeStage))
+                }}
+              >
+                <AppIcon name="sparkles" className="h-3.5 w-3.5 shrink-0 wf-ctrl-icon" />
+                <span className="wf-ctrl-label">本步技巧</span>
+                <strong className="wf-ctrl-val">{activeStageSkill?.name || '默认配方'}</strong>
+                <AppIcon name="chevronDown" className="h-3 w-3 shrink-0 wf-ctrl-caret" />
+              </button>
+
+            {activeItem && (
+              <StageSkillSource
+                key={`${activeRun.id}:${activeStage}:${activeStageSkill?.id}`}
+                stage={activeStage}
+                source={activeSource}
+                engine={nextEngine}
+                lastRun={activeItem.stageStates[activeStage]}
+                current={activeStageSkill}
+                skills={stageSkillsByStage[activeStage]}
+                manage={canManageSkills}
+                notify={notify}
+                onApply={async (mode, skill) => {
+                  const seq = ++mutationSeqRef.current
+                  const response = await apiFetch(`/api/batch-workflow/runs/${encodeURIComponent(activeRun.id)}`, {
+                    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(withExpectedRevision({ stageConfigPatch: {
+                      stage: activeStage, stageParams: { skillSource: mode },
+                      ...(skill ? { skillId: skill.id, skillSlug: skill.slug } : {}),
+                    } }, activeItem)),
+                  })
+                  if (!response.ok) throw await readWorkflowMutationError(response, '本步执行方式保存失败')
+                  const { run } = await response.json() as {run: BatchRunDTO}
+                  if (skill) {
+                    setSkillCacheById((prev) => ({ ...prev, [skill.id]: skill }))
+                    void loadSkillsAndTemplates()
+                  }
+                  syncRunState(run, activeItem.id, { requestSeq: seq, preserveDirtyDraft: true })
+                  setTrialState((prev) => prev?.stage === activeStage ? null : prev)
+                  notify('已保存本步设置，未重新生成。', 'success')
+                }}
+              />
+            )}
+            {activeItem && nextEngine === 'package_agent' && activeStageSkill && (
+              <PackageStageControl
+                key={`${activeItem.id}:${activeStage}:${activeStageSkill.id}:${activeStageSkill.version}`}
+                item={activeItem}
+                skill={activeStageSkill}
+                manual={manualStage}
+                onRun={async (stageParamsOverride) => {
+                  await handleRunStage(activeStage, {
+                    skillIdOverride: activeStageSkill.id,
+                    forceRerun: Boolean(activeItem.stageOutputs[activeStage]),
+                    stageParamsOverride,
+                  })
+                }}
+              />
+            )}
+            <div className="wf-step-options">
+              <button type="button" className="wf-ctrl-chip is-model-toggle" aria-expanded={modelSettingsOpen}
+                aria-controls="wf-visual-settings" onClick={() => {
+                  setOpenModelMenu(false)
+                  setOpenModelPopover(null)
+                  setModelSettingsOpen(v => !v)
+                }}>
+                <AppIcon name="settingsHexMinor" className="h-4 w-4" />画风与模型
+                <AppIcon name="chevronDown" className="h-3 w-3 wf-ctrl-caret" />
+              </button>
+              {canManageSkills && activeItem && (
+                <button type="button" className={`wf-ctrl-chip is-admin-tune${skillDockOpen ? ' is-open' : ''}`}
+                  aria-pressed={skillDockOpen} title="打开提示词与试跑调优面板（管理员）"
+                  onClick={() => setSkillDockOpen(v => !v)}>
+                  <AppIcon name="sparklesAlt" className="h-3.5 w-3.5" />调优本步
+                </button>
+              )}
+            </div>
+            </div>}
+            <div className="wf-control-strip" id="wf-visual-settings" role="group" aria-label="画风与模型"
+              hidden={activeStage !== 'video_gen' && !modelSettingsOpen}>
             <button
               type="button"
               className={`wf-ctrl-chip is-style${activeVisualStyle.id ? ' is-set' : ''}`}
@@ -4396,31 +4546,6 @@ export function BatchWorkflowClient({
               <strong className="wf-ctrl-val">{activeVisualStyle.name || '跟随原片'}</strong>
               <AppIcon name="chevronDown" className="h-3 w-3 shrink-0 wf-ctrl-caret" />
             </button>
-
-            {/* 2. 技巧（S5 直接使用下方视频模型参数与 S4 分镜提示词，不单设 S5 Skill） */}
-            {activeStage !== 'video_gen' ? (
-              <button
-                ref={skillChipRef}
-                type="button"
-                className={`wf-ctrl-chip is-skill${openStageSkillPopover === activeStage ? ' is-open' : ''}`}
-                data-testid="wf-control-skill"
-                aria-haspopup="menu"
-                aria-expanded={openStageSkillPopover === activeStage}
-                title={`本步技巧（${WORKFLOW_STAGE_META[activeStage].label}）：${activeStageSkill?.name || '默认配方'}${activeStageSkill?.description ? ` — ${activeStageSkill.description}` : ''}`}
-                onClick={() => {
-                  stageSkillPopoverAnchorRef.current = skillChipRef.current
-                  setOpenStageSkillPopover((cur) => (cur === activeStage ? null : activeStage))
-                }}
-              >
-                <AppIcon name="sparkles" className="h-3.5 w-3.5 shrink-0 wf-ctrl-icon" />
-                <span className="wf-ctrl-label">{STAGE_VERB[activeStage]}技巧</span>
-                <strong className="wf-ctrl-val">{activeStageSkill?.name || '默认配方'}</strong>
-                <AppIcon name="chevronDown" className="h-3 w-3 shrink-0 wf-ctrl-caret" />
-              </button>
-            ) : null}
-
-            <span className="wf-ctrl-sep" aria-hidden="true" />
-
             {/* 3. 理解 / 文本 */}
             <button
               ref={moreModelsChipRef}
@@ -4454,7 +4579,9 @@ export function BatchWorkflowClient({
               data-testid="wf-control-image"
               aria-haspopup="dialog"
               aria-expanded={openModelPopover === 'image'}
-              title={`图片模型：${imageModelLabel} · ${modelConfig.imageAspectRatio === 'auto' ? '智能默认' : modelConfig.imageAspectRatio} · ${modelConfig.imageResolution === 'auto' ? '智能' : modelConfig.imageResolution}`}
+              title={hideImageResolutionInChip
+                ? `图片模型：${imageModelLabel} · ${modelConfig.imageAspectRatio === 'auto' ? '智能默认' : modelConfig.imageAspectRatio}`
+                : `图片模型：${imageModelLabel} · ${modelConfig.imageAspectRatio === 'auto' ? '智能默认' : modelConfig.imageAspectRatio} · ${modelConfig.imageResolution === 'auto' ? '智能' : modelConfig.imageResolution}`}
               onClick={() => {
                 setOpenModelMenu(false)
                 modelPopoverAnchorRef.current = imageChipRef.current
@@ -4464,7 +4591,9 @@ export function BatchWorkflowClient({
               <AppIcon name="image" className="h-3.5 w-3.5 shrink-0 wf-ctrl-icon" />
               <span className="wf-ctrl-label">图片</span>
               <strong className="wf-ctrl-val wf-num">
-                {compactImageModelLabel} · {modelConfig.imageAspectRatio === 'auto' ? '智能' : modelConfig.imageAspectRatio} · {modelConfig.imageResolution === 'auto' ? '智能' : modelConfig.imageResolution}
+                {hideImageResolutionInChip
+                  ? `${compactImageModelLabel} · ${modelConfig.imageAspectRatio === 'auto' ? '智能' : modelConfig.imageAspectRatio}`
+                  : `${compactImageModelLabel} · ${modelConfig.imageAspectRatio === 'auto' ? '智能' : modelConfig.imageAspectRatio} · ${modelConfig.imageResolution === 'auto' ? '智能' : modelConfig.imageResolution}`}
               </strong>
               <AppIcon name="chevronDown" className="h-3 w-3 shrink-0 wf-ctrl-caret" />
             </button>
@@ -4492,18 +4621,7 @@ export function BatchWorkflowClient({
               <AppIcon name="chevronDown" className="h-3 w-3 shrink-0 wf-ctrl-caret" />
             </button>
 
-            {canManageSkills && activeItem && activeStage !== 'video_gen' ? (
-              <button
-                type="button"
-                className={`wf-ctrl-chip is-admin-tune${skillDockOpen ? ' is-open' : ''}`}
-                aria-pressed={skillDockOpen}
-                title="打开右侧 Skill 提示词与 A/B 试跑调优面板（管理员）"
-                onClick={() => setSkillDockOpen((v) => !v)}
-              >
-                <AppIcon name="settingsHexMinor" className="h-3.5 w-3.5 shrink-0 wf-ctrl-icon" />
-                <span>调优本步</span>
-              </button>
-            ) : null}
+            </div>
           </div>
         ) : null}
 
@@ -4538,6 +4656,7 @@ export function BatchWorkflowClient({
               <div className="wf-empty wf-empty-hero" style={{ flex: 1 }} data-testid="wf-empty-hero">
                 <div className="wf-empty-title">{SOURCE_COPY.heroTitle}</div>
                 <div className="wf-empty-source">
+                  <SkillSourcePicker value={newSkillSource} change={setNewSkillSource} />
                   <WorkflowSourceInput
                     size="hero"
                     mode={newSourceMode}
@@ -4704,7 +4823,7 @@ export function BatchWorkflowClient({
 
               {/* Center Stage Workbench (Redundant workbench header removed — active ribbon node displays stage context) */}
               <section className="wf-workbench" data-stage={activeStage}>
-                <div className="wf-workbench-scroll">
+                <div className="wf-workbench-scroll" ref={alignWorkbench}>
                   <div className="wf-workbench-inner">
                     {qcPanel && !stage4HandlesQcBanner ? (
                       <div className={`wf-qc-banner is-${qcPanel.level}`} role={qcPanel.level === 'failed' ? 'alert' : 'status'}>
@@ -4985,6 +5104,7 @@ export function BatchWorkflowClient({
                       <WithElapsedSeconds active={isStageLlmRunning('script_rewrite')}>
                         {(elapsed) => (
                           <Stage2ScriptRewriteView
+                            canReviewSaved={nextEngine === 'package_agent' && !!activeStageSkill && activeItem.stageOutputs.packageReports?.script_rewrite?.skillId === activeStageSkill.id && activeItem.stageOutputs.packageReports.script_rewrite.version === activeStageSkill.version}
                             item={activeItem}
                             originalArtifact={activeItem.stageOutputs.script_analysis || null}
                             artifact={
@@ -5010,7 +5130,7 @@ export function BatchWorkflowClient({
                             onFlushBeforeRun={flushDirtyDraftBeforeSwitch}
                             regenSignal={regenSignal}
                             simpleMode={false}
-                            onApproveAndNext={(edited) => handleReviewStage('script_rewrite', 'approve', edited)}
+                            onApproveAndNext={(edited) => reviewStageInternal('script_rewrite', 'approve', edited)}
                             onRegisterGetDraft={registerS2DraftGetter}
                             onRegisterGetParams={registerS2ParamsGetter}
                             onDirtyChange={handleActiveStageDirtyChange}
@@ -5765,6 +5885,7 @@ export function BatchWorkflowClient({
                 </div>
               ) : (
                 <div className="wf-modal-body">
+                  <SkillSourcePicker value={newSkillSource} change={setNewSkillSource} />
                   <WorkflowSourceInput
                     mode={newSourceMode}
                     video={sourceVideoView(newRunVideo)}

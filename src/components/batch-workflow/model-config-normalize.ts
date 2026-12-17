@@ -1,4 +1,5 @@
 import {
+  ALL_IMAGE_ASPECT_RATIO_VALUES,
   IMAGE_ASPECT_RATIO_VALUES,
   type ImageAspectRatio,
   type ImageQualityLevel,
@@ -7,8 +8,8 @@ import {
 } from '@/lib/batch-workflow/types'
 import {
   canvasImageAspectRatioOptions,
+  isOpenLuxImageModelKey,
   supportsAdaptiveAspectRatioForVideoModel,
-  type CanvasImageAspectRatio,
 } from '@/lib/canvas/generator-options'
 
 export interface AspectRatioModelOptionLike {
@@ -110,7 +111,7 @@ function getModelOptions(
  */
 export function resolveImageAspectRatioOptions(
   model?: AspectRatioModelOptionLike | null,
-): CanvasImageAspectRatio[] {
+): Exclude<ImageAspectRatio, 'auto'>[] {
   const effectiveModelKey = getEffectiveModelKey(model)
   const explicit = readModelStringOptions(getModelOptions(model, 'image'), ['aspectRatioOptions', 'aspectRatio'])
   const rawOptions = Array.from(
@@ -118,11 +119,10 @@ export function resolveImageAspectRatioOptions(
       effectiveModelKey || undefined,
       explicit.length > 0 ? explicit : undefined,
     ),
-  )
-  const ordered = rawOptions.includes('16:9')
-    ? (['16:9', ...rawOptions.filter((ratio) => ratio !== '16:9')] as CanvasImageAspectRatio[])
-    : rawOptions
-  return ordered.length > 0 ? ordered : ([...IMAGE_ASPECT_RATIO_VALUES] as CanvasImageAspectRatio[])
+  ).filter((ratio): ratio is Exclude<ImageAspectRatio, 'auto'> => (ALL_IMAGE_ASPECT_RATIO_VALUES as readonly string[]).includes(ratio))
+  // The workflow persists a narrower set of ratios and adds its own auto option.
+  if (!rawOptions.length) return [...IMAGE_ASPECT_RATIO_VALUES]
+  return rawOptions.includes('16:9') ? ['16:9', ...rawOptions.filter(ratio => ratio !== '16:9')] : rawOptions
 }
 
 export function supportsAdaptiveVideoAspectRatio(model?: AspectRatioModelOptionLike | null): boolean {
@@ -226,6 +226,17 @@ export function normalizeVideoResolutionForOptions(
   return supportedOptions[0] || fallback
 }
 
+export function modelDeclaresNoImageResolution(model?: AspectRatioModelOptionLike | null): boolean {
+  if (!model) return false
+  const effectiveKey = getEffectiveModelKey(model)
+  if (isOpenLuxImageModelKey(effectiveKey)) return true
+  const opts = getModelOptions(model, 'image')
+  if (!opts) return false
+  if (Array.isArray(opts.resolution) && opts.resolution.length === 0) return true
+  if (Array.isArray(opts.resolutionOptions) && opts.resolutionOptions.length === 0) return true
+  return false
+}
+
 export interface ImageDraftSlice {
   imageAspectRatio: ImageAspectRatio
   imageResolution: string
@@ -236,6 +247,7 @@ export interface ImageModelCapabilities {
   aspectRatioOptions: readonly string[]
   resolutionOptions: readonly string[]
   qualityOptions: readonly ImageQualityLevel[]
+  supportsResolution?: boolean
 }
 
 export function normalizeImageDraftForModel(
@@ -252,9 +264,11 @@ export function normalizeImageDraftForModel(
   const matchedResolution = resolutionOptions.find(
     (option) => option.toLowerCase() === prev.imageResolution.toLowerCase(),
   )
-  const imageResolution = resolutionOptions.length > 0
-    ? (matchedResolution || (resolutionOptions.includes('2K') ? '2K' : resolutionOptions[0]))
-    : prev.imageResolution
+  const imageResolution = caps.supportsResolution === false
+    ? 'auto'
+    : resolutionOptions.length > 0
+      ? (matchedResolution || (resolutionOptions.includes('2K') ? '2K' : resolutionOptions[0]))
+      : prev.imageResolution
   const imageQuality = qualityOptions.length === 0 || qualityOptions.includes(prev.imageQuality)
     ? prev.imageQuality
     : qualityOptions[0]

@@ -1,4 +1,4 @@
-import { sanitizePublicError } from '@/lib/errors/sanitize-public-error'
+import { providerFailure as responseMessage } from '@/lib/errors/provider-failure'
 
 export const HUIMENGI_DEFAULT_BASE_URL = 'https://api.huimengi.com'
 
@@ -31,17 +31,7 @@ export function buildHuimengiUrl(baseUrl: string | undefined, path: string): str
   return `${base}${normalizedPath}`
 }
 
-function responseMessage(payload: unknown, fallback: string): string {
-  const record = asRecord(payload)
-  const detail = asRecord(record?.detail)
-  return sanitizePublicError(
-    readString(detail?.message)
-    || readString(detail?.error_code)
-    || readString(record?.message)
-    || readString(record?.error_message)
-    || fallback,
-  )
-}
+
 
 async function readJsonResponse(response: Response): Promise<unknown> {
   const text = await response.text().catch(() => '')
@@ -73,7 +63,7 @@ export async function requestHuimengi(input: {
   })
   const payload = await readJsonResponse(response)
   if (!response.ok) {
-    throw new Error(`HUIMENGI_HTTP_ERROR(${response.status}): ${responseMessage(payload, response.statusText || 'request failed')}`)
+    throw new Error(`HUIMENGI_HTTP_ERROR(${response.status}): ${responseMessage(payload, response.statusText || 'request failed', response.headers)}`)
   }
   return payload
 }

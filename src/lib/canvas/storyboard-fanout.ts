@@ -98,7 +98,8 @@ function storyboardGeneration(
   sourceData: JsonRecord,
   payload: CanvasStoryboardPlanTaskPayload,
 ) {
-  const current = record(sourceData.generation)
+  const current = { ...record(sourceData.generation) }
+  if (!payload.imageRequest.resolution) delete current.resolution
   return {
     ...current,
     modelKey: payload.imageRequest.modelKey,
@@ -106,7 +107,8 @@ function storyboardGeneration(
     referenceNodeIds: payload.imageRequest.referenceNodeIds,
     inputMode: payload.imageRequest.inputMode,
     aspectRatio: payload.imageRequest.aspectRatio,
-    resolution: payload.imageRequest.resolution,
+    size: payload.imageRequest.size,
+    ...(payload.imageRequest.resolution ? { resolution: payload.imageRequest.resolution } : {}),
     quality: payload.imageRequest.quality,
     count: 1,
   }
@@ -704,9 +706,10 @@ async function submitStoryboardShot(input: {
   // Apply the canvas-level style to each shot's model request only. Node data
   // keeps the raw shot prompt so editors and later regenerations stay clean.
   const requestPrompt = composeCanvasGlobalStylePrompt(input.shot.prompt, input.payload.globalStylePrompt)
-  const options = {
+  const options: Record<string, string> = {
     aspectRatio: input.payload.imageRequest.aspectRatio,
-    resolution: input.payload.imageRequest.resolution,
+    ...(input.payload.imageRequest.size ? { size: input.payload.imageRequest.size } : {}),
+    ...(input.payload.imageRequest.resolution ? { resolution: input.payload.imageRequest.resolution } : {}),
     quality: input.payload.imageRequest.quality,
   }
   const claim = await claimStoryboardShotNode({
@@ -901,7 +904,9 @@ export async function materializeCanvasStoryboardFanout(input: {
       userId: input.userId,
       modelType: 'image',
       modelKey: input.payload.imageRequest.modelKey,
-      runtimeSelections: { resolution: input.payload.imageRequest.resolution },
+      runtimeSelections: input.payload.imageRequest.resolution
+        ? { resolution: input.payload.imageRequest.resolution }
+        : {},
     })
     references = await loadImageReferences({
       userId: input.userId,

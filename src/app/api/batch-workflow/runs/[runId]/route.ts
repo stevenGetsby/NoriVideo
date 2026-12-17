@@ -40,6 +40,18 @@ function isWorkflowAdmin(session: AuthSession): boolean {
   return isManagementRole(role) && hasAccountPermissions(session.user, ['admin'])
 }
 
+function validateStageParamsSkillSource(stageParams: Record<string, unknown>, label: string): void {
+  if (
+    stageParams.skillSource !== undefined
+    && stageParams.skillSource !== 'skill_package'
+    && stageParams.skillSource !== 'system_prompt'
+  ) {
+    throw new ApiError('INVALID_PARAMS', {
+      message: `${label}.skillSource 无效，请选择标准 Skill 包或 System Prompt。`,
+    })
+  }
+}
+
 interface ParsedStageConfigPatch {
   stage: WorkflowStage
   patch: {
@@ -76,6 +88,9 @@ function parseSingleStageConfigPatch(raw: unknown, label: string): ParsedStageCo
   }
   if (source.stageParams !== undefined && source.stageParams !== null && !isPlainObject(source.stageParams)) {
     throw new ApiError('INVALID_PARAMS', { message: `${label}.stageParams 必须为对象或 null。` })
+  }
+  if (isPlainObject(source.stageParams)) {
+    validateStageParamsSkillSource(source.stageParams, `${label}.stageParams`)
   }
 
   return {
@@ -206,6 +221,19 @@ export const PATCH = apiHandler(async (
   }
   if (body.stageParams !== undefined && body.stageParams !== null && !isPlainObject(body.stageParams)) {
     throw new ApiError('INVALID_PARAMS', { message: 'stageParams 必须为对象。' })
+  }
+  if (isPlainObject(body.stageParams)) {
+    for (const [stageKey, entry] of Object.entries(body.stageParams)) {
+      if (!isWorkflowStage(stageKey)) {
+        throw new ApiError('INVALID_PARAMS', { message: `stageParams 包含无效阶段：${stageKey}` })
+      }
+      if (entry !== undefined && entry !== null && !isPlainObject(entry)) {
+        throw new ApiError('INVALID_PARAMS', { message: `stageParams.${stageKey} 必须为对象或 null。` })
+      }
+      if (isPlainObject(entry)) {
+        validateStageParamsSkillSource(entry, `stageParams.${stageKey}`)
+      }
+    }
   }
   if (
     isPlainObject(body.stageParams)

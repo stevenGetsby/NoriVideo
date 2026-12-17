@@ -1,11 +1,11 @@
 'use client'
 
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { useLocale } from 'next-intl'
 import { useRouter } from 'next/navigation'
 import { FosShell } from '@/components/frameos/FosShell'
 import { ViewportDialogLayer } from '@/components/frameos/ViewportDialogLayer'
-import { FixedInviteCodeCard, type FixedInviteCodeData } from '@/components/invites/FixedInviteCodeCard'
+import { FixedInviteCodeCard, type BatchTotals, type InviteBatch, type FixedInviteCodeData } from '@/components/invites/FixedInviteCodeCard'
 import {
   STUDENT_ACCESS_FILTER_OPTIONS,
   StudentAccessExpiryModal,
@@ -162,10 +162,41 @@ interface InvitedAccountRow {
   lastActiveAt: string | null
 }
 
+function StudentNote({row, userId, editable, refresh}: {row: InviteCodeRow; userId: string; editable: boolean; refresh: () => Promise<void>}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const lock = useRef(false)
+  async function save() {
+    if (lock.current) return
+    lock.current = true
+    setBusy(true)
+    try {
+      const res = await apiFetch(`/api/invites/codes/${encodeURIComponent(row.codeId || row.id)}`, {
+        method: 'PATCH', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({action:'student-note', redemptionId:row.redemptionId, studentUserId:userId, studentNote:draft}),
+      })
+      if (!res.ok) throw new Error(await readApiErrorMessage(res, '保存个人备注失败'))
+      setDraft(null)
+      await refresh()
+    } catch (e) { notify(e instanceof Error ? e.message : '保存个人备注失败', 'error') }
+    finally { lock.current = false; setBusy(false) }
+  }
+  if (!editable) return <div>{row.studentNote}</div>
+  return draft === null ? <button type="button" className="mt-1 break-all text-left text-[var(--fos-primary-text)] hover:underline" onClick={() => setDraft(row.studentNote || '')}>{row.studentNote ? `个人备注 · ${row.studentNote}` : '＋ 添加个人备注'}</button> : (
+    <form onSubmit={e => {e.preventDefault(); void save()}}>
+      <input autoFocus aria-label="个人备注" className="my-1 w-full rounded border border-[var(--fos-border-mid)] bg-[var(--fos-bg-1)] p-2" maxLength={120} value={draft} disabled={busy} onChange={e => setDraft(e.target.value)} onKeyDown={e => {if(e.key === 'Escape') setDraft(null)}}/>
+      <button disabled={busy} className="mr-3 text-[var(--fos-primary-text)]">{draft.trim() ? '保存' : '清空备注'}</button>
+      <button disabled={busy} type="button" onClick={() => setDraft(null)}>取消</button>
+    </form>
+  )
+}
+
 interface InviteCodeRow {
   id: string
   redemptionId?: string | null
   codeId?: string | null
+  batchId?: number | null
+  studentNote?: string | null
   code: string
   label: string | null
   status: 'active' | 'redeemed' | 'disabled' | 'expired'
@@ -215,6 +246,10 @@ export function InviteIssuerPortalClient() {
   const [appliedQuery, setAppliedQuery] = useState('')
   const [page, setPage] = useState(1)
 
+  const [batchId, setBatchId] = useState('')
+  const [batches, setBatches] = useState<InviteBatch[]>([])
+  const [legacyBatch, setLegacyBatch] = useState<BatchTotals | null>(null)
+  const latest = useRef(0)
   const [overview, setOverview] = useState<IssuerOverview | null>(null)
   const [fixedCode, setFixedCode] = useState<FixedInviteCodeData | null>(null)
   const [accessSummary, setAccessSummary] = useState<AccessSummaryCounts | null>(null)
@@ -231,6 +266,7 @@ export function InviteIssuerPortalClient() {
   const [expandedSubAgentIds, setExpandedSubAgentIds] = useState<Record<string, boolean>>({})
 
   const loadData = useCallback(async () => {
+    const request = ++latest.current
     setLoading(true)
     setError('')
     try {
@@ -239,6 +275,7 @@ export function InviteIssuerPortalClient() {
         status: statusFilter,
         accessStatus: accessStatusFilter,
         roleFilter,
+        batchId,
         q: appliedQuery,
         page: String(page),
         pageSize: '20',
@@ -253,21 +290,28 @@ export function InviteIssuerPortalClient() {
       const listJson = (await listRes.json()) as {
         fixedCode?: FixedInviteCodeData | null
         accessSummary?: AccessSummaryCounts | null
+        batches?: InviteBatch[]
+        legacyBatch?: BatchTotals | null
         items: InviteCodeRow[]
         total: number
       }
+      if (request !== latest.current) return
+      setBatches(listJson.batches ?? [])
+      setLegacyBatch(listJson.legacyBatch ?? null)
       setOverview(ovJson.overview)
       setFixedCode(ovJson.overview?.fixedCode ?? listJson.fixedCode ?? null)
       setAccessSummary(listJson.accessSummary ?? null)
       setCodes(Array.isArray(listJson.items) ? listJson.items : [])
       setTotal(Number(listJson.total || 0))
     } catch (err) {
-      setError(err instanceof Error ? err.message : '加载数据失败')
+      if (request === latest.current) setError(err instanceof Error ? err.message : '加载数据失败')
     } finally {
-      setLoading(false)
+      if (request === latest.current) setLoading(false)
     }
-  }, [range, statusFilter, accessStatusFilter, roleFilter, appliedQuery, page])
+  }, [batchId, range, statusFilter, accessStatusFilter, roleFilter, appliedQuery, page])
 
+  const refreshLatest = useRef(loadData)
+  refreshLatest.current = loadData
   useEffect(() => {
     void loadData()
   }, [loadData])
@@ -369,10 +413,7 @@ export function InviteIssuerPortalClient() {
           {/* Header */}
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--fos-primary-text)]">
-                LanmiaoTV Invite & Usage Ledger
-              </p>
-              <div className="mt-1 flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="text-[24px] font-bold tracking-tight text-[var(--fos-text-1)]">我的邀请码与消耗统计</h1>
                 {overview && !overview.canIssue ? (
                   <span className="rounded-full border border-amber-400/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-200">
@@ -381,7 +422,7 @@ export function InviteIssuerPortalClient() {
                 ) : null}
               </div>
               <p className="mt-1 text-[13px] text-[var(--fos-text-3)]">
-                每位开白账号拥有 1 枚全站唯一固定邀请码（支持多人复用与自定义有效期），实时统计每位受邀注册账户的算力消耗（100 积分 = ¥1）与实付充值。
+                选择左侧批次查看直邀用户和积分消耗。个人备注仅对你可见。
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -395,10 +436,11 @@ export function InviteIssuerPortalClient() {
                 {screencastCleanMode ? '退出录屏模式' : '教学录屏模式'}
               </button>
               <a
+                title="导出全部批次与代理下级"
                 href={`/api/invites/export?range=${range}`}
                 className="fos-btn fos-btn-ghost fos-btn-sm"
               >
-                导出 CSV
+                导出全部 CSV
               </a>
             </div>
           </div>
@@ -463,10 +505,16 @@ export function InviteIssuerPortalClient() {
             loading={loading}
             issuerQuota={overview?.quota ?? null}
             issuerRemainingQuota={overview?.remainingQuota ?? null}
+            batches={batches} legacyBatch={legacyBatch} selected={batchId} period={RANGE_LABELS[range]}
+            onSelect={id => {
+              setBatchId(id); setPage(1); setStatusFilter('all'); setAccessStatusFilter('all'); setRoleFilter('all')
+              setSearchQuery(''); setAppliedQuery('')
+              document.getElementById('direct-invites')?.scrollIntoView({block:'start'})
+            }}
             onUpdated={(next) => {
               setFixedCode(next)
               setOverview((prev) => (prev ? { ...prev, fixedCode: next } : prev))
-              void loadData()
+              return refreshLatest.current()
             }}
           />
 
@@ -477,7 +525,7 @@ export function InviteIssuerPortalClient() {
                 {(overview?.subAgentCount ?? 0) > 0 ? '直邀 / 团队总注册' : '累计已邀请注册'}
               </div>
               <div className="mt-2 text-[22px] font-bold tabular-nums text-[var(--fos-text-1)]">
-                {overview ? `${overview.redeemedCount} 户` : '—'}
+                {overview ? `${overview.redeemedCount ?? 0} 户` : '—'}
               </div>
               <div className="mt-1.5 text-[11px] text-[var(--fos-text-3)]">
                 {(overview?.subAgentCount ?? 0) > 0 ? (
@@ -746,12 +794,15 @@ export function InviteIssuerPortalClient() {
           ) : null}
 
           {/* Filter & Search Bar */}
-          <div className="space-y-2.5">
+          <div id="direct-invites" className="space-y-2.5 scroll-mt-6">
+            <h2 className="flex flex-wrap items-center gap-3 text-sm font-semibold text-[var(--fos-text-1)]">我的直邀用户
+              {batchId && <button className="fos-btn fos-btn-ghost fos-btn-sm" aria-label="清除批次筛选" onClick={() => {setBatchId(''); setPage(1)}}>{batchId === '0' ? '历史邀请' : `${batches.find(b => String(b.id) === batchId)?.label || '未命名'} · #${batchId}`} ×</button>}
+            </h2>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-1.5">
                 {([
                   { key: 'all', label: '全部记录' },
-                  { key: 'redeemed', label: `已注册 (${overview?.redeemedCount ?? 0})` },
+                  { key: 'redeemed', label: `已注册 (${accessSummary?.totalStudents ?? overview?.redeemedCount ?? 0})` },
                   ...(overview && overview.activeUnusedCount > 0
                     ? [{ key: 'active' as StatusFilter, label: `历史待核销 (${overview.activeUnusedCount})` }]
                     : []),
@@ -763,6 +814,7 @@ export function InviteIssuerPortalClient() {
                     key={tab.key}
                     type="button"
                     onClick={() => {
+                      if (tab.key === 'active' || tab.key === 'disabled') setBatchId('')
                       setStatusFilter(tab.key)
                       setPage(1)
                     }}
@@ -867,7 +919,7 @@ export function InviteIssuerPortalClient() {
               <thead className="border-b border-[var(--fos-border-soft)] text-[var(--fos-text-3)]">
                 <tr>
                   <th className="px-4 py-3 font-medium">核销邀请码</th>
-                  <th className="px-4 py-3 font-medium">备注</th>
+                  <th className="px-4 py-3 font-medium">所属批次 / 个人备注</th>
                   <th className="px-4 py-3 font-medium">状态</th>
                   <th className="px-4 py-3 font-medium">受邀注册账户</th>
                   <th className="px-4 py-3 font-medium">使用期限</th>
@@ -914,7 +966,10 @@ export function InviteIssuerPortalClient() {
                             +{row.bonusPoints} 分 · {new Date(row.redeemedAt || row.createdAt).toLocaleDateString('zh-CN')}
                           </div>
                         </td>
-                        <td className="px-4 py-3 text-[var(--fos-text-2)]">{row.label || '—'}</td>
+                        <td className="min-w-36 max-w-56 break-all px-4 py-3 text-[var(--fos-text-2)]">
+                          <div>{row.label || (row.batchId ? '未命名' : '历史邀请')}{row.batchId ? ` · #${row.batchId}` : ''}</div>
+                          {account && <StudentNote row={row} userId={account.userId} editable={!!overview?.canIssue} refresh={() => refreshLatest.current()}/>}
+                        </td>
                         <td className="px-4 py-3">
                           <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium ${statusBadge.cls}`}>
                             {statusBadge.text}
@@ -924,7 +979,7 @@ export function InviteIssuerPortalClient() {
                           {account ? (
                             <div>
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-medium text-[var(--fos-text-1)]">{account.nicknameMasked}</span>
+                                <span className="font-medium text-[var(--fos-text-1)]">我 → {account.nicknameMasked}</span>
                                 {subAgent ? (
                                   <span className="rounded-full border border-sky-400/35 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-200">
                                     下级代理 · 招 {subAgent.downstreamUserCount} 户

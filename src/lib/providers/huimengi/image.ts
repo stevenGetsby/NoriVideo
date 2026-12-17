@@ -1,3 +1,4 @@
+import { IMAGE_RATIOS } from './image-ratios'
 import { getProviderConfig } from '@/lib/api-config'
 import type { GenerateResult } from '@/lib/generators/base'
 import { normalizeReferenceImagesForGeneration } from '@/lib/media/outbound-image'
@@ -13,13 +14,6 @@ export interface HuimengiImageGenerateParams {
   options: HuimengiGenerateRequestOptions
 }
 
-const IMAGE_RATIOS: Readonly<Record<string, readonly string[]>> = {
-  'seedream-5.0-pro': ['1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3', '21:9'],
-  'seedream-5.0-lite': ['1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3', '21:9'],
-  'qwen-image-3.0-pro': ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3'],
-  'qwen-image-3.0': ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3'],
-  'nb-2.1': ['auto', '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '5:4', '4:5', '21:9', '1:4', '4:1', '1:8', '8:1'],
-}
 
 const IMAGE_RESOLUTIONS: Readonly<Record<string, readonly string[]>> = {
   'seedream-5.0-pro': ['1K', '2K'],

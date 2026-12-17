@@ -36,6 +36,10 @@ function buildReasoningControlFields(input: OpenAICompatChatRequest): Record<str
       extra.reasoning_effort = input.reasoningEffort
     }
   }
+  if (input.tools?.length) {
+    extra.tools = input.tools
+    if (input.toolChoice !== undefined) extra.tool_choice = input.toolChoice
+  }
   return extra
 }
 
@@ -69,6 +73,13 @@ function isUnsupportedReasoningParamError(error: unknown): boolean {
     return false
   }
   return /enable_thinking|reasoning_effort|extra_body|unknown parameter|unrecognized|unsupported/i.test(message)
+}
+
+function isUnsupportedToolsParamError(error: unknown): boolean {
+  if (!isParamRejectionStatus(error)) return false
+  if (isUnsupportedMaxTokensError(error)) return false
+  const message = extractErrorMessage(error)
+  return /\b(?:tools|tool_choice|function_calling)\b/i.test(message)
 }
 
 function hasReasoningControlParams(extra: Record<string, unknown>): boolean {
@@ -116,6 +127,7 @@ async function createChatCompletionWithParamFallback(
   const isStreaming = 'stream' in basePayload && basePayload.stream === true
   let currentExtra: Record<string, unknown> = { ...extra }
   let strippedReasoning = false
+  let strippedTools = false
   let swappedMaxTokens = false
 
   while (true) {
@@ -134,6 +146,14 @@ async function createChatCompletionWithParamFallback(
         const { max_tokens: maxTokens, ...rest } = currentExtra
         currentExtra = { ...rest, max_completion_tokens: maxTokens }
         swappedMaxTokens = true
+        continue
+      }
+      if (!strippedTools && 'tools' in currentExtra && isUnsupportedToolsParamError(error)) {
+        const nextExtra = { ...currentExtra }
+        delete nextExtra.tools
+        delete nextExtra.tool_choice
+        currentExtra = nextExtra
+        strippedTools = true
         continue
       }
       if (!strippedReasoning && hasReasoningControlParams(currentExtra) && isUnsupportedReasoningParamError(error)) {
