@@ -83,6 +83,8 @@ function hasCharacterVoice(material: FrameosMaterialItem) {
 function materialOriginText(material: FrameosMaterialItem) {
   const inherited = inheritedMaterialSource(material.metadata)
   if (inherited) return `继承自「${inherited.projectName}」`
+  if (material.businessSource === 'batch_workflow') return '视频工作流生成'
+  if (material.businessSource === 'canvas') return '画布生成'
   return material.source === 'production' ? '作品制作'
     : material.source === 'creative' ? '资产生成'
       : material.source === 'toolbox' ? '工具箱生成'

@@ -2,6 +2,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ViewportDialogLayer } from '@/components/frameos/ViewportDialogLayer'
+import { workflowFilename } from '@/lib/frameos/generation-source'
 import { AppIcon, Maximize2 } from '@/components/ui/icons'
 import { confirmAction } from '@/lib/ui/feedback'
 import { toPlayableVideoUrl, toVideoPosterUrl } from '@/lib/media/image-url'
@@ -1211,8 +1212,8 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
               </button>
               {activeVideoUrl ? (
                 <a
-                  href={activeVideoUrl}
-                  download={`${item.title}-${shotLabel(activeShotIndex)}.mp4`}
+                  href={toPlayableVideoUrl(activeVideoUrl, { sameOrigin: true }) || activeVideoUrl}
+                  download={workflowFilename(item.title, `第${String(activeShot?.shotIndex || activeShotIndex + 1).padStart(3,'0')}镜`, activePlayableTake?.takeIndex || 1, 'mp4')}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="wf-btn wf-btn-ghost wf-btn-icon wf-btn-sm"

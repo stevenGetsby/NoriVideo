@@ -115,6 +115,7 @@ export const GET = apiHandler(async (request: NextRequest) => {
     ? (await prisma.batchRun.findMany({
         where: {
           userId: actor.workspaceOwnerId,
+          deletedAt: null,
           workId,
           ...(track ? { track } : {}),
           ...(status ? { status } : {}),
@@ -144,6 +145,7 @@ export const GET = apiHandler(async (request: NextRequest) => {
         },
       })).map((row) => mapBatchRunRow(row, { summaryItems: true }))
     : await listBatchRuns({
+        ...(!projectId && params.get('scope') === 'mine' ? { createdById: actor.actorId } : {}),
         workspaceOwnerId: actor.workspaceOwnerId,
         ...(projectId ? { projectId } : {}),
         ...(track ? { track } : {}),

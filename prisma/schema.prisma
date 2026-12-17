@@ -2573,8 +2573,10 @@ model BatchRun {
   createdAt        DateTime    @default(now())
   updatedAt        DateTime    @default(now()) @updatedAt
 
+  deletedAt        DateTime?
   items BatchItem[]
 
+  @@index([userId, deletedAt, updatedAt])
   @@index([userId, createdAt])
   @@index([projectId, createdAt])
   @@index([userId, status])

@@ -167,6 +167,7 @@ interface AdminLedgerPagination {
 }
 
 interface AdminLedgerReconciliation {
+  business?: {name:string;amount:number}[]
   all: {
     totalUsers: number
     activeUsers: number
@@ -1078,6 +1079,10 @@ export function PlatformAdminAccessCodesCard({ section }: { section?: string } =
         </div>
 
         <div className="nori-admin-panel-body space-y-4">
+          {Boolean(reconciliation.business?.length) && <div className="flex flex-wrap items-center gap-2" aria-label="所选时段全站业务消耗">
+            <strong>所选时段 · 全站业务消耗</strong>
+            {reconciliation.business?.map(b=><span className="nori-admin-pill" key={b.name}>{b.name} ¥{b.amount.toFixed(4)}</span>)}
+          </div>}
           {/* 3-Card Site Reconciliation Strip: Site Total = Team + Personal */}
           {(() => {
             const isAll = ledgerRange === 'all'

@@ -99,8 +99,10 @@ export function resolveAdoptedReadyTake(shot: VideoGenShotEntry): { take: VideoS
   return null
 }
 
+import { workflowFilename } from '@/lib/frameos/generation-source'
+
 export function collectReadyWorkflowExportClips(
-  item: Pick<BatchItemDTO, 'stageOutputs'>,
+  item: Pick<BatchItemDTO, 'stageOutputs'> & { title?: string },
 ): ReadyWorkflowExportClip[] {
   const s5Shots = Array.isArray(item.stageOutputs.video_gen?.shots)
     ? [...item.stageOutputs.video_gen!.shots]
@@ -146,7 +148,7 @@ export function collectReadyWorkflowExportClips(
       shotType: (sb?.shotType || '').trim(),
       cameraMovement: (sb?.cameraMovement || '').trim(),
       jianyingFileName: `S${pad}_${safeTitle}.mp4`,
-      clipsZipFileName: `${pad}_${safeTitle}.mp4`,
+      clipsZipFileName: workflowFilename(item.title || safeTitle, `第${String(shot.shotIndex).padStart(3,'0')}镜`,adopted.take.takeIndex,'mp4'),
     })
   }
   return ready

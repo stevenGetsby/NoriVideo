@@ -819,6 +819,7 @@ export async function materializeBatchItemToCanvas(params: {
   const runRow = await prisma.batchRun.findFirst({
     where: {
       id: params.batchRunId,
+      deletedAt: null,
       userId: params.workspaceOwnerId,
     },
   })
@@ -1046,7 +1047,7 @@ export async function materializeBatchItemToCanvas(params: {
     }
     const nextOutputs: BatchItemStageOutputs = { ...latestOutputs, canvasId }
     const claimed = await tx.batchItem.updateMany({
-      where: { id: item.id, revision: expectedRevision, batchRun: { userId: params.workspaceOwnerId } },
+      where: { id: item.id, revision: expectedRevision, batchRun: { userId: params.workspaceOwnerId, deletedAt: null } },
       data: { stageOutputs: toJsonInput(nextOutputs), revision: { increment: 1 } },
     })
     if (claimed.count !== 1) {

@@ -1,3 +1,4 @@
+import { generationPrefix, generationSource } from '@/lib/frameos/generation-source'
 import { type Job } from 'bullmq'
 import { prisma } from '@/lib/prisma'
 import { type TaskJobData } from '@/lib/task/types'
@@ -222,6 +223,8 @@ export async function handleToolboxVideoTask(job: Job<TaskJobData>) {
     where: { id: job.data.targetId, userId: job.data.userId, type: 'video' },
   })
   if (!asset) throw new Error('Toolbox video asset not found')
+  const businessSource = generationSource(asset)
+  const prefix = generationPrefix(businessSource, 'video')
   const rawPrompt = readString(payload.prompt)
   const modelId = readString(payload.videoModel) || readString(payload.modelId)
   if (!rawPrompt || !modelId) throw new Error('Toolbox video prompt/model missing')
@@ -524,7 +527,7 @@ export async function handleToolboxVideoTask(job: Job<TaskJobData>) {
         options: buildGenerationOptions(normalized, retryPatch),
       })
     }
-    let storageKey = await uploadVideoSourceToCos(generated.url, 'toolbox-video', asset.id, generated.downloadHeaders)
+    let storageKey = await uploadVideoSourceToCos(generated.url, prefix, asset.id, generated.downloadHeaders)
     const superresolveTarget = readString(payload.superresolveTarget)
     const actualResolution = readString(payload.resolution) || readString(generated.resolution)
     let outputMetadata: Record<string, unknown> = {}
@@ -544,7 +547,7 @@ export async function handleToolboxVideoTask(job: Job<TaskJobData>) {
       }
       const enhanced = await enhanceCanvasVideo(source, { target: superresolveTarget, allowNoop: true }, hooks)
       if (enhanced.enhanced) {
-        storageKey = await uploadObject(enhanced.body, `toolbox-video-superresolved/${job.data.userId}/${job.data.taskId}.mp4`, 1, 'video/mp4')
+        storageKey = await uploadObject(enhanced.body, `${prefix}-superresolved/${job.data.userId}/${job.data.taskId}.mp4`, 1, 'video/mp4')
         outputMetadata = {
           width: enhanced.width,
           height: enhanced.height,
@@ -589,7 +592,8 @@ export async function handleToolboxVideoTask(job: Job<TaskJobData>) {
       storageKey,
       metadata: {
         taskId: job.data.taskId,
-        originType: 'toolbox-video',
+        originType: prefix,
+        businessSource,
         originId: asset.id,
         assetCategory: normalizeFrameosAssetCategory(payload.assetCategory),
         inputMode,

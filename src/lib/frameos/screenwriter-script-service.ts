@@ -78,7 +78,7 @@ export function toWriterScript(script: StoredFrameosScript) {
   return {
     id: script.id,
     title: script.title,
-    type: '视频转绘',
+    type: sections?.layout === 'episodes' ? '分集剧本' : '视频转绘',
     status: normalizeFrameosScriptStatus(script.status),
     createdAt: script.createdAt.toISOString(),
     updatedAt: script.updatedAt.toISOString(),

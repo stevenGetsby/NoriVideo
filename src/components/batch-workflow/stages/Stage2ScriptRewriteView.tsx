@@ -180,6 +180,21 @@ export const Stage2ScriptRewriteView = memo(function Stage2ScriptRewriteView({
   const [draft, setDraft] = useState<RewrittenScriptArtifact | null>(artifact)
   const [editorMode, setEditorMode] = useState<'script' | 'cards'>('script')
   const [scriptText, setScriptText] = useState<string>(() => resolveInitialRewrittenScriptText(artifact, originalArtifact))
+  const [filing,setFiling] = useState(false)
+  const fileDraft = async () => {
+    if (!draft || filing || !scriptText.trim()) return
+    setFiling(true)
+    try {
+      const clientRequestId = `rewrite-${item.id}-${item.revision}`
+      const res = await fetch('/api/video-repaint/scripts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+        clientRequestId,layout:'episodes',title:draft.title || item.title,targetScript:scriptText,
+      })})
+      if (!res.ok) throw new Error('剧本库保存失败，请检查权限及剧本长度后重试。')
+      const data = await res.json()
+      onNotify?.(data.idempotent ? '此版本已存入个人剧本库。' : '已将当前版本另存为个人剧本库草稿。','success')
+    } catch(e) { onNotify?.(e instanceof Error ? e.message : '剧本库保存失败','error') }
+    finally { setFiling(false) }
+  }
   const [metaExpanded, setMetaExpanded] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -1295,6 +1310,7 @@ export const Stage2ScriptRewriteView = memo(function Stage2ScriptRewriteView({
                       >
                         <span>概要</span>
                       </button>
+                      {!isTrialView && <button type="button" className="wf-btn wf-btn-ghost wf-btn-xs" disabled={dirty || saving || running || filing || !scriptText.trim()} title="请先保存剧本，再将此版本复制到个人剧本库" onClick={()=>void fileDraft()}>另存到剧本库</button>}
                       <button
                         type="button"
                         className="wf-btn wf-btn-ghost wf-btn-icon wf-btn-xs"

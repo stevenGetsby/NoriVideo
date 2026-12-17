@@ -1,3 +1,24 @@
+.studio-gallery[data-kind='工作流'] .sg-controls, .studio-gallery[data-kind='工作流'] .sg-tabs, .wf-gallery-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  height: auto;
+  max-width: 100%;
+}
+.wf-gallery-filters { font-size: 13px; padding-block: 8px; min-width: 0; }
+.wf-gallery-filters :is(select,input,button) {
+  min-width: 0; max-width: 100%; height: 34px; padding-inline: 10px;
+  color: inherit; border: 1px solid var(--workspace-border, currentColor); border-radius: 9px;
+  background: var(--workspace-bg, transparent);
+}
+.wf-gallery-filters input { width: 210px; }
+.wf-gallery-filters :is(button,select,summary):not(:disabled) { cursor: pointer; }
+.wf-gallery-filters :is(button,select):hover:not(:disabled) { background: var(--fos-fill-mid); }
+.wf-gallery-filters :focus-visible { outline: 2px solid var(--fos-accent, #4287db); outline-offset: 2px; }
+.wf-gallery-filters :disabled { opacity: .45; }
+.wf-gallery-filters details { max-width: 100%; }
+.wf-gallery-filters pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 150px; overflow: auto; }
 /* The unified workflow shares the gallery's surface, accent and selected state. */
 .wf-studio.is-unified {
   --wf-edge: clamp(16px, 2vw, 24px);
