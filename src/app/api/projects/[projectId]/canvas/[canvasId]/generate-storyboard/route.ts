@@ -56,7 +56,7 @@ export const POST = apiHandler(async (
   if (!config.analysisModel) throw new ApiError('INVALID_PARAMS', { message: '请先在服务配置中设置文本分析模型。' })
   const requestedModelKey = cleanText(body?.modelKey, 240)
   let imageModelKey = requestedModelKey || config.storyboardModel
-  if (!imageModelKey) throw new ApiError('INVALID_PARAMS', { message: '请先选择故事版图片模型。' })
+  if (!imageModelKey) throw new ApiError('INVALID_PARAMS', { message: '请先选择故事板图片模型。' })
   const viewer = viewerContextFromSession(authResult.session)
   let runtimeImageModelKey = resolveRuntimeModelKey(imageModelKey, viewer) || imageModelKey
   // BILL-036: Normalize client-supplied image modelKey through viewer-authorized catalog
@@ -68,7 +68,7 @@ export const POST = apiHandler(async (
       viewer,
     )
     if (!modelAccess.allowed) {
-      throw new ApiError('INVALID_PARAMS', { message: modelAccess.reason || '当前故事版图片模型不可用。' })
+      throw new ApiError('INVALID_PARAMS', { message: modelAccess.reason || '当前故事板图片模型不可用。' })
     }
     imageModelKey = modelAccess.modelKey
     runtimeImageModelKey = modelAccess.runtimeModelKey || resolveRuntimeModelKey(imageModelKey, viewer) || imageModelKey
@@ -104,7 +104,7 @@ export const POST = apiHandler(async (
     })
   } catch (error) {
     throw new ApiError('INVALID_PARAMS', {
-      message: error instanceof Error ? error.message : '当前图片模型不支持这组故事版参数。',
+      message: error instanceof Error ? error.message : '当前图片模型不支持这组故事板参数。',
     })
   }
   const referenceMaterialIds = cleanStringArray(body?.referenceMaterialIds)
@@ -150,14 +150,14 @@ export const POST = apiHandler(async (
       runId: submitResult.runId,
       payload,
     })
-    if (!bound) throw new ApiError('CONFLICT', { message: '故事版节点已被删除或类型已改变。' })
+    if (!bound) throw new ApiError('CONFLICT', { message: '故事板节点已被删除或类型已改变。' })
     const task = await findCanvasGenerationTask({
       taskId: submitResult.taskId,
       projectId,
       canvasId,
       nodeId,
     })
-    if (!task) throw new ApiError('INTERNAL_ERROR', { message: '故事版规划任务创建后无法读取。' })
+    if (!task) throw new ApiError('INTERNAL_ERROR', { message: '故事板规划任务创建后无法读取。' })
     return NextResponse.json({
       success: true,
       async: true,

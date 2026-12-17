@@ -2377,8 +2377,8 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
             },
           },
         } : node))
-        markChanged('连续故事版规划任务已提交')
-        setToast('故事版正在后台规划，完成后会自动提交镜头图片')
+        markChanged('连续故事板规划任务已提交')
+        setToast('故事板正在后台规划，完成后会自动提交镜头图片')
       } catch (error) {
         await restoreAuthoritativeTarget()
         throw error
@@ -2528,10 +2528,10 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
       const submitted = Math.max(0, Number(task.result?.fanout?.submittedCount) || 0)
       const failed = Math.max(0, Number(task.result?.fanout?.failedCount) || 0)
       setToast(failed > 0
-        ? `故事版后台续跑完成：${submitted} 个镜头已提交，${failed} 个失败`
-        : `故事版后台续跑完成：${submitted || '全部'} 个镜头已提交`)
+        ? `故事板后台续跑完成：${submitted} 个镜头已提交，${failed} 个失败`
+        : `故事板后台续跑完成：${submitted || '全部'} 个镜头已提交`)
     } catch (error) {
-      setToast(error instanceof Error ? error.message : '读取后台故事版结果失败，请刷新画布重试')
+      setToast(error instanceof Error ? error.message : '读取后台故事板结果失败，请刷新画布重试')
     } finally {
       materializingStoryboardTasksRef.current.delete(task.id)
     }
@@ -4699,7 +4699,7 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
             }
           }
 
-          const message = canvasGenerationTaskError(task, entry.kind === 'text' ? '文本生成失败' : '故事版规划失败')
+          const message = canvasGenerationTaskError(task, entry.kind === 'text' ? '文本生成失败' : '故事板规划失败')
           const history = entry.kind === 'text'
             ? (node.data.history || []).map((item) => item.taskId === task.id
               ? { ...item, status: 'failed' as const, errorMessage: message }
