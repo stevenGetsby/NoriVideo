@@ -1,5 +1,6 @@
 'use client'
 
+import { StudioPickers } from '@/components/ui/StudioPickers'
 import { usePathname } from "next/navigation"
 import { SessionProvider } from "next-auth/react"
 import { ToastProvider } from "@/contexts/ToastContext"
@@ -41,6 +42,7 @@ export function Providers({
               <GlobalPaywallModal />
             </>
           ) : null}
+          <StudioPickers />
           <OldBrowserNotice />
         </ToastProvider>
       </QueryProvider>

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
-import { Link } from '@/i18n/navigation'
+import { MaterialPickerDialog } from '../materials/MaterialPickerDialog'
 import { AppIcon } from '@/components/ui/icons'
 import { MediaImage } from '@/components/media/MediaImage'
 import { apiFetch } from '@/lib/api-fetch'
@@ -485,6 +485,7 @@ export function FosMaterialLibrary({
   const [query, setQuery] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [voiceTarget, setVoiceTarget] = useState<FrameosMaterialItem | 'pick' | null>(null)
   const [detail, setDetail] = useState<FrameosMaterialItem | null>(null)
   const [uploadOpen, setUploadOpen] = useState(false)
   const uploaded = useRef<FrameosMaterialItem[]>([])
@@ -517,6 +518,7 @@ export function FosMaterialLibrary({
     setProjectScopeError(null)
     setSelectedIds([])
     setDetail(null)
+    setVoiceTarget(null)
     setRenameTarget(null)
     setMoveTarget(null)
     initialSyncRef.current = false
@@ -548,6 +550,7 @@ export function FosMaterialLibrary({
     if (materialScope !== 'personal' && projectId) params.set('projectId', projectId)
     if (materialScope === 'project') params.set('available', '0')
     if (filter === 'image' || filter === 'video' || filter === 'audio' || filter === 'model3d') params.set('type', filter)
+    if (categoryFilter !== 'all') params.set('category', categoryFilter)
     if (sourceFilter !== 'all') params.set('source', sourceFilter)
     if (creator.trim()) {
       params.set('creator', creator.trim())
@@ -558,7 +561,7 @@ export function FosMaterialLibrary({
     if (query.trim()) params.set('query', query.trim())
     if (sync) params.set('sync', '1')
     return params
-  }, [creator, filter, materialScope, projectId, query, sourceFilter, timeFilter])
+  }, [categoryFilter, creator, filter, materialScope, projectId, query, sourceFilter, timeFilter])
 
   const load = useCallback(async (sync = false) => {
     const sequence = ++loadSequence.current
@@ -876,7 +879,10 @@ export function FosMaterialLibrary({
       <main className="fml-main flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="fml-header flex flex-wrap items-center gap-3 border-b border-[var(--fos-border-soft)] px-5 py-3">
           <button className="fos-btn sg-directory" type="button" aria-expanded={directoryOpen} onClick={()=>setDirectoryOpen(!directoryOpen)}><AppIcon name="folderOpen"/>目录</button>
-          <div className="fml-heading"><div className="text-[15px] font-bold text-white">{activeProjectName}</div><div className="mt-0.5 text-[11px] text-[var(--fos-text-4)]">{materialScope === 'personal' ? '仅自己可见，团队成员和管理员看不到你的个人素材。' : materialScope === 'account' ? '账号内共享，项目画布不可用。' : materialScope === 'project' ? '仅显示有权限访问的作品共享素材。' : '包含本人个人素材、可访问的项目共享素材和账号素材。'}<Link href={projectId && projectId !== 'global' ? `/workflow/${projectId}/workbench-premium2/assets/timbre` : '/workspace/asset-hub?view=assets'} className="ml-1 font-bold text-[var(--fos-primary-text)] hover:underline">设置角色音色</Link></div></div>
+          <div className="fml-heading"><div className="text-[15px] font-bold text-white">{activeProjectName}</div><div className="mt-0.5 text-[11px] text-[var(--fos-text-4)]">{materialScope === 'personal' ? '仅自己可见，团队成员和管理员看不到你的个人素材。' : materialScope === 'account' ? '账号内共享，项目画布不可用。' : materialScope === 'project' ? '仅显示有权限访问的作品共享素材。' : '包含本人个人素材、可访问的项目共享素材和账号素材。'}<button type="button" className="ml-1 font-bold text-[var(--fos-primary-text)] hover:underline" onClick={() => {
+            if (!canEditAssets) { setError('当前账号没有资产编辑权限，无法设置角色音色。'); return }
+            setVoiceTarget('pick')
+          }}>设置角色音色</button></div></div>
           <div className="fml-header-actions ml-auto flex items-center gap-2">
             <label className="fos-material-search"><AppIcon name="search" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索素材名称" /></label>
             <button type="button" className="fos-btn fos-btn-ghost" disabled={loading} onClick={() => void load(true)}><AppIcon name="refresh" className="h-3.5 w-3.5" />刷新</button>
@@ -936,6 +942,23 @@ export function FosMaterialLibrary({
       {uploadOpen && canEditAssets ? <MaterialUploadDialog projects={projects} initialProjectId={projectId} onCreated={(material) => {
         uploaded.current.push(material)
       }} onClose={finishUpload} /> : null}
+      {voiceTarget === 'pick' ? <MaterialPickerDialog
+        title="选择要设置音色的角色" type="image" assetCategory="character"
+        projectId={materialScope === 'project' ? projectId : null}
+        onClose={() => setVoiceTarget(null)}
+        onSelect={item => {
+          if (item.canEdit === false || item.type !== 'image' || frameosAssetCategoryFromMetadata(item.metadata) !== 'character' || item.deletedAt) {
+            setVoiceTarget(null)
+            setError('请选择有编辑权限、未删除的角色图片。')
+            return
+          }
+          setVoiceTarget(item)
+        }}
+      /> : voiceTarget ? <CharacterMaterialVoiceDialog
+        material={{ id: voiceTarget.id, name: voiceTarget.title || '角色', projectId: voiceTarget.projectId, voiceUrl: voiceTarget.voice?.url }}
+        onSaved={voice => { updateCharacterVoice(voiceTarget, voice); setNotice(`已${voice ? '设置' : '解除'}「${voiceTarget.title || '角色'}」的音色`) }}
+        onClose={() => setVoiceTarget(null)}
+      /> : null}
       {detail ? <MaterialPreviewDialog item={detail} canEdit={canEditAssets && detail.canEdit !== false} canMove={canMoveMaterial(detail)} onCharacterBind={(characterId) => void updateCharacterBinding(detail, characterId)} onVoiceChange={(voice) => updateCharacterVoice(detail, voice)} onRename={() => openMaterialEditor(detail)} onMove={() => openMaterialMover(detail)} onClose={() => { if (!renameTarget && !moveTarget) setDetail(null) }} onDownload={async () => {
         await downloadFrameosMaterial(session?.user?.id || '', detail.projectId, detail.id)
       }} /> : null}
