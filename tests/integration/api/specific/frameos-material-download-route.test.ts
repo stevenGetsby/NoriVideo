@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildMockRequest } from '../../../helpers/request'
 const mock = vi.hoisted(() => ({
+  $queryRaw: vi.fn(async () => []),
   user: { findMany: vi.fn(), findUnique: vi.fn() },
   project: { findFirst: vi.fn(), findUnique: vi.fn() },
   novelPromotionProject: { findUnique: vi.fn() },

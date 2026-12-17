@@ -172,11 +172,11 @@ export async function inheritMaterialsIntoProject(
       isSuperresolved: row.isSuperresolved,
       isSubtitleErased: row.isSubtitleErased,
       createdAt: new Date(base + index),
-      metadata: toJson(inheritedMaterialMetadata(
+      metadata: toJson({ ...inheritedMaterialMetadata(
         row.personalOwnerId ? sharedCopyMetadata(row.metadata, actor.actorId) : row.metadata,
         { projectId: source.id, projectName: source.name, materialId: row.id },
         voiceMaterialId,
-      )),
+      ), creatorId: actor.actorId }),
     }))
   await tx.frameosMaterial.createMany({ data: records })
   if (input.targetCanvasId) {

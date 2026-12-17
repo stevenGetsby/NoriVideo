@@ -151,11 +151,13 @@ export const POST = apiHandler(async (
             assetCategory,
             canvasId,
             canvasNodeId: node.id,
+            creatorId: actor.actorId,
             uploadedFromCanvas: true,
           }
           : {
             canvasId,
             canvasNodeId: node.id,
+            creatorId: actor.actorId,
             importedForReference: true,
           },
       })

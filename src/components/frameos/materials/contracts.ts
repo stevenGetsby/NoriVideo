@@ -6,6 +6,7 @@ export interface FrameosMaterialItem {
   id: string
   projectId: string
   projectName: string
+  creatorId?: string | null
   ownerName: string | null
   personalOwnerId?: string | null
   canEdit?: boolean

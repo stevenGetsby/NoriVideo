@@ -1656,6 +1656,7 @@ export async function listAdminInviteIssuers(
             AND: [
               {
                 OR: [
+                  { id: { equals: q } },
                   { name: { contains: q } },
                   ...buildAdminPhoneSearchClauses(q),
                 ],
@@ -2187,6 +2188,7 @@ export async function listAdminUserConsumptionLedger(params?: {
     if (!q) return true
     const phoneHash = phoneHashByUserId.get(row.userId)
     if (qPhoneHash && phoneHash && phoneHash === qPhoneHash) return true
+    if (row.userId.toLowerCase() === qLower || row.invitedByUserId?.toLowerCase() === qLower) return true
     if (row.name.toLowerCase().includes(qLower)) return true
     if (row.phoneMasked && row.phoneMasked.toLowerCase().includes(qLower)) return true
     if (row.accessInviteCode && row.accessInviteCode.toUpperCase().includes(qUpper)) return true

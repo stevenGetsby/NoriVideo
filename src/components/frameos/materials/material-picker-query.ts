@@ -60,6 +60,7 @@ export function buildMaterialPickerQuery({
   type,
   query,
   creator,
+  creatorId,
   createdFrom,
   createdTo,
   sync = false,
@@ -72,6 +73,7 @@ export function buildMaterialPickerQuery({
   type: MaterialType | 'all'
   query?: string
   creator?: string
+  creatorId?: string
   createdFrom?: string
   createdTo?: string
   sync?: boolean
@@ -91,6 +93,7 @@ export function buildMaterialPickerQuery({
   if (source) params.set('source', source)
   if (scope === 'personal' || scope === 'project' || scope === 'all') params.set('scope', scope)
   if (query?.trim()) params.set('query', query.trim())
+  if (creatorId?.trim()) params.set('creatorId', creatorId.trim())
   if (creator?.trim()) params.set('creator', creator.trim())
   if (creator?.trim() && creatorExact) params.set('creatorExact', '1')
   const from = createdFrom ? dateBoundary(createdFrom, false) : ''

@@ -1215,7 +1215,7 @@ export function PlatformAdminAccessCodesCard({ section }: { section?: string } =
                 type="text"
                 value={ledgerSearch}
                 onChange={(e) => setLedgerSearch(e.target.value)}
-                placeholder="搜团队 / 成员 / 个人 / 手机 / 邀请码"
+                placeholder="搜团队 / 用户名 / ID / 手机 / 邀请码"
                 className="fos-input h-8 w-[240px] text-[12px]"
               />
               {ledgerSearch ? (
@@ -1859,7 +1859,7 @@ export function PlatformAdminAccessCodesCard({ section }: { section?: string } =
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void loadIssuers(issuerSearch)
               }}
-              placeholder="搜索用户名 / 手机号"
+              placeholder="搜索用户名 / ID / 手机号"
               className="fos-input h-8 w-[180px] text-[12px]"
             />
             <button

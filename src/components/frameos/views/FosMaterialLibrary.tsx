@@ -389,7 +389,7 @@ function MaterialPreviewDialog({ item, canEdit, canMove, onCharacterBind, onVoic
     ['素材类型', item.type === 'image' ? '图片' : item.type === 'video' ? '视频' : item.type === 'audio' ? '音频' : '3D 模型'],
     ['来源', materialSourceLabel(item)],
     ...(inheritedMaterialSource(item.metadata) ? [['原始来源', MATERIAL_SOURCE_LABELS[item.source]] as [string, string]] : []),
-    ['创建者', item.ownerName || '-'],
+    ['创建者', item.creatorId === null && item.ownerName ? `${item.ownerName}（历史署名）` : item.ownerName || '-'],
     ['创建时间', formatDate(item.createdAt)],
   ]
   return (
@@ -483,7 +483,7 @@ export function FosMaterialLibrary({
   const [categoryFilter, setCategoryFilter] = useState<'all' | FrameosAssetCategory>('all')
   const [timeFilter, setTimeFilter] = useState<TimeFilter>('all')
   const [creator, setCreator] = useState('')
-  const [creatorOptions, setCreatorOptions] = useState<string[]>([])
+  const [creatorOptions, setCreatorOptions] = useState<FrameosMaterialCreatorOption[]>([])
   const [query, setQuery] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -555,8 +555,7 @@ export function FosMaterialLibrary({
     if (categoryFilter !== 'all') params.set('category', categoryFilter)
     if (sourceFilter !== 'all') params.set('source', sourceFilter)
     if (creator.trim()) {
-      params.set('creator', creator.trim())
-      params.set('creatorExact', '1')
+      params.set('creatorId', creator.trim())
     }
     const createdFrom = createdFromForFilter(timeFilter)
     if (createdFrom) params.set('createdFrom', createdFrom)
@@ -587,11 +586,8 @@ export function FosMaterialLibrary({
       const items = payload.materials || []
       setMaterials(items)
       setNextCursor(payload.pagination?.nextCursor || null)
-      const creatorNames = (payload.creators || []).map((option) => option.name?.trim()).filter(Boolean)
-      setCreatorOptions((current) => Array.from(new Set([
-        ...creatorNames,
-        ...items.map((item) => item.ownerName?.trim() || '').filter(Boolean),
-      ])).sort((left, right) => left.localeCompare(right, 'zh-CN')))
+      setCreatorOptions((payload.creators || []).filter(option => option.id && option.name?.trim())
+        .sort((left, right) => left.name.localeCompare(right.name, 'zh-CN')))
     } catch (loadError) {
       if (sequence !== loadSequence.current || controller.signal.aborted) return
       setMaterials([])
@@ -740,6 +736,7 @@ export function FosMaterialLibrary({
     const next = {
       ...item,
       ...payload.material,
+      ownerName: item.ownerName,
       url: payload.material.resultUrl || payload.material.storageKey || item.url,
     }
     setMaterials((current) => current.map((material) => material.id === item.id ? next : material))
@@ -788,8 +785,8 @@ export function FosMaterialLibrary({
         : await updateFrameosMaterial(renameTarget.id, { title: titleChanged ? title : undefined, projectId })
       cancelMaterialReads()
       setLoading(false)
-      setMaterials((current) => current.map((item) => item.id === updated.id ? { ...item, ...updated } : item))
-      setDetail((current) => current?.id === updated.id ? { ...current, ...updated } : current)
+      setMaterials((current) => current.map((item) => item.id === updated.id ? { ...item, ...updated, ownerName: item.ownerName } : item))
+      setDetail((current) => current?.id === updated.id ? { ...current, ...updated, ownerName: current.ownerName } : current)
       setRenameTarget(null)
       const notices = [
         'notice' in updated && typeof updated.notice === 'string' ? updated.notice : null,
@@ -816,8 +813,8 @@ export function FosMaterialLibrary({
       const updated = await updateFrameosMaterial(moveTarget.id, { projectId })
       cancelMaterialReads()
       setLoading(false)
-      setMaterials((current) => current.map((item) => item.id === updated.id ? { ...item, ...updated } : item))
-      setDetail((current) => current?.id === updated.id ? { ...current, ...updated } : current)
+      setMaterials((current) => current.map((item) => item.id === updated.id ? { ...item, ...updated, ownerName: item.ownerName } : item))
+      setDetail((current) => current?.id === updated.id ? { ...current, ...updated, ownerName: current.ownerName } : current)
       setMoveTarget(null)
       setNotice([`已将「${updated.title || '未命名素材'}」移到「${updated.projectName}」。`, updated.notice, describeCanvasSync(updated.canvasSync)].filter(Boolean).join(' '))
       notifyCanvasRevisions(session?.user?.id || '', updated.canvasSync?.canvases)
@@ -902,8 +899,8 @@ export function FosMaterialLibrary({
           <select className="fos-input w-[130px]" aria-label="创建时间" value={timeFilter} onChange={(event) => setTimeFilter(event.target.value as TimeFilter)}><option value="all">全部时间</option><option value="today">今天</option><option value="7d">近 7 天</option><option value="30d">近 30 天</option></select>
           <select className="fos-input w-[160px]" aria-label="创建人" value={creator} onChange={(event) => setCreator(event.target.value)}>
             <option value="">全部创建人</option>
-            {creator && !creatorOptions.includes(creator) ? <option value={creator}>{creator}</option> : null}
-            {creatorOptions.map((name) => <option key={name} value={name}>{name}</option>)}
+            {creator && !creatorOptions.some(option => option.id === creator) ? <option value={creator}>账号已不可用</option> : null}
+            {creatorOptions.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
           </select>
           {(sourceFilter !== 'all' || categoryFilter !== 'all' || timeFilter !== 'all' || creator.trim()) ? <button type="button" className="fos-btn fos-btn-ghost" onClick={() => { setSourceFilter('all'); setCategoryFilter('all'); setTimeFilter('all'); setCreator('') }}>清除筛选</button> : null}
           <div className="ml-auto flex items-center gap-2">
