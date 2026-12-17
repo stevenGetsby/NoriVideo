@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { CreditActions, localTime, type CreditLot, type Adjustment } from './CreditActions'
 import { AdminAlert, AdminLoading, AdminSearch } from '@/components/admin/PlatformAdminShell'
 import { AppIcon } from '@/components/ui/icons'
 import { apiFetch } from '@/lib/api-fetch'
@@ -31,15 +32,8 @@ interface PersonalDetailPayload {
     ahaOfferExpiresAt: string | null
     ahaOfferUsedAt: string | null
   }
-  buckets: Array<{
-    id: string
-    sourceType: string
-    initialPoints: unknown
-    remainingPoints: unknown
-    frozenPoints: unknown
-    expiresAt: string | null
-    status: string
-  }>
+  buckets: CreditLot[]
+  adjustments: Adjustment[]
   orders: Array<{
     orderNo: string
     planCode: string
@@ -48,14 +42,6 @@ interface PersonalDetailPayload {
     payableFen: number
     createdAt: string
   }>
-}
-
-const SOURCE_TYPE_LABELS: Record<string, string> = {
-  signup_trial: '新客注册体验分',
-  referral_bonus: '好友邀请奖励',
-  subscription_cycle: '会员周期积分',
-  credit_pack: '永久加油包',
-  admin_grant: '管理员手工调账',
 }
 
 const BUCKET_STATUS_LABELS: Record<string, string> = {
@@ -96,8 +82,7 @@ export function AdminPersonalAccountsPanel() {
   const [detailUserId, setDetailUserId] = useState<string | null>(null)
   const [detail, setDetail] = useState<PersonalDetailPayload | null>(null)
   const [loadingDetail, setLoadingDetail] = useState(false)
-  const [grantPoints, setGrantPoints] = useState('500')
-  const [grantNote, setGrantNote] = useState('')
+  const detailSequence = useRef(0)
   const [mutating, setMutating] = useState(false)
   const [concurrencyTarget, setConcurrencyTarget] = useState<AccountConcurrencyTarget | null>(null)
 
@@ -152,6 +137,7 @@ export function AdminPersonalAccountsPanel() {
   }, [loadList])
 
   const openDetail = async (userId: string) => {
+    const sequence = ++detailSequence.current
     setDetailUserId(userId)
     setLoadingDetail(true)
     setDetail(null)
@@ -159,12 +145,13 @@ export function AdminPersonalAccountsPanel() {
       const response = await apiFetch(`/api/admin/accounts/personal/${encodeURIComponent(userId)}`, { cache: 'no-store' })
       if (!response.ok) throw new Error(await readApiErrorMessage(response, '加载个人用户详情失败'))
       const payload = (await response.json()) as PersonalDetailPayload
-      setDetail(payload)
+      if (sequence === detailSequence.current && payload.user.id === userId) setDetail(payload)
     } catch (err) {
+      if (sequence !== detailSequence.current) return
       notify(err instanceof Error ? err.message : '加载详情失败', 'error')
       setDetailUserId(null)
     } finally {
-      setLoadingDetail(false)
+      if (sequence === detailSequence.current) setLoadingDetail(false)
     }
   }
 
@@ -191,32 +178,6 @@ export function AdminPersonalAccountsPanel() {
     }
   }
 
-  const grantManualPoints = async () => {
-    if (!detailUserId) return
-    const pts = Number.parseInt(grantPoints, 10)
-    if (!Number.isSafeInteger(pts) || pts <= 0) {
-      notify('请输入有效正整数积分', 'error')
-      return
-    }
-    setMutating(true)
-    try {
-      const response = await apiFetch(`/api/admin/accounts/personal/${encodeURIComponent(detailUserId)}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ grantPoints: pts, note: grantNote.trim() || undefined }),
-      })
-      if (!response.ok) throw new Error(await readApiErrorMessage(response, '调账失败'))
-      notify(`已为该个人用户充值 ${pts} 永久积分`, 'success')
-      setGrantNote('')
-      await loadList()
-      await openDetail(detailUserId)
-    } catch (err) {
-      notify(err instanceof Error ? err.message : '调账失败', 'error')
-    } finally {
-      setMutating(false)
-      setConfirmDisableId('')
-    }
-  }
 
   return (
     <section className="nori-admin-panel">
@@ -395,10 +356,10 @@ export function AdminPersonalAccountsPanel() {
             if (event.target === event.currentTarget && !mutating) setDetailUserId(null)
           }}
         >
-          <div className="h-full w-full max-w-[520px] overflow-y-auto border-l border-white/15 bg-[#12141a] p-6 shadow-2xl">
+          <div className="personal-credit-drawer h-full w-full max-w-[560px] overflow-y-auto border-l border-white/15 p-6 shadow-2xl">
             <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">
               <h3 className="text-[16px] font-bold">个人用户详情与手工调账</h3>
-              <button type="button" onClick={() => setDetailUserId(null)} className="fos-btn fos-btn-ghost fos-btn-sm">
+              <button type="button" aria-label="关闭用户详情" disabled={mutating} onClick={() => setDetailUserId(null)} className="fos-btn fos-btn-ghost fos-btn-sm">
                 <AppIcon name="close" className="h-4 w-4" />
               </button>
             </div>
@@ -411,50 +372,27 @@ export function AdminPersonalAccountsPanel() {
                   <div>昵称：<strong>{detail.user.name}</strong></div>
                   <div>UID：<code className="font-mono text-[11px]">{detail.user.id}</code></div>
                   <div>手机：{detail.user.phoneMasked || '-'} · 等级：{detail.user.membershipTier.toUpperCase()}</div>
-                  <div>当前可用：{detail.user.balancePoints.toLocaleString('zh-CN')} 积分（冻结 {detail.user.frozenPoints}）</div>
+                  <div>当前可用：{detail.user.balancePoints.toLocaleString('zh-CN',{maximumFractionDigits:4})} 积分（冻结 {detail.user.frozenPoints}）</div>
                 </div>
 
-                <div className="rounded-[10px] border border-white/10 bg-white/[0.03] p-4 space-y-2.5">
-                  <div className="font-bold">手工加分调账（永久 admin_grant 桶）</div>
-                  <div className="flex gap-2">
-                    <input
-                      type="number"
-                      className="fos-input w-32"
-                      value={grantPoints}
-                      onChange={(e) => setGrantPoints(e.target.value)}
-                      placeholder="积分"
-                    />
-                    <input
-                      className="fos-input flex-1"
-                      value={grantNote}
-                      onChange={(e) => setGrantNote(e.target.value)}
-                      placeholder="调账说明（选填）"
-                    />
-                    <button
-                      type="button"
-                      disabled={mutating}
-                      onClick={() => void grantManualPoints()}
-                      className="fos-btn fos-btn-primary fos-btn-sm"
-                    >
-                      入账
-                    </button>
-                  </div>
-                </div>
+                <CreditActions key={detail.user.id} user={detail.user} lots={detail.buckets} history={detail.adjustments} busy={mutating} setBusy={setMutating} refresh={async () => { await Promise.all([loadList(),openDetail(detail.user.id)]) }} />
 
                 <div className="space-y-2">
-                  <div className="font-bold">积分桶明细（{detail.buckets.length}）</div>
+                  <div className="font-bold">积分来源明细（{detail.buckets.length}）</div>
                   {detail.buckets.length === 0 ? (
-                    <div className="rounded border border-white/10 px-3 py-4 text-center text-white/45">暂无积分发放桶记录</div>
+                    <div className="rounded border border-white/10 px-3 py-4 text-center text-white/45">暂无积分发放记录</div>
                   ) : (
                     detail.buckets.map((b) => (
-                      <div key={b.id} className="flex items-center justify-between rounded border border-white/10 px-3 py-2">
+                      <div key={b.id} className="credit-lot rounded border border-white/10 px-3 py-2">
                         <div>
-                          <span className="font-medium text-white/90">{SOURCE_TYPE_LABELS[b.sourceType] || b.sourceType}</span>
-                          <span className="ml-2 text-white/50">{BUCKET_STATUS_LABELS[b.status] || b.status}</span>
+                          <span className="font-medium">{b.origin} {b.redemption}</span>
+                          <div>{localTime(b.createdAt)} · {b.id.slice(-6)}</div>
+                          <div>冻结 {Number(b.frozenPoints)} · 可收回 {b.available} 分</div>
+                          <span className="ml-2 nori-admin-muted">{BUCKET_STATUS_LABELS[b.status] || b.status}</span>
                         </div>
                         <div className="text-right tabular-nums">
                           <div>余 {Number(b.remainingPoints)} / 初始 {Number(b.initialPoints)}</div>
-                          <div className="text-[10px] text-white/45">
+                          <div className="text-[10px] nori-admin-muted">
                             {b.expiresAt ? `到期 ${new Date(b.expiresAt).toLocaleDateString('zh-CN')}` : '永久不过期'}
                           </div>
                         </div>

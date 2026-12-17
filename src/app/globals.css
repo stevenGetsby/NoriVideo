@@ -12,6 +12,7 @@
 @import "../styles/studio-gallery.css";
 @import "../styles/studio-controls.css";
 @import "../styles/admin-studio.css";
+@import "../styles/admin-audit.css";
 
 :root {
   --fos-font-display: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", ui-serif, Georgia, serif;
