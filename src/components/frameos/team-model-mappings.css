@@ -495,7 +495,7 @@
 /* Catalog Column Header + Rows */
 .tmm-col-head {
   display: grid;
-  grid-template-columns: 52px 92px minmax(190px, 1fr) 20px minmax(220px, 1.15fr) 92px 40px;
+  grid-template-columns: 82px 92px minmax(190px, 1fr) 20px minmax(220px, 1.15fr) 92px 40px;
   align-items: center;
   gap: 12px;
   padding: 10px 18px;
@@ -514,7 +514,7 @@
 .tmm-entry-row {
   position: relative;
   display: grid;
-  grid-template-columns: 52px 92px minmax(190px, 1fr) 20px minmax(220px, 1.15fr) 92px 40px;
+  grid-template-columns: 82px 92px minmax(190px, 1fr) 20px minmax(220px, 1.15fr) 92px 40px;
   align-items: center;
   gap: 12px;
   padding: 12px 18px;

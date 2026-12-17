@@ -74,6 +74,7 @@ export function serializeManagedAccount(account: ManagedAccountRecord) {
     },
     // 每日用量上限（积分），null 表示不限制。
     dailyLimitPoints: normalizeDailyPointLimit(account.dailyPointLimit),
+    ...(isManagementRole(role) ? { sponsored: account.pointMode === 'sponsored' } : {}),
     pointMode: isManagementRole(role) ? null : normalizePointMode(account.pointMode),
     createdAt: account.createdAt.toISOString(),
     updatedAt: account.updatedAt.toISOString(),

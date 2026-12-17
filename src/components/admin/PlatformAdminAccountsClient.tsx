@@ -12,6 +12,7 @@ import {
 } from '@/components/frameos/FosAccountManagementParts'
 import { AdminAlert, AdminEmpty, AdminLoading, AdminMetric, AdminSearch, PlatformAdminShell } from '@/components/admin/PlatformAdminShell'
 import { PlatformAdminAccessCodesCard } from '@/components/admin/PlatformAdminAccessCodesCard'
+import { AdminPersonalAccountsPanel } from '@/components/admin/AdminPersonalAccountsPanel'
 import { AdminConcurrencyPanel } from '@/components/admin/AdminConcurrencyPanel'
 import { apiFetch } from '@/lib/api-fetch'
 import { readApiErrorMessage } from '@/lib/api/read-error-message'
@@ -31,6 +32,7 @@ import {
 
 interface ManagedAccount {
   id: string
+  sponsored?: boolean
   rechargePoints?: number
   teamRemark?: string
   memberLimit?: number | null
@@ -67,6 +69,8 @@ interface AccountDraft {
   status: AccountStatus
   coinCredits: string
   pointCredits: string
+  initialPoints?: string
+  sponsored?: boolean
   memberLimit?: string
   teamRemark?: string
   dailyPointLimit: string
@@ -103,6 +107,7 @@ const NEW_MANAGER_DRAFT: AccountDraft = {
   status: 'active',
   coinCredits: '0',
   pointCredits: '0',
+  initialPoints: '0',
   memberLimit: '9',
   teamRemark: '',
   dailyPointLimit: 'unlimited',
@@ -167,6 +172,9 @@ export function PlatformAdminAccountsClient() {
   const [dialogError, setDialogError] = useState('')
   const [saving, setSaving] = useState(false)
   const [deletingId, setDeletingId] = useState('')
+  const [section, setSection] = useState('teams')
+  const [platform, setPlatform] = useState<ManagedAccount | null>(null)
+  const [operation, setOperation] = useState<'recharge' | 'reclaim'>('recharge')
   const [rechargeTarget, setRechargeTarget] = useState<ManagedAccount | null>(null)
   const [ledgerTarget, setLedgerTarget] = useState<ManagedAccount | null>(null)
   const [rechargeRequestKey, setRechargeRequestKey] = useState('')
@@ -227,11 +235,13 @@ export function PlatformAdminAccountsClient() {
       const response = await apiFetch(`/api/admin/accounts?refresh=${Date.now()}`, { cache: 'no-store' })
       if (!response.ok) throw new Error(await readApiErrorMessage(response, '获取管理账号失败'))
       const payload = await response.json() as {
+        platformAccount?: ManagedAccount
         workspaces?: ManagedWorkspace[]
         totals?: AccountTotals
       }
       if (!accountsRequests.current.isCurrent(request)) return
       setWorkspaces(Array.isArray(payload.workspaces) ? payload.workspaces : [])
+      setPlatform(payload.platformAccount ?? null)
       setTotals(payload.totals || EMPTY_TOTALS)
     } catch (error) {
       if (!accountsRequests.current.isCurrent(request)) return
@@ -303,6 +313,7 @@ export function PlatformAdminAccountsClient() {
     setDialogError('')
     try {
       const creating = mode === 'create'
+      if (creating && !draft.sponsored && !/^\d+$/.test(draft.initialPoints || '')) throw new Error('请填写非负整数积分。')
       if (draft.memberLimit !== undefined && !/^\d+$/.test(draft.memberLimit)) throw new Error('请输入整数子账号上限。')
       const response = await apiFetch(
         creating ? '/api/admin/accounts' : `/api/admin/accounts/${target?.id || ''}`,
@@ -310,7 +321,7 @@ export function PlatformAdminAccountsClient() {
           method: creating ? 'POST' : 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            ...(creating ? { accountType: 'manager' } : {}),
+            ...(creating ? { accountType: 'manager', sponsored: !!draft.sponsored, initialPoints: draft.sponsored ? 0 : Number(draft.initialPoints) } : {}),
             username: draft.username.trim(),
             ...(draft.memberLimit !== undefined && (creating || Number(draft.memberLimit) !== target?.memberLimit) ? { memberLimit: Number(draft.memberLimit) } : {}),
             ...(draft.memberLimit !== undefined && draft.teamRemark !== target?.teamRemark ? { teamRemark: draft.teamRemark } : {}),
@@ -340,6 +351,27 @@ export function PlatformAdminAccountsClient() {
     }
   }
 
+  const switchFunding = async (account: ManagedAccount) => {
+    const sponsored = !account.sponsored
+    if (!await confirmAction({ title: `${account.username} · ${sponsored ? '开启无限积分' : '切换为固定积分'}？`,
+      message: sponsored ? '平台将承担该账号及无限模式成员的生成消耗。已有余额保留，每日上限仍生效。' : `恢复使用原有余额 ${formatNumber(account.credits.points)} 积分。已冻结任务按原模式结算。`, confirmLabel: '确认切换' })) return
+    setCreditSaving(true)
+    setPageError('')
+    try {
+      const response = await apiFetch(`/api/admin/accounts/${account.id}/credits`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ operation: 'setFunding', sponsored }) })
+      if (!response.ok) throw new Error(await readApiErrorMessage(response, '切换失败'))
+      await loadAccounts(true)
+      notifyBalanceChanged()
+    } catch (err) { setPageError(err instanceof Error ? err.message : '切换失败') }
+    finally { setCreditSaving(false) }
+  }
+  const walletActions = (account: ManagedAccount) => <>
+    <button type="button" className="fos-btn fos-btn-ghost fos-btn-sm" disabled={creditSaving} onClick={() => void switchFunding(account)}>{account.sponsored ? '切换固定积分' : '开启无限积分'}</button>
+    {(['recharge','reclaim'] as const).map(kind => <button type="button" key={kind} className="fos-btn fos-btn-ghost fos-btn-sm" disabled={creditSaving || (kind === 'reclaim' && account.credits.points <= 0)} title={kind === 'recharge' ? '分配固定积分，保留当前生成模式' : '仅收回可用余额'} onClick={() => {
+      setCreditError(''); setOperation(kind); setRechargeRequestKey(createCreditIdempotencyKey(kind, account.id)); setRechargeTarget(account)
+    }}>{kind === 'reclaim' ? '收回积分' : '分配固定积分'}</button>)}
+  </>
+
   const recharge = async ({ points, note }: { points: number; note: string }) => {
     if (!rechargeTarget || !rechargeRequestKey) return
     setCreditSaving(true)
@@ -352,16 +384,16 @@ export function PlatformAdminAccountsClient() {
           'Content-Type': 'application/json',
           'Idempotency-Key': rechargeRequestKey,
         },
-        body: JSON.stringify({ operation: 'recharge', points, note, idempotencyKey: rechargeRequestKey }),
+        body: JSON.stringify({ operation, points, note, idempotencyKey: rechargeRequestKey }),
         signal: AbortSignal.timeout(15_000),
       })
-      if (!response.ok) throw new Error(await readApiErrorMessage(response, '充值积分失败'))
+      if (!response.ok) throw new Error(await readApiErrorMessage(response, '积分操作失败'))
       const payload = await response.json() as {
         result?: { target?: { balancePoints?: number } }
         account?: ManagedAccount
       }
       const nextBalance = payload.result?.target?.balancePoints
-      setPageNotice(`已为 ${rechargeTarget.username} 充值 ${points.toLocaleString('zh-CN')} 积分${typeof nextBalance === 'number' ? `，当前余额 ${nextBalance.toLocaleString('zh-CN')} 积分` : ''}。`)
+      setPageNotice(`已为 ${rechargeTarget.username} ${operation === 'reclaim' ? '收回' : '充值'} ${points.toLocaleString('zh-CN')} 积分${typeof nextBalance === 'number' ? `，当前余额 ${nextBalance.toLocaleString('zh-CN')} 积分` : ''}。`)
       if (payload.account) {
         setWorkspaces((current) => current.map((workspace) => workspace.manager.id === payload.account?.id
           ? { ...workspace, manager: { ...workspace.manager, ...payload.account } }
@@ -372,8 +404,8 @@ export function PlatformAdminAccountsClient() {
       void loadAccounts(true)
     } catch (error) {
       setCreditError(error instanceof DOMException && error.name === 'TimeoutError'
-        ? '充值请求超时，系统会使用同一请求编号安全重试，不会重复入账。请再次点击确认。'
-        : error instanceof Error ? error.message : '充值积分失败')
+        ? '积分操作超时，请使用同一窗口重试。'
+        : error instanceof Error ? error.message : '积分操作失败')
     } finally {
       setCreditSaving(false)
     }
@@ -405,7 +437,7 @@ export function PlatformAdminAccountsClient() {
       active="accounts"
       eyebrow="用户与财务"
       title="账号与积分管理"
-      description="统一管理企业团队主账号、个人用户算力积分、开白状态与运营专员授权（C2C 分销推广已独立至主站 /ops/distribution）。"
+      description="管理团队与个人账号，核对积分消耗和邀请记录。"
       actions={(
         <>
           <button
@@ -434,6 +466,19 @@ export function PlatformAdminAccountsClient() {
         </>
       )}
     >
+      <nav aria-label="账号管理板块" className="admin-sections">
+        {Object.entries({ teams: '管理账号', personal: '个人用户', ledger: '消费对账', issuers: '白名单', codes: '邀请码', redeem: '兑换码', concurrency: '并发设置' }).map(([key, label]) => <button key={key} type="button" aria-pressed={section === key} onClick={e => {
+          setSection(key)
+          e.currentTarget.parentElement?.scrollIntoView({ block: 'start' })
+        }}>{label}</button>)}
+      </nav>
+      {section === 'teams' && <>
+      {platform && <section className="nori-admin-panel admin-wallet">
+        <strong>最高管理员 · {platform.username}</strong>
+        <span>{platform.sponsored ? '无限积分' : `固定积分 ${formatNumber(platform.credits.points)}`}</span>
+        <button type="button" className="fos-btn fos-btn-ghost fos-btn-sm" onClick={() => setLedgerTarget(platform)}>积分流水</button>
+        {walletActions(platform)}
+      </section>}
       <div className="nori-admin-metrics">
         <AdminMetric label="管理账号" value={totals.managers} icon="usersRound" />
         <AdminMetric label="启用中" value={activeManagers} icon="badgeCheck" />
@@ -446,6 +491,7 @@ export function PlatformAdminAccountsClient() {
         ))}
       </div>
 
+      </>}
       {pageError ? (
         <AdminAlert tone="error" action={<button type="button" onClick={() => void loadAccounts()}>重试</button>} onDismiss={() => setPageError('')}>
           {pageError}
@@ -453,7 +499,7 @@ export function PlatformAdminAccountsClient() {
       ) : null}
       {pageNotice ? <AdminAlert tone="success" onDismiss={() => setPageNotice('')}>{pageNotice}</AdminAlert> : null}
 
-      <section className="nori-admin-panel">
+      {section === 'teams' && <section className="nori-admin-panel">
         <div className="nori-admin-panel-head">
           <div>
             <h2>管理工作区</h2>
@@ -521,9 +567,7 @@ export function PlatformAdminAccountsClient() {
                     <button type="button" className="fos-btn fos-btn-ghost fos-btn-sm" onClick={() => setLedgerTarget(manager)}>
                       <AppIcon name="receipt" className="h-3.5 w-3.5" />积分流水
                     </button>
-                    <button type="button" className="fos-btn fos-btn-primary fos-btn-sm" onClick={() => { setCreditError(''); setRechargeRequestKey(createCreditIdempotencyKey('recharge', manager.id)); setRechargeTarget(manager) }}>
-                      <AppIcon name="coins" className="h-3.5 w-3.5" />充值积分
-                    </button>
+                    {walletActions(manager)}
                     <button type="button" className="fos-btn fos-btn-ghost fos-btn-sm" onClick={() => openEdit(manager)}>
                       <AppIcon name="edit" className="h-3.5 w-3.5" />编辑账号
                     </button>
@@ -533,7 +577,7 @@ export function PlatformAdminAccountsClient() {
                   </div>
                 </header>
                 <div className="nori-admin-statgrid">
-                  <div className="nori-admin-stat"><Credits credits={manager.credits} /><small>累计充值 {formatNumber(manager.rechargePoints ?? 0)} 积分</small></div>
+                  <div className="nori-admin-stat">{manager.sponsored ? <strong>无限积分</strong> : <Credits credits={manager.credits} />}<small>累计充值 {formatNumber(manager.rechargePoints ?? 0)} 积分</small></div>
                   <div className="nori-admin-stat">
                     <span>团队与内容</span>
                     <strong>{subaccountCount}{manager.memberLimit != null ? ` / ${manager.memberLimit}` : ''} 个子账号</strong>
@@ -559,10 +603,11 @@ export function PlatformAdminAccountsClient() {
             )
           })}
         </div>
-      </section>
+      </section>}
 
-      <PlatformAdminAccessCodesCard />
-      <AdminConcurrencyPanel />
+      {section === 'personal' && <AdminPersonalAccountsPanel />}
+      {['ledger', 'issuers', 'codes', 'redeem'].includes(section) && <PlatformAdminAccessCodesCard key={section} section={section} />}
+      {section === 'concurrency' && <AdminConcurrencyPanel />}
 
       {mode ? (
         <AccountDialog
@@ -581,7 +626,8 @@ export function PlatformAdminAccountsClient() {
       ) : null}
       {rechargeTarget ? (
         <CreditOperationDialog
-          operation="recharge"
+          platform
+          operation={operation}
           target={{ ...rechargeTarget, username: rechargeTarget.teamRemark ? `${rechargeTarget.teamRemark} · ${rechargeTarget.username}` : rechargeTarget.username }}
           sourceBalancePoints={rechargeTarget.credits.points}
           saving={creditSaving}

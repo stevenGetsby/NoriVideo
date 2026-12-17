@@ -1,0 +1,55 @@
+html body .nori-admin .nori-admin-header {
+  background: var(--workspace-bg);
+  border-bottom: 1px solid var(--workspace-border);
+  z-index: 45;
+}
+html body .nori-admin .nori-admin-header-end { background: none; box-shadow: none; border: 0; padding: 0; }
+html body .nori-admin :is(.nori-admin-sidebar,.nori-admin-panel,.nori-admin-card,.nori-admin-metric) {
+  background: var(--workspace-surface);
+  border: 1px solid var(--workspace-border);
+  border-radius: 15px;
+  box-shadow: none;
+  min-width: 0;
+}
+html body .nori-admin :is(.nori-admin-metric-icon,.nori-admin-nav-icon) {
+  color: inherit; background: transparent; border: 0; box-shadow: none; transform: none;
+}
+html body .nori-admin .nori-admin-nav-icon svg { width: 18px; height: 18px; }
+html body .nori-admin .nori-admin-nav-item { padding-block: 10px; }
+html body .nori-admin .nori-admin-nav-item.is-active::before { display: none; }
+html body .nori-admin .nori-admin-panel-head { gap: 12px; flex-wrap: wrap; border-color: var(--workspace-border); }
+html body .nori-admin .nori-admin-title { letter-spacing: -.025em; font-weight: 650; }
+html body .nori-admin :is(th,.nori-admin-pill,.fos-btn) { white-space: nowrap; word-break: keep-all; }
+.nori-admin table { font-variant-numeric: tabular-nums; }
+.nori-admin [data-testid=admin-invite-issuers-card] table { min-width: 1100px; }
+.nori-admin [data-testid=admin-invite-issuers-card] td:not([colspan]) { white-space: nowrap; }
+.issuer-state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; white-space: nowrap; color: var(--workspace-muted); }
+.issuer-state::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.issuer-state[data-enabled=true] { color: var(--workspace-text); }
+.issuer-state[data-enabled=true]::before { background: #29ae79; }
+html body .nori-admin .nori-admin-content:has(.admin-sections) { overflow: visible; }
+.admin-sections { scroll-margin-top: 60px; display: flex; gap: 4px; overflow-x: auto; padding: 5px; background: var(--workspace-bg); border: 1px solid var(--workspace-border); border-radius: 14px; position: sticky; top: 60px; z-index: 12; }
+.admin-sections button { flex: 1 0 auto; white-space: nowrap; font-size: 13px; padding: 9px 14px; border-radius: 10px; color: var(--workspace-muted); cursor: pointer; }
+.admin-sections button:hover { color: var(--workspace-text); }
+.admin-sections button[aria-pressed=true] { color: var(--workspace-text); background: var(--workspace-surface); font-weight: 600; box-shadow: 0 1px 4px #0002; }
+.admin-sections button:focus-visible { outline: 2px solid var(--workspace-accent); }
+.admin-wallet { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 20px; }
+.admin-wallet strong { margin-right: auto; }
+.model-grip { display: inline-grid; place-items: center; width: 24px; height: 34px; color: var(--workspace-muted); cursor: grab; touch-action: none; user-select: none; flex-shrink: 0; }
+.model-grip:hover, [data-moving] .model-grip { color: var(--workspace-accent); background: var(--workspace-selected); border-radius: 7px; }
+[data-moving] .model-grip { cursor: grabbing; }
+[data-sort-row][data-drop=before] { box-shadow: inset 0 2px var(--workspace-accent); }
+[data-sort-row][data-drop=after] { box-shadow: inset 0 -2px var(--workspace-accent); }
+.personal-name { margin: auto; width: min(420px, calc(100vw - 32px)); padding: 28px; background: var(--workspace-bg); color: var(--workspace-text); border: 1px solid var(--workspace-border); border-radius: 20px; }
+.personal-name::backdrop { background: #050a1480; backdrop-filter: blur(6px); }
+.personal-name h2 { font-size: 22px; font-weight: 600; }
+.personal-name p { font-size: 14px; color: var(--workspace-muted); line-height: 1.65; margin: 10px 0 22px; }
+.personal-name p[role=alert] { color: var(--fos-danger-text); }
+.personal-name input { width: 100%; margin-top: 8px; }
+.personal-name footer { margin-top: 24px; display: flex; justify-content: space-between; }
+@media (max-width: 700px) {
+  html body main.nori-admin { max-width: 100%; }
+  html body .nori-admin .nori-admin-header :is(.nori-admin-environment,.nori-admin-breadcrumb,.nori-admin-role-pill,.nori-admin-brand-badge) { display: none; }
+  html body .nori-admin .nori-admin-panel-body { padding: 14px; }
+  html body .nori-admin .nori-admin-actions { flex-wrap: wrap; }
+}

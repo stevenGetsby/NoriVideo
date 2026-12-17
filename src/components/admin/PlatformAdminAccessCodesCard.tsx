@@ -468,7 +468,7 @@ interface InviteIssuerSummary {
   totalConsumedPoints: number
 }
 
-export function PlatformAdminAccessCodesCard() {
+export function PlatformAdminAccessCodesCard({ section }: { section?: string } = {}) {
   // Separated Reconciliation Consumption Ledger state (Teams vs Personal vs Issuers + Server Pagination)
   const [ledgerTab, setLedgerTab] = useState<LedgerTabKey>('teams')
   const [ledgerRange, setLedgerRange] = useState<LedgerRangeKey>('all')
@@ -695,9 +695,11 @@ export function PlatformAdminAccessCodesCard() {
   }, [])
 
   useEffect(() => {
-    void Promise.all([loadIssuers(), loadCodes(), loadConsumptionLedger({ range: 'all', q: '' })])
+    if (!section || section === 'issuers') void loadIssuers()
+    if (!section || section === 'codes') void loadCodes()
+    if (!section || section === 'ledger') void loadConsumptionLedger({ range: 'all', q: '' })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadIssuers, loadCodes])
+  }, [section, loadIssuers, loadCodes])
 
   const handleGrantIssuer = async (event: FormEvent) => {
     event.preventDefault()
@@ -1024,7 +1026,7 @@ export function PlatformAdminAccessCodesCard() {
   return (
     <div className="mt-6 space-y-6">
       {/* 0) Separated Reconciliation Consumption Ledger: Teams vs Personal vs Issuers + Pagination */}
-      <section className="nori-admin-panel" data-testid="admin-consumption-ledger">
+      {(!section || section === 'ledger') && <section className="nori-admin-panel" data-testid="admin-consumption-ledger">
         <div className="nori-admin-panel-head">
           <div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1827,10 +1829,10 @@ export function PlatformAdminAccessCodesCard() {
             </div>
           )}
         </div>
-      </section>
+      </section>}
 
       {/* 1) Whitelist Invite Issuers Panel */}
-      <section className="nori-admin-panel" data-testid="admin-invite-issuers-card">
+      {(!section || section === 'issuers') && <section className="nori-admin-panel" data-testid="admin-invite-issuers-card">
         <div className="nori-admin-panel-head">
           <div>
             <div className="flex flex-wrap items-center gap-2">
@@ -2002,11 +2004,7 @@ export function PlatformAdminAccessCodesCard() {
                           </td>
                           <td className="px-3.5 py-2.5">
                             <span
-                              className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] ${
-                                row.enabled
-                                  ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-300'
-                                  : 'border-white/15 bg-white/5 text-white/50'
-                              }`}
+                              className="issuer-state" data-enabled={row.enabled}
                             >
                               {row.enabled ? '已开白' : '已关白'}
                             </span>
@@ -2156,10 +2154,10 @@ export function PlatformAdminAccessCodesCard() {
             </table>
           </div>
         </div>
-      </section>
+      </section>}
 
       {/* 2) Platform Official & Whitelisted Access Codes Overview (split into two sections) */}
-      <section className="nori-admin-panel" data-testid="admin-access-codes-card">
+      {(!section || section === 'codes') && <section className="nori-admin-panel" data-testid="admin-access-codes-card">
         <div className="nori-admin-panel-head">
           <div>
             <div className="flex flex-wrap items-center gap-2">
@@ -2523,10 +2521,10 @@ export function PlatformAdminAccessCodesCard() {
             )
           })()}
         </div>
-      </section>
+      </section>}
 
       {/* 3) Admin Credit Redemption Codes Management */}
-      <AdminRedemptionCodesPanel />
+      {(!section || section === 'redeem') && <AdminRedemptionCodesPanel />}
 
       <StudentAccessExpiryModal
         open={Boolean(expiryModalTarget)}

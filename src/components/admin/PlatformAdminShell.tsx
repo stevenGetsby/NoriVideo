@@ -26,11 +26,11 @@ const NAV: NavItem[] = [
   { key: 'models', href: 'models', label: '对外模型与定价', caption: '全站路由、倍率与 OpenLux 报价', icon: 'cpu', group: 'compute' },
   { key: 'customer-models', href: 'customer-models', label: '单客例外与白名单', caption: '大客定制通道与内部调试', icon: 'userRoundCog', group: 'compute' },
   { key: 'accounts', href: 'accounts', label: '账号与积分', caption: '客户主账号、个人号与算力充值', icon: 'usersRound', group: 'finance' },
-  { key: 'payments', href: 'payments', label: '支付与订单', caption: '支付宝/微信热配置与充值流水', icon: 'diamond', group: 'finance' },
+  { key: 'payments', href: 'payments', label: '支付与订单', caption: '支付宝/微信热配置与充值流水', icon: 'receipt', group: 'finance' },
   { key: 'usage', href: 'usage', label: '存储与成本对账', caption: 'TOS 存储与上游真实成本', icon: 'chart', group: 'finance' },
-  { key: 'mp-review', href: 'mp-review', label: '内容审核', caption: '小程序作品版本审核', icon: 'clipboardCheckSolid', group: 'mp' },
+  { key: 'mp-review', href: 'mp-review', label: '内容审核', caption: '小程序作品版本审核', icon: 'badgeCheck', group: 'mp' },
   { key: 'mp-ops', href: 'mp-ops', label: '内容运营', caption: '推荐位、专题、渠道、举报', icon: 'sparkles', group: 'mp' },
-  { key: 'mp-stats', href: 'mp-stats', label: '小程序数据', caption: '用户、游玩与渠道', icon: 'statsBarGradient', group: 'mp' },
+  { key: 'mp-stats', href: 'mp-stats', label: '小程序数据', caption: '用户、游玩与渠道', icon: 'chart', group: 'mp' },
 ]
 
 const NAV_GROUPS: Array<{ key: 'compute' | 'finance' | 'mp'; label: string }> = [

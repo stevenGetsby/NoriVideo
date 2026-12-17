@@ -117,17 +117,19 @@ export function PlatformAdminCatalogRoutesPanel(props: {
     }))
   }
 
-  const moveRoute = (type: CatalogModelType, key: string, direction: -1 | 1) => {
+  const moveRoute = (type: CatalogModelType, key: string, direction: number) => {
     updateRoutes((list) => {
       const sameType = list.filter((item) => item.type === type).sort((a, b) => a.sortOrder - b.sortOrder)
       const idx = sameType.findIndex((item) => item.key === key)
-      const nextIdx = idx + direction
+      const visible = activeTypeRoutes.findIndex(item => item.key === key)
+      const destination = activeTypeRoutes[visible + direction]
+      const nextIdx = sameType.findIndex(item => item.key === destination?.key)
       if (idx < 0 || nextIdx < 0 || nextIdx >= sameType.length) return list
       const swapped = [...sameType]
       const [moved] = swapped.splice(idx, 1)
       swapped.splice(nextIdx, 0, moved)
       const orderByKey = new Map(swapped.map((item, order) => [item.key, order]))
-      return list.map((item) => (orderByKey.has(item.key) ? { ...item, sortOrder: orderByKey.get(item.key)! } : item))
+      return list.map((item) => (item.type === type && orderByKey.has(item.key) ? { ...item, sortOrder: orderByKey.get(item.key)! } : item))
     })
   }
 

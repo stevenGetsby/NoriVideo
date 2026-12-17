@@ -1,5 +1,6 @@
 'use client'
 
+import { PersonalNameDialog } from '@/components/PersonalNameDialog'
 import { StudioPickers } from '@/components/ui/StudioPickers'
 import { usePathname } from "next/navigation"
 import { SessionProvider } from "next-auth/react"
@@ -38,6 +39,7 @@ export function Providers({
           {!isAdminSurface ? (
             <>
               <ReferralCaptureBootstrap />
+              {!isAuthPage && <PersonalNameDialog />}
               <PersonalAccessGateModal />
               <GlobalPaywallModal />
             </>
