@@ -220,7 +220,7 @@ async function prepareStoryboardGraph(input: {
       LIMIT 1
       FOR UPDATE
     `)
-    if (locked.length !== 1) throw new Error('故事版所属画布不存在或已被删除。')
+    if (locked.length !== 1) throw new Error('故事板所属画布不存在或已被删除。')
 
     const planningTask = await tx.task.findFirst({
       where: {
@@ -259,7 +259,7 @@ async function prepareStoryboardGraph(input: {
         parentNodeId: true,
       },
     })
-    if (!source) throw new Error('故事版源节点不存在或已被删除。')
+    if (!source) throw new Error('故事板源节点不存在或已被删除。')
     assertSourceStillOwned({
       planningTaskId: input.planningTaskId,
       sourceNodeId: source.id,
@@ -299,7 +299,7 @@ async function prepareStoryboardGraph(input: {
     let structureChanged = missingNodeCount > 0
     const nodeCount = await tx.canvasNode.count({ where: { canvasId: input.payload.canvasId } })
     if (nodeCount + missingNodeCount > MAX_CANVAS_NODES) {
-      throw new Error('画布节点数量已达到上限，无法创建连续故事版。')
+      throw new Error('画布节点数量已达到上限，无法创建连续故事板。')
     }
 
     const sourcePosition = position(source.position)
@@ -312,7 +312,7 @@ async function prepareStoryboardGraph(input: {
       const nodeId = outputIds[offset]
       const nodeData = {
         ...sourceData,
-        title: `${text(sourceData.title) || '故事版'} · ${shot.index} ${shot.title}`,
+        title: `${text(sourceData.title) || '故事板'} · ${shot.index} ${shot.title}`,
         prompt: shot.prompt,
         mediaType: 'image',
         origin: 'generate',
@@ -384,7 +384,7 @@ async function prepareStoryboardGraph(input: {
     const right = sourcePosition.x + (effectiveShots.length - 1) * (sourceSize.width + 46) + sourceSize.width + 36
     const bottom = sourcePosition.y + sourceSize.height + 36
     const groupData = {
-      title: `${text(sourceData.title) || '故事版'} · 连续 ${effectiveShots.length} 镜`,
+      title: `${text(sourceData.title) || '故事板'} · 连续 ${effectiveShots.length} 镜`,
       memberIds: outputIds,
       groupColor: '#765cff',
       storyboardPlanningTaskId: input.planningTaskId,
@@ -437,7 +437,7 @@ async function prepareStoryboardGraph(input: {
     const presentEdgeIds = new Set(presentEdges.map((edge) => edge.id))
     const missingEdges = desiredEdges.filter((edge) => !presentEdgeIds.has(edge.id))
     if (edgeCount + missingEdges.length > MAX_CANVAS_EDGES) {
-      throw new Error('画布连线数量已达到上限，无法创建连续故事版。')
+      throw new Error('画布连线数量已达到上限，无法创建连续故事板。')
     }
     if (missingEdges.length > 0) {
       await tx.canvasEdge.createMany({ data: missingEdges })
@@ -446,7 +446,7 @@ async function prepareStoryboardGraph(input: {
 
     let canvasRevision = Number(locked[0].revision)
     if (!Number.isSafeInteger(canvasRevision) || canvasRevision < 0) {
-      throw new Error('故事版所属画布 revision 无效。')
+      throw new Error('故事板所属画布 revision 无效。')
     }
     if (structureChanged) {
       const claimed = await tx.canvas.updateMany({
@@ -458,7 +458,7 @@ async function prepareStoryboardGraph(input: {
         data: { revision: { increment: 1 } },
       })
       if (claimed.count !== 1) {
-        throw new Error('画布 revision 已变化，连续故事版建图已安全中止。')
+        throw new Error('画布 revision 已变化，连续故事板建图已安全中止。')
       }
       canvasRevision += 1
       const [rawSnapshotNodes, rawSnapshotEdges] = await Promise.all([
@@ -498,7 +498,7 @@ async function prepareStoryboardGraph(input: {
         revision: canvasRevision,
         userId: input.userId,
         clientId: 'worker:storyboard-fanout',
-        changeSummary: `连续故事版创建 ${effectiveShots.length} 个镜头节点`,
+        changeSummary: `连续故事板创建 ${effectiveShots.length} 个镜头节点`,
         document: inputJson({
           viewport: locked[0].viewport || { x: 0, y: 0, zoom: 1 },
           nodes: snapshotNodes,
@@ -534,9 +534,9 @@ async function loadImageReferences(input: {
   })
   const byId = new Map(materials.map((material) => [material.id, material]))
   const ordered = input.materialIds.map((id) => byId.get(id)).filter((item): item is NonNullable<typeof item> => Boolean(item))
-  if (ordered.length !== input.materialIds.length) throw new Error('部分故事版参考素材不存在或当前账号无权使用。')
+  if (ordered.length !== input.materialIds.length) throw new Error('部分故事板参考素材不存在或当前账号无权使用。')
   const images = ordered.map((material) => material.storageKey || material.resultUrl || '').filter(Boolean)
-  if (images.length !== ordered.length) throw new Error('部分故事版参考素材没有可用图片内容。')
+  if (images.length !== ordered.length) throw new Error('部分故事板参考素材没有可用图片内容。')
   return {
     images,
     summary: ordered.map((material) => ({
@@ -702,7 +702,7 @@ async function submitStoryboardShot(input: {
   referenceSummary: Array<{ id: string; title: string; type: 'image' }>
 }): Promise<CanvasStoryboardFanoutShot> {
   const { assetId } = canvasStoryboardFanoutIds(input.planningTaskId, input.payload.nodeId, input.shot.index)
-  const title = `故事版 · ${input.shot.index} ${input.shot.title}`
+  const title = `故事板 · ${input.shot.index} ${input.shot.title}`
   // Apply the canvas-level style to each shot's model request only. Node data
   // keeps the raw shot prompt so editors and later regenerations stay clean.
   const requestPrompt = composeCanvasGlobalStylePrompt(input.shot.prompt, input.payload.globalStylePrompt)
@@ -915,10 +915,10 @@ export async function materializeCanvasStoryboardFanout(input: {
       referenceProjectIds: input.payload.referenceProjectIds,
     })
     if (input.payload.imageRequest.inputMode === 'image' && references.images.length === 0) {
-      throw new Error('图生故事版至少需要 1 张可用参考图片。')
+      throw new Error('图生故事板至少需要 1 张可用参考图片。')
     }
   } catch (error) {
-    validationError = error instanceof Error ? error.message : '故事版图片生成参数无效。'
+    validationError = error instanceof Error ? error.message : '故事板图片生成参数无效。'
   }
 
   const output: CanvasStoryboardFanoutShot[] = []

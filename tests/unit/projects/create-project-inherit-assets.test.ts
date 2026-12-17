@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { INHERITED_FROM_KEY, MAX_INHERITED_MATERIALS } from '@/lib/frameos/material-inherit'
+import { projectCanvasNodeCardData } from '@/lib/canvas/graph-summary'
 import { buildMockRequest } from '../../helpers/request'
 
 const session = {
@@ -18,6 +19,7 @@ const tx = vi.hoisted(() => ({
   projectMember: { create: vi.fn() },
   novelPromotionProject: { create: vi.fn() },
   canvas: { create: vi.fn() },
+  canvasNode: { createMany: vi.fn(), findMany: vi.fn() },
   user: { findMany: vi.fn() },
   frameosMaterial: { findMany: vi.fn(), createMany: vi.fn() },
   mediaObject: {},
@@ -41,6 +43,7 @@ const styleMock = vi.hoisted(() => ({
   prepareProjectStyleReferences: vi.fn(),
   uploadProjectStyleReferences: vi.fn(),
 }))
+vi.mock('@/lib/storage', () => ({ getSignedUrl: (key: string) => `/api/storage/sign?key=${key}` }))
 vi.mock('@/lib/api-auth', () => authMock)
 vi.mock('@/lib/prisma', () => ({ prisma: prismaMock }))
 vi.mock('@/lib/collaboration/access', () => accessMock)
@@ -147,6 +150,28 @@ describe('POST /api/projects inherits assets into the new canvas 作品', () => 
     tx.frameosMaterial.createMany.mockResolvedValue({ count: 0 })
   })
 
+  it('opens with both selected private images on the new canvas, using only the shared copies', async () => {
+    const ids = ['private-a', 'private-b']
+    tx.canvasNode.findMany.mockResolvedValueOnce(ids.map(materialId => ({ data: { materialId } })))
+    tx.frameosMaterial.findMany.mockResolvedValueOnce(ids.map(id => row(id, {
+      projectId: 'personal', personalOwnerId: 'member-1', metadata: { prompt: 'private prompt', width: 900, height: 1600 },
+    })))
+    const { POST } = await import('@/app/api/projects/route')
+    const response = await POST(jsonRequest(inheritBody(ids.map(id => `personal:${id}`))), routeContext)
+    expect(response.status).toBe(201)
+    const nodes = tx.canvasNode.createMany.mock.calls[0][0].data
+    expect(nodes).toHaveLength(2)
+    for (const [index, id] of ids.entries()) {
+      const node = nodes[index]
+      expect(node).toMatchObject({ canvasId: 'canvas-1', type: 'image', status: 'SUCCEEDED', size: { width: 112.5, height: 200 } })
+      expect(projectCanvasNodeCardData(node.data)).toMatchObject({
+        inheritedOnCreate: true, materialId: copyOfSource(createdCopies(), id).id, contentUrl: `/api/storage/sign?key=materials/${id}.png`,
+      })
+      expect(JSON.stringify(node)).not.toContain('private prompt')
+    }
+    expect(nodes[0].position.x + nodes[0].size.width).toBeLessThan(nodes[1].position.x)
+  })
+
   it('copies the chosen rows into the new 作品 inside the creating transaction and reports the result', async () => {
     tx.frameosMaterial.findMany.mockResolvedValueOnce([
       row('img-1', {
@@ -186,6 +211,10 @@ describe('POST /api/projects inherits assets into the new canvas 作品', () => 
     })
     expect(first.metadata).toMatchObject({ assetCategory: 'character', prompt: '红脸长髯' })
     expect(first.metadata[INHERITED_FROM_KEY]).toEqual({ projectId: 'source-1', projectName: '第一集', materialId: 'img-1' })
+    const nodes = tx.canvasNode.createMany.mock.calls[0][0].data
+    expect(nodes).toHaveLength(2)
+    expect(nodes.map((node: {data:{materialId:string}}) => node.data.materialId).sort()).toEqual(copies.map(row => row.id).sort())
+    expect(nodes[0].position).not.toEqual(nodes[1].position)
     for (const key of ['taskId', 'canvasNodeId', 'seedancePrivateAsset']) expect(first.metadata).not.toHaveProperty(key)
     expect(JSON.stringify(first.metadata)).not.toContain('private-asset')
 
@@ -393,7 +422,7 @@ describe('POST /api/projects inherits assets into the new canvas 作品', () => 
       expect(response.status).toBe(400)
       const body = await errorBody(response)
       expect(body.error.details?.code).toBe('INHERIT_REQUIRES_CANVAS')
-      expect(body.error.message).toBe('只有以画布方式创建作品时才能继承资产。')
+      expect(body.error.message).toBe('只有以画布或风格工作流方式创建作品时才能继承资产。')
       expect(prismaMock.$transaction).not.toHaveBeenCalled()
     })
 
