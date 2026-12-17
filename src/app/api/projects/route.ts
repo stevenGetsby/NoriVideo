@@ -1031,7 +1031,7 @@ export const POST = apiHandler(async (request: NextRequest) => {
         })
         : null
       const inheritedAssets = inheritRequest
-        ? await inheritMaterialsIntoProject(tx, { session, request: inheritRequest, targetProjectId: createdProject.id })
+        ? await inheritMaterialsIntoProject(tx, { session, request: inheritRequest, targetProjectId: createdProject.id, targetCanvasId: creationMode === 'canvas' ? canvas?.id : undefined })
         : null
       return { ...createdProject, canvas, inheritedAssets }
     })

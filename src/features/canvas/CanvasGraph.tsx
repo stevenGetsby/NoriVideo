@@ -54,6 +54,8 @@ import { removeDeletedCanvasReferences, requireExistingReferenceNodeIds } from '
 import { isTextEntryTarget } from './context-menu-target'
 import { selectServerOnlyEntities } from './graph-merge'
 import { resolvePasteDecision } from './paste-target'
+import { InheritedCanvasAction } from './components/InheritedCanvasAction'
+import { inheritedPosition } from '@/lib/canvas/inherited-position'
 import { createMaterialFlowNode, readCanvasUploadDimensions } from './material-node'
 import { canvasAlignment, CANVAS_ALIGNMENTS, snapCanvasMedia, type CanvasAlignment, type CanvasAlignmentGuide, type CanvasSnapBounds } from './canvas-alignment'
 import { downloadFrameosMaterial } from '@/components/frameos/materials/download-material'
@@ -878,6 +880,16 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
     )
     void flow.setViewport(next, { duration: options.duration })
   }, [flow, flowStore, getProjectionEngine])
+  const framedInheritance = useRef(false)
+  useEffect(() => {
+    if (!flow || focusNodeId || framedInheritance.current || initialGraph.canvas.revision !== 0 || !initialGraph.nodes.length) return
+    if (!initialGraph.nodes.every(node => node.data?.inheritedOnCreate)) return
+    const frame = requestAnimationFrame(() => {
+      fitCanvasView(null, { padding: 0.25, maxZoom: 1, duration: 0 })
+      framedInheritance.current = true
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [flow, focusNodeId, initialGraph, fitCanvasView])
   useEffect(() => {
     if (!flow || !focusNodeId || focusAppliedRef.current) return
     const target = nodesRef.current.find((node) => node.id === focusNodeId)
@@ -5837,7 +5849,13 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
             aboveMinimap={minimapVisible}
           />
         ) : null}
-        {stableContentNodes.length === 0 ? <CanvasEmptyState readOnly={readOnly} onAdd={(type) => addNode(type)} onUpload={handleToolbarUpload} /> : null}
+        {stableContentNodes.length === 0 ? <CanvasEmptyState readOnly={readOnly} onAdd={(type) => addNode(type)} onUpload={handleToolbarUpload}>
+          {mode === 'canvas' && !writeLocked && <InheritedCanvasAction key={`${projectId}:${initialGraph.canvas.id}`} projectId={projectId} canvasId={initialGraph.canvas.id} onInsert={items => {
+            if (writeLockedRef.current || nodesRef.current.length) return
+            const created = insertMaterials(items.map((material, i) => ({ material, position: inheritedPosition(i, items.length) })))
+            if (created.length) requestAnimationFrame(() => fitCanvasView(null, { padding: 0.25, maxZoom: 1, duration: 240 }))
+          }} />}
+        </CanvasEmptyState> : null}
         <div className="canvas-workspace-footer" ref={footerRef}>
           <div className="canvas-workspace-footer-buttons">
             {mode==='canvas' && !readOnly && !writeLocked ? <StudioViewport hand={handTool} setHand={setHandTool} zoom={viewport.zoom} setZoom={zoom=>void flow?.zoomTo(zoom)} out={handleZoomOut} inside={handleZoomIn} fit={handleFitAllView} map={minimapVisible} toggleMap={handleToggleMinimap} undo={undo} redo={redo} canUndo={canUndo} canRedo={canRedo}/> :

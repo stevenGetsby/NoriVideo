@@ -144,10 +144,11 @@ export function CanvasContextMenu({
   )
 }
 
-export function CanvasEmptyState({ readOnly, onAdd, onUpload }: { readOnly: boolean; onAdd: (type: CanvasNodeMenuType) => void; onUpload: () => void }) {
+export function CanvasEmptyState({ readOnly, onAdd, onUpload, children }: { children?: React.ReactNode; readOnly: boolean; onAdd: (type: CanvasNodeMenuType) => void; onUpload: () => void }) {
   return (
     <div className="nori-canvas-empty-state">
       <p>{readOnly ? '当前画布暂无内容 · 只读模式' : '选择一种方式开始创作'}</p>
+      {!readOnly && children}
       {readOnly ? null : <div>
           {CANVAS_ADD_NODE_ITEMS.slice(0, 3).map((item) => <button type="button" key={item.type} onClick={() => onAdd(item.type)}><Plus /><span>{iconFor(item.type)}</span></button>)}
           <button type="button" onClick={onUpload}><Upload /><span>上传文件</span></button>

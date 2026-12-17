@@ -1,3 +1,4 @@
+import { inheritedCanvasNodes } from '@/lib/canvas/inherited-nodes'
 import { mountedPersonalScope, sharedCopyMetadata } from './inherit-scope'
 import { randomUUID } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
@@ -71,7 +72,7 @@ export function readInheritAssetsRequest(rawBody: Record<string, unknown>): Inhe
  */
 export async function inheritMaterialsIntoProject(
   tx: Prisma.TransactionClient,
-  input: { session: AuthSession; request: InheritAssetsRequest; targetProjectId: string },
+  input: { session: AuthSession; request: InheritAssetsRequest; targetProjectId: string; targetCanvasId?: string },
 ): Promise<InheritedAssetsSummary> {
   const { session, request, targetProjectId } = input
   const actor = getWorkspaceActor(session)
@@ -156,8 +157,7 @@ export async function inheritMaterialsIntoProject(
   // Libraries list newest first; strictly increasing times keep the source's order.
   const base = Date.now()
   const ownerName = session.user.name?.replace(/\s+/g, ' ').trim() || null
-  await tx.frameosMaterial.createMany({
-    data: ordered.map(({ row, voiceMaterialId }, index) => ({
+  const records = ordered.map(({ row, voiceMaterialId }, index) => ({
       id: copyIds.get(row.id) as string,
       userId: actor.workspaceOwnerId,
       projectId: targetProjectId,
@@ -177,8 +177,14 @@ export async function inheritMaterialsIntoProject(
         { projectId: source.id, projectName: source.name, materialId: row.id },
         voiceMaterialId,
       )),
-    })),
-  })
+    }))
+  await tx.frameosMaterial.createMany({ data: records })
+  if (input.targetCanvasId) {
+    // Voice dependencies are copied into the library but only selected media get nodes.
+    const requestedCopies = new Set<string | undefined>(selected.map(row => copyIds.get(row.id)))
+    const nodes = inheritedCanvasNodes(input.targetCanvasId, records.filter(record => requestedCopies.has(record.id)))
+    if (nodes.length) await tx.canvasNode.createMany({ data: nodes })
+  }
 
   return {
     sourceProjectId: source.id,

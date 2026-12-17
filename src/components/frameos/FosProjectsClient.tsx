@@ -459,7 +459,7 @@ export function FosProjectsClient() {
     const inherited = payload.inheritedAssets
     if (inherited && typeof inherited.copied === 'number' && inherited.copied > 0) {
       const from = inherited.sourceProjectName ? `「${inherited.sourceProjectName}」` : '所选作品'
-      notify(`已从${from}继承 ${inherited.copied} 项资产。${draft.creationMode === 'canvas' ? '请在素材库查看，图片可在快捷引用中按「本作品继承」筛选。' : ''}`, 'success')
+      notify(`已从${from}继承 ${inherited.copied} 项资产。${draft.creationMode === 'canvas' ? '已将可用素材放在画布上，也可在素材库查看。' : ''}`, 'success')
       if (inherited.voicesDropped) notify(`${inherited.voicesDropped} 个角色音色来自其他作品，需要在新作品里重新绑定。`, 'warning')
     }
     setProgress(

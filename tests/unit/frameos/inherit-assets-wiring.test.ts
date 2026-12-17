@@ -78,16 +78,17 @@ describe('origin badges and duplicate collapsing in the pickers', () => {
 })
 
 describe('create dialog wiring', () => {
-  it('offers inheritance only for canvas creation and blocks an incomplete choice', () => {
+  it('offers inheritance for canvas and batch workflow and blocks an incomplete choice', () => {
     const dialog = source('src/components/frameos/CreateProjectDialog.tsx')
-    expect(dialog).toContain("{draft.creationMode === 'canvas' ? <InheritAssetsSection inherit={inherit} sources={inheritSources} /> : null}")
-    expect(dialog).toContain("if (draft.creationMode === 'canvas' && inherit.issue) { setError(inherit.issue); return }")
+    expect(dialog.match(/<InheritAssetsSection inherit=\{inherit\} sources=\{inheritSources\} \/>/g)).toHaveLength(2)
+    expect(dialog).toContain("if ((draft.creationMode === 'canvas' || draft.creationMode === 'batch_workflow') && inherit.issue)")
+    expect(dialog).toContain('setError(inherit.issue)')
     expect(dialog).toContain('inheritSourceProjectId: inherit.request.sourceProjectId, inheritMaterialIds: inherit.request.materialIds')
   })
 
-  it('posts the choice only for canvas creation with at least one asset', () => {
+  it('posts the choice for supported modes with at least one asset', () => {
     const client = source('src/components/frameos/FosProjectsClient.tsx')
-    expect(client).toContain("draft.creationMode === 'canvas' && draft.inheritSourceProjectId")
+    expect(client).toContain("(draft.creationMode === 'canvas' || draft.creationMode === 'batch_workflow') && draft.inheritSourceProjectId")
     expect(client).toContain('if (draft.inheritSourceProjectId && inheritMaterialIds.length > 0) {')
     expect(client).toContain("form.set('inheritSourceProjectId', draft.inheritSourceProjectId)")
     expect(client).toContain("form.set('inheritMaterialIds', JSON.stringify(inheritMaterialIds))")
