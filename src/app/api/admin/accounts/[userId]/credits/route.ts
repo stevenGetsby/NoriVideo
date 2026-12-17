@@ -13,6 +13,7 @@ import {
   rechargeAccountPoints,
   type CreditOperation,
 } from '@/lib/billing/credit-ledger'
+import { personalTarget } from '@/lib/billing/personal-adjustments'
 import { grantCreditBucketInTx } from '@/lib/billing/credit-buckets'
 import { prisma } from '@/lib/prisma'
 import { logInfo } from '@/lib/logging/core'
@@ -186,6 +187,10 @@ export const POST = apiHandler(async (
   })
   if (!target) throw new ApiError('NOT_FOUND', { message: '目标账号不存在。' })
   const targetRole = normalizeAccountRole(target.role)
+  if (operation === 'recharge' && operatorRole === 'super_admin' && targetRole === 'admin' && target.parentAccountId === null &&
+    await prisma.user.findFirst({ where: { id: target.id, ...personalTarget }, select: { id: true } })) {
+    throw new ApiError('INVALID_PARAMS', { message: '个人用户请从「个人用户 → 详情」发放积分并填写调账原因。' })
+  }
 
   try {
     const result = operation === 'reclaim' && operatorRole === 'super_admin'

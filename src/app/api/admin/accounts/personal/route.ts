@@ -4,6 +4,7 @@ import { apiHandler } from '@/lib/api-errors'
 import { isErrorResponse, requireSuperAdminAuth } from '@/lib/api-auth'
 import { prisma } from '@/lib/prisma'
 import { buildAdminPhoneSearchClauses, resolveAdminPhone } from '@/lib/auth/personal-signup'
+import { personalTarget } from '@/lib/billing/personal-adjustments'
 import { cnyToPoints } from '@/lib/billing/credit-policy'
 import { toMoneyNumber } from '@/lib/billing/money'
 import { normalizeUserConcurrencyPolicy } from '@/lib/workflow-concurrency'
@@ -19,14 +20,7 @@ export const GET = apiHandler(async (request: NextRequest) => {
   const page = Math.max(1, Number.parseInt(searchParams.get('page') || '1', 10) || 1)
   const pageSize = Math.min(100, Math.max(1, Number.parseInt(searchParams.get('pageSize') || '20', 10) || 20))
 
-  const basePersonalFilter: Prisma.UserWhereInput = {
-    status: { not: 'deleted' },
-    OR: [
-      { role: 'personal', accountLayer: 'personal_user', parentAccountId: null },
-      { role: 'admin', workspaceTeamProfile: { is: { mode: 'personal' } } },
-      { role: 'admin', parentAccountId: null, phoneHash: { not: null } },
-    ],
-  }
+  const basePersonalFilter = personalTarget
 
   const filters: Prisma.UserWhereInput[] = [basePersonalFilter]
   if (tier && tier !== 'all') {

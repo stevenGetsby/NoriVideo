@@ -1,0 +1,173 @@
+.credit-actions,
+.audit-panel {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--workspace-text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.credit-actions {
+  padding: 16px 0;
+  border-block: 1px solid var(--workspace-border);
+}
+.credit-actions fieldset,
+.credit-actions label,
+.audit-edit label {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  margin: 12px 0;
+}
+.credit-actions fieldset {
+  gap: 0;
+  margin: 0;
+}
+.credit-actions :is(input, select, textarea),
+.audit-edit input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.credit-actions textarea {
+  height: auto;
+  min-height: 76px;
+  padding: 10px;
+  resize: vertical;
+}
+.credit-actions article,
+.audit-tree details {
+  padding: 10px;
+  border-bottom: 1px solid var(--workspace-border);
+}
+.audit-panel {
+  padding: clamp(12px, 2vw, 24px);
+  max-width: 100%;
+}
+.audit-panel h2 {
+  font-size: 18px;
+  font-weight: 650;
+}
+.audit-refresh {
+  float: right;
+}
+.audit-panel p,
+.credit-actions p {
+  font-size: 12px;
+  color: var(--workspace-muted);
+  margin: 8px 0;
+}
+.audit-panel [role='alert'],
+.credit-actions [role='alert'] {
+  color: var(--fos-danger-text, #df6759);
+}
+.audit-tabs,
+.audit-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+}
+.audit-tabs button:not(.fos-btn),
+.audit-tools button {
+  border: 1px solid var(--workspace-border);
+  border-radius: 10px;
+  padding: 7px 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.audit-tabs button[aria-pressed='true'],
+.audit-tabs button:not(.fos-btn):hover {
+  background: var(--workspace-bg);
+  color: var(--workspace-accent);
+}
+.audit-tabs button:disabled,
+.audit-panel button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.audit-panel :is(button, summary):focus-visible,
+.credit-actions :is(button, summary):focus-visible {
+  outline: 2px solid var(--workspace-accent);
+  outline-offset: 2px;
+}
+.audit-tools .fos-input {
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 138px;
+}
+.audit-tools input:not([type='date']) {
+  flex: 2 1 240px;
+}
+.audit-edit {
+  border-inline-start: 3px solid var(--workspace-accent);
+  background: var(--workspace-bg);
+  padding: 14px 18px;
+  margin: 14px 0;
+  border-radius: 8px;
+}
+.audit-scroll {
+  overflow: auto;
+  max-width: 100%;
+  margin-top: 14px;
+}
+.audit-scroll table {
+  width: 100%;
+  text-align: left;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.audit-scroll :is(td, th) {
+  padding: 10px 14px;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--workspace-border);
+  text-align: left;
+}
+.audit-scroll th {
+  color: var(--workspace-muted);
+  font-size: 12px;
+  background: var(--workspace-bg);
+}
+.audit-scroll tbody tr:hover {
+  background: var(--workspace-bg);
+}
+.audit-link {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--workspace-accent);
+}
+.audit-link:hover {
+  text-decoration: underline;
+}
+.audit-panel summary,
+.credit-actions summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.audit-empty {
+  text-align: center;
+  padding: 40px;
+}
+.audit-tree {
+  overflow: auto;
+  max-height: 65vh;
+}
+.audit-tree details details {
+  border-inline-start: 1px solid var(--workspace-border);
+  margin-inline-start: 12px;
+}
+.personal-credit-drawer {
+  background: var(--workspace-surface);
+  color: var(--workspace-text);
+  overflow-wrap: anywhere;
+}
+.personal-credit-drawer .credit-lot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+}
