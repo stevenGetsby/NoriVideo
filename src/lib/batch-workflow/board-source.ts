@@ -87,10 +87,37 @@ export function fitTime(seconds: number, allowed: readonly number[]) {
 // Only accept a split quote when the original explicitly joins the cuts.
 // Compare every speech window in order so unrelated captions, actions or a
 // repeated line elsewhere cannot supply missing words.
-export function matchesContinuousSpeech(text: string, duration: number, source: Cut[]) {
-  if (!source.some((c) => c.carry) || source[0]?.carry) return false
+export function alignedSpeechTrack(text: string, duration: number, source: Cut[]) {
+  if (!source.length || source[0].carry || !Number.isFinite(duration)) return
   const timeline = shotTimeline(text, duration, source)
-  if (timeline.missing.length || timeline.cuts.length !== source.length) return false
+  const { cuts, missing } = timeline
+  if (missing.length || cuts.length < source.length || cuts.length > source.length + 1) return
+  for (let i = 0; i < source.length; i++) {
+    if (
+      source[i].id !== cuts[i].id ||
+      cuts[i].end > duration ||
+      cuts[i].start >= cuts[i].end ||
+      (i && cuts[i].start < cuts[i - 1].end)
+    )
+      return
+  }
+  const tail = cuts[source.length]
+  if (
+    tail &&
+    (tail.id ||
+      tail.start !== cuts[source.length - 1].end ||
+      tail.end !== duration ||
+      tail.start >= tail.end ||
+      tail.lines.length ||
+      !/(?:不新增|无新|无新增|没有新)(?:台词|对白|旁白|原声)|no new (?:dialogue|speech)/i.test(tail.body))
+  )
+    return
+  return timeline
+}
+
+export function matchesContinuousSpeech(text: string, duration: number, source: Cut[], requireSplit = true) {
+  const timeline = alignedSpeechTrack(text, duration, source)
+  if (!timeline) return false
   let split = false
   let count = 0
   for (let i = 0; i < source.length; ) {
@@ -112,7 +139,7 @@ export function matchesContinuousSpeech(text: string, duration: number, source: 
     } while (source[i]?.carry)
     if (actual !== expected) return false
   }
-  return split && count === timeline.entries.filter((q) => q.kind === 'speech').length
+  return (!requireSplit || split) && count === timeline.entries.filter((q) => q.kind === 'speech').length
 }
 
 export class StrictBoardError extends Error {}

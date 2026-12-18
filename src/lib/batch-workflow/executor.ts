@@ -37,6 +37,7 @@ import { cleanDialogueTags, outlineWarnings } from './rewrite-continuity'
 import { archiveRewrite, revisionPlan, type RevisionResult } from './rewrite-revision'
 import { compareDialogue, continuityPlan, parseReview, reviewKey, reviewPrompt, sourceText, type RewriteReview } from './rewrite-review'
 import { boardHistory, boardKey, currentBoardWarnings, checkBoardRequest, checkRule, directionRules, fixRule, patchedShots, planRule, readChecks, readDirections, readFixes, type BoardReview } from './board-direction'
+import { verifyPackageShots } from './board-speech'
 import { PackageFormatError } from './skill-output'
 import { boardContract } from './skill-guide'
 import { StrictBoardError, groupedConflict, boardSource, fitTime, modeFor, modeInstruction, modes, promptCamera, verifyStrictShots } from './board-source'
@@ -4568,7 +4569,10 @@ async function executeStage4LongFormParallelCore(params: {
           truncated: res.truncated,
           contextLabel: chunk.label,
         })
-        if(params.stageParams.boardMode==='strict') verifyStrictShots(remappedShots,chunk.units)
+        if (params.stageParams.boardMode === 'strict') {
+          if (progress) verifyPackageShots(remappedShots, chunk.units, progress.events)
+          else verifyStrictShots(remappedShots, chunk.units)
+        }
         const fragmentationRetryCap = Math.max(
           chunk.recommendedMaxShots + 4,
           Math.ceil(chunk.recommendedMaxShots * 1.6),
@@ -4949,7 +4953,10 @@ async function executeStage4StoryboardCore(params: {
     },
     validateRaw: (json, meta) => {
       assertStrictWorkflowArtifact('storyboard', json, s3?.items.map((asset) => asset.id))
-      if (boardMode==='strict') verifyStrictShots(json.shots,upstreamUnits)
+      if (boardMode === 'strict') {
+        if (session) verifyPackageShots(json.shots, upstreamUnits, session.audit.events)
+        else verifyStrictShots(json.shots, upstreamUnits)
+      }
       if (expectedUnitIndices.length > 0 && Array.isArray(json.shots)) {
         assertStoryboardCoverage({
           shots: json.shots as Array<{ sceneIndex?: unknown; sceneEndIndex?: unknown; durationSec?: unknown }>,
