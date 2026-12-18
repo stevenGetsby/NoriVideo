@@ -3165,6 +3165,22 @@ model PartnerApplication {
   @@map("partner_applications")
 }
 
+// External text only. Internal manifests and moderation events live in ops_audit_logs.
+model ProductNotice {
+  id          String    @id @default(uuid()) @db.Char(36)
+  revision    Int       @default(1)
+  state       String    @default("draft") @db.VarChar(16)
+  title       String    @db.VarChar(80)
+  body        String    @db.Text
+  audience    Json
+  placements  Json
+  publishedAt DateTime?
+  updatedAt   DateTime  @updatedAt
+
+  @@index([state, publishedAt])
+  @@map("product_notices")
+}
+
 model OpsAuditLog {
   id             String   @id @default(uuid())
   operatorUserId String   @db.VarChar(191)

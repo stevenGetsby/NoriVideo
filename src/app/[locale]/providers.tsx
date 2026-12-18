@@ -1,5 +1,6 @@
 'use client'
 
+import { UpgradeStatus } from '@/components/UpgradeStatus'
 import { PersonalNameDialog } from '@/components/PersonalNameDialog'
 import { StudioPickers } from '@/components/ui/StudioPickers'
 import { usePathname } from "next/navigation"
@@ -38,6 +39,7 @@ export function Providers({
           {children}
           {!isAdminSurface ? (
             <>
+              {!isAuthPage && <UpgradeStatus />}
               <ReferralCaptureBootstrap />
               {!isAuthPage && <PersonalNameDialog />}
               <PersonalAccessGateModal />

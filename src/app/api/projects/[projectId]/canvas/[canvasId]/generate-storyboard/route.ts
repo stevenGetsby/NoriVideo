@@ -43,6 +43,8 @@ export const POST = apiHandler(async (
   const authResult = await requireProjectAuthLight(projectId, ['canvasWrite'])
   if (isErrorResponse(authResult)) return authResult
   await requireCanvasInProject(canvasId, projectId)
+  const { assertAdmission } = await import('@/lib/system/maintenance')
+  await assertAdmission('image')
   const body = await request.json().catch(() => null) as Record<string, unknown> | null
   const nodeId = cleanText(body?.nodeId, 191)
   const prompt = cleanText(body?.prompt, 20_000)

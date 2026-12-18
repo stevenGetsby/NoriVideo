@@ -445,6 +445,8 @@ async function executeToolboxGeneration(
 
   const authResult = await requireProjectAuthLight(projectId)
   if (isErrorResponse(authResult)) return authResult
+  const { assertAdmission } = await import('@/lib/system/maintenance')
+  await assertAdmission(type)
   const { session } = authResult
   const routeParams = context?.params ? await context.params : null
   const workId = cleanText(body.workId)

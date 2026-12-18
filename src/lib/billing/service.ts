@@ -1,3 +1,4 @@
+import { assertAdmission } from '@/lib/system/maintenance'
 import { enterpriseRates } from './enterprise-context'
 import { customerPrice, frozenPrice } from './enterprise-store'
 import { createHash, randomUUID } from 'node:crypto'
@@ -791,6 +792,7 @@ async function withSyncBillingCore<T>(
   recordParams: BillingRecordParams,
   execute: () => Promise<T>,
 ): Promise<T> {
+  await assertAdmission(params.apiType)
   // This preflight also applies in OFF/SHADOW modes and to zero-priced custom
   // models. No synchronous generation path may contact a provider at zero
   // points; ENFORCE mode then performs the stricter full-cost reservation.
@@ -1286,6 +1288,7 @@ export async function prepareStreamingTextBilling(params: {
   billingKey?: string
   metadata?: Record<string, unknown>
 }): Promise<PreparedStreamingTextBilling> {
+  await assertAdmission('text')
   await requireGenerationCredit(params.userId)
   const id = params.id || `stream_${randomUUID()}`
   const maxInputTokens = Math.max(0, Math.floor(params.maxInputTokens))

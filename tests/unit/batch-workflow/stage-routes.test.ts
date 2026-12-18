@@ -19,6 +19,7 @@ const executor = vi.hoisted(() => ({
   reviewBatchItemStage: vi.fn(),
 }))
 
+vi.mock('@/lib/prisma', () => ({ prisma: { opsAuditLog: { findFirst: async () => null } } }))
 vi.mock('@/lib/api-auth', () => auth)
 vi.mock('@/lib/collaboration/access', () => access)
 vi.mock('@/lib/batch-workflow/service', () => service)
