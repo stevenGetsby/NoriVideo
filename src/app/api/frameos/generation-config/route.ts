@@ -35,6 +35,8 @@ import { getLatestServiceHealth } from '@/lib/platform-services/health'
 import { resolveConfiguredModelAvailability } from '@/lib/platform-services/model-availability'
 import { sanitizePublicError } from '@/lib/errors/sanitize-public-error'
 import { getArkVideoUnderstandingConfig } from '@/lib/volcengine/video-understanding'
+import { customerPrice } from '@/lib/billing/enterprise-store'
+import { enterpriseRates } from '@/lib/billing/enterprise-context'
 import { calcRetailImage } from '@/lib/billing/cost'
 import { resolveVideoReferenceSyntax } from '@/lib/novel-promotion/seedance-prompt-assets'
 import { VIDEO_UNDERSTANDING_MODEL_OPTIONS } from '@/lib/batch-workflow/types'
@@ -58,6 +60,7 @@ export const GET = apiHandler(async (request: NextRequest) => {
   ])
   const platformConfig = getPlatformServiceConfigResponse()
   const viewer = viewerContextFromSession(session)
+  const policy = await customerPrice(viewer.workspaceOwnerId||session.user.id)
   const internalViewer = isInternalModelViewer(platformConfig, viewer)
   const textModels = listSelectableModelsForViewer(platformConfig, 'llm', viewer)
   const imageModels = listSelectableModelsForViewer(platformConfig, 'image', viewer)
@@ -106,7 +109,7 @@ export const GET = apiHandler(async (request: NextRequest) => {
       let unitPriceCny: number | null | undefined
       if (type === 'image') {
         try {
-          const price = calcRetailImage(model.modelKey, 1)
+          const price = enterpriseRates.run(policy?.plan??null,()=>calcRetailImage(model.modelKey, 1))
           unitPriceCny = Number.isFinite(price) && price > 0 ? Math.round(price * 10_000) / 10_000 : null
         } catch {
           unitPriceCny = null

@@ -321,6 +321,7 @@ const prismaMock = vi.hoisted(() => {
   }
   return {
     prisma: {
+      user: { findMany: async () => [] },
       ...tx,
       $transaction: async <T>(fn: (client: typeof tx) => Promise<T>) => await fn(tx),
     },

@@ -1,6 +1,8 @@
 import { calcRetailVideo, isPerRequestVideoModel } from '@/lib/billing/cost'
 import { resolveBuiltinCapabilitiesByModelKey } from '@/lib/model-capabilities/lookup'
 import { parseModelKeyStrict } from '@/lib/model-config-contract'
+import { bopPrices } from '@/lib/providers/bopbop/pricing-sync'
+import { enterpriseRates } from '@/lib/billing/enterprise-context'
 import type { PricingSnapshot } from '@/lib/model-pricing/snapshot'
 import { getRawProviderKey } from '@/lib/model-provider-contract'
 import { resolveNoriModelRoute } from '@/lib/nori-model-catalog'
@@ -91,6 +93,7 @@ function buildRoutePricingSnapshot(input: {
   if (!parsedRuntime || parsedRuntime.provider === 'nori' || parsedRuntime.provider === 'team') {
     return undefined
   }
+  const bopRates = enterpriseRates.getStore() && parsedRuntime.provider==='bopbop' ? bopPrices(parsedRuntime.modelId) : undefined
   const officialDiscountRate = resolveConfigOfficialDiscountRate(input.config, parsedRuntime.modelKey)
   const retailMultiplier = clampRetailMultiplier(
     input.retailMultiplierOverride ?? input.routeEntry?.retailMultiplier,
@@ -102,7 +105,7 @@ function buildRoutePricingSnapshot(input: {
     pricingMode: input.routeEntry?.pricingMode || 'multiplier',
     retailMultiplier,
     ...(input.routeEntry?.fixedRetailPrice ? { fixedRetailPrice: input.routeEntry.fixedRetailPrice } : {}),
-    ...(officialDiscountRate !== undefined ? { upstreamUnitOverride: { officialDiscountRate } } : {}),
+    ...(bopRates ? { upstreamUnitOverride: { bopRates } } : officialDiscountRate !== undefined ? { upstreamUnitOverride: { officialDiscountRate } } : {}),
   }
 }
 

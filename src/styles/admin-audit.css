@@ -1,3 +1,24 @@
+.ep fieldset { min-width:0; padding:0; margin:0; border:0 }
+.ep .ep-tools, .ep-rule {display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-block:12px}
+.ep .ep-tools {align-items:end}
+.ep .ep-tools label {display:grid; gap:6px; min-width:0; max-width:100%}
+.ep .ep-rule {display:inline-flex; margin:0; flex-wrap:nowrap; font-weight:400}
+.ep .fos-input {width:auto; max-width:100%; min-width:0}
+.ep .ep-rule input {width:92px}
+.ep .ep-rule select {width:136px}
+.ep .audit-scroll {max-height:58vh; overflow:auto}
+.ep .audit-scroll thead {position:sticky;top:0;z-index:1;background:var(--workspace-bg)}
+.ep .audit-scroll tbody th {background:color-mix(in srgb,var(--workspace-text) 5%,transparent)}
+.ep details {padding:12px 0; border-bottom:1px solid var(--workspace-border)}
+.ep summary {cursor:pointer}
+.ep pre {overflow:auto;max-height:350px}
+.ep-results {display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:18px;margin-block:20px}
+.ep-results strong {display:block;font-size:19px;font-variant-numeric:tabular-nums}
+.ep .ep-risk {color:var(--workspace-danger,#e65252)}
+.ep [aria-pressed=true] {box-shadow:inset 0 0 0 1px var(--workspace-accent)}
+.ep .audit-tabs {flex-wrap:wrap}
+.ep :focus-visible {outline:2px solid var(--workspace-accent);outline-offset:2px}
+.ep :disabled {opacity:.6}
 .credit-actions,
 .audit-panel {
   font-size: 13px;
