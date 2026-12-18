@@ -25,15 +25,16 @@ export function paused(w: WindowState | null, path: string, kind: string, now = 
   const phase = phaseAt(w, now)
   if (!w || phase === 'normal' || phase === 'notice') return false
   if (phase === 'offline' || w.scope === 'all') return true
-  const workflow = path.includes('/batch-workflow/') || /workflow|batch_workflow/.test(kind)
+  const normalized = kind.toLowerCase()
+  const workflow = path.includes('/batch-workflow/') || /workflow|batch_workflow/.test(normalized)
   if (w.scope === 'workflow') return workflow
-  const type = /video|lip.sync/.test(kind)
+  const type = /video|lip.sync/.test(normalized)
     ? 'video'
-    : /image|picture|draw/.test(kind)
+    : /image|picture|draw/.test(normalized)
       ? 'image'
-      : /voice|audio|speech/.test(kind)
+      : /voice|audio|speech/.test(normalized)
         ? 'voice'
-        : /text|llm|script|analysis/.test(kind)
+        : /text|llm|script|analysis/.test(normalized)
           ? 'text'
           : null
   return !type || type === w.scope
@@ -41,7 +42,7 @@ export function paused(w: WindowState | null, path: string, kind: string, now = 
 export async function assertAdmission(kind: string) {
   const request = admission.getStore()
   if (!request || request.allowed) return
-  const { window } = await currentWindow()
+  const { window, phase } = await currentWindow()
   if (paused(window, request.path, kind)) {
     const { ApiError } = await import('@/lib/api-errors')
     const error = new ApiError('CONFLICT', {
@@ -50,5 +51,5 @@ export async function assertAdmission(kind: string) {
     error.retryable = false
     throw error
   }
-  if (!paused(window, request.path, '')) request.allowed = true
+  if (phase === 'normal' || phase === 'notice') request.allowed = true
 }

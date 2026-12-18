@@ -41,7 +41,7 @@ it('initializes four independent steps while preserving legacy bindings', () => 
     stage: 'script_rewrite',
     systemPrompt: 'abc',
     skillPackage: { files: { 'references/a.md': 'def' } },
-  } as WorkflowSkillDTO
+  } as unknown as WorkflowSkillDTO
   expect(selectSkillSource(old, stageSource({}, 'script_rewrite'))).toBe(old)
   expect(selectSkillSource(old, 'system_prompt')?.skillPackage).toBeNull()
   expect(selectSkillSource(old, 'skill_package')?.skillPackage).toBe(old.skillPackage)

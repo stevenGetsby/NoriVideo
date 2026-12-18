@@ -112,4 +112,33 @@ describe('enterprise pricing', () => {
     expect(isInternalBillingViewer({ user: { id: 's', role: 'super_admin' } })).toBe(true)
     expect(preview(standard(), row)).toBe(1.4)
   })
+  it('keeps non-token video rateKey aligned with catalog when runtime passes containsVideoInput or extra resolution', () => {
+    expect(rateKey(model, video, { resolution: '720P', containsVideoInput: true })).toBe(key)
+    const flatVideo = {
+      provider: 'sample',
+      modelId: 'flat',
+      apiType: 'video' as const,
+      pricing: { mode: 'flat' as const, unit: 'second' as const, flatAmount: 0.5 },
+    }
+    expect(rateKey(model, flatVideo, { resolution: '720p', containsVideoInput: false })).toBe(
+      rateKey(model, flatVideo, {}),
+    )
+    const tokenVideo = {
+      provider: 'sample',
+      modelId: 'seedance',
+      apiType: 'video' as const,
+      pricing: { mode: 'flat' as const, unit: 'token' as const, flatAmount: 10 },
+    }
+    expect(rateKey(model, tokenVideo, { resolution: '720p', containsVideoInput: true })).not.toBe(
+      rateKey(model, tokenVideo, { resolution: '720p', containsVideoInput: false }),
+    )
+  })
+  it('falls back to parentAccountId for legacy team_member rows without workspaceOwnerId', async () => {
+    mocks.user.mockResolvedValueOnce([
+      { billingOrigin: 'b2b_managed', accountLayer: 'team_member', workspaceOwnerId: null, parentAccountId: 'legacy_team' },
+    ])
+    mocks.audit.mockResolvedValueOnce({ id: 'v2', afterJson: assignment })
+    expect((await customerPrice('legacy_member'))?.id).toBe('v2')
+    expect(mocks.audit.mock.calls.at(-1)?.[0].where.targetId).toBe('legacy_team')
+  })
 })

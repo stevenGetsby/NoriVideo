@@ -110,4 +110,17 @@ describe('updates are opt-in', () => {
     })
     await expect(assertAdmission('video')).resolves.toBeUndefined()
   })
+  it('handles uppercase TASK_TYPE values and never caches allow across drain scopes', async () => {
+    expect(paused(w, '', 'IMAGE_PANEL', 121000)).toBe(false)
+    expect(paused(w, '', 'VOICE_LINE', 121000)).toBe(false)
+    expect(paused(w, '', 'STORYBOARD_TEXT', 121000)).toBe(false)
+    expect(paused(w, '', 'VIDEO_PANEL', 121000)).toBe(true)
+    expect(paused({ ...w, scope: 'workflow' }, '/api/tasks', 'WORKFLOW_EXPORT', 121000)).toBe(true)
+    const end = Date.now() + 60000
+    lookup.mockResolvedValue({ id: 'wf_drain', afterJson: { ...w, scope: 'workflow', start: 1, end } })
+    await admission.run({ path: '/api/generate' }, async () => {
+      await expect(assertAdmission('IMAGE_PANEL')).resolves.toBeUndefined()
+      await expect(assertAdmission('WORKFLOW_EXPORT')).rejects.toMatchObject({ retryable: false })
+    })
+  })
 })

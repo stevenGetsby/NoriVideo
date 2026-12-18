@@ -15,13 +15,18 @@ export function rateKey(
       k === 'resolution' ? String(v).toLowerCase() === String(selection[k]).toLowerCase() : v === selection[k],
     ),
   )
+  const tokenVideo = entry.apiType === 'video' && entry.pricing.unit === 'token'
+  const tierFields: Record<string, CapabilityValue> = tier?.when ? { ...tier.when } : {}
+  if (entry.apiType === 'video' && typeof tierFields.resolution === 'string') {
+    tierFields.resolution = tierFields.resolution.toLowerCase()
+  }
   const fields = {
-    ...tier?.when,
+    ...tierFields,
     ...(entry.apiType === 'text' ? { tokenType: selection.tokenType } : {}),
-    ...(entry.apiType === 'video' && selection.resolution
+    ...(tokenVideo && selection.resolution
       ? { resolution: String(selection.resolution).toLowerCase() }
       : {}),
-    ...(entry.apiType === 'video' && typeof selection.containsVideoInput === 'boolean'
+    ...(tokenVideo && typeof selection.containsVideoInput === 'boolean'
       ? { containsVideoInput: selection.containsVideoInput }
       : {}),
   }

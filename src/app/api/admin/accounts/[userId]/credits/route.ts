@@ -193,7 +193,7 @@ export const POST = apiHandler(async (
   }
 
   try {
-    const result = operation === 'reclaim' && operatorRole === 'super_admin'
+    const result = operation === 'reclaim' && operatorRole === 'super_admin' && !isSubaccountRole(targetRole)
       ? adjustPlatformWallet(operatorId, target.id, { points, idempotencyKey, note })
       : operation === 'recharge'
       ? (() => {

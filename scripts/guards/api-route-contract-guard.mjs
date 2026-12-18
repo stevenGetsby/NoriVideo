@@ -34,6 +34,7 @@ export const PUBLIC_ROUTE_ALLOWLIST = new Set([
   'src/app/api/referral/context/route.ts',
   'src/app/api/referral/preview/route.ts',
   'src/app/api/referral/touch/route.ts',
+  'src/app/api/system/availability/route.ts',
   'src/app/api/team/invite-codes/accept/route.ts',
   'src/app/api/team/invite-codes/preview/route.ts',
 ])

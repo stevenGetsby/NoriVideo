@@ -13,7 +13,7 @@ export function PersonalNameDialog() {
   const [error, setError] = useState('')
   const required = data?.user?.accountLayer === 'personal_user' && generatedUsername.test(data.user.name ?? '')
   useEffect(() => {
-    if (required) dialog.current?.showModal()
+    if (required && dialog.current && !dialog.current.open && typeof dialog.current.showModal === 'function') dialog.current.showModal()
   }, [required, data?.user?.id])
   if (!required) return null
   return <dialog key={data.user.id} ref={dialog} className="personal-name" aria-labelledby="personal-name-title" onCancel={e => e.preventDefault()}>
@@ -28,7 +28,7 @@ export function PersonalNameDialog() {
       try {
         const response = await apiFetch('/api/user/profile', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: result.username }) })
         if (!response.ok) {
-          const body = await response.json()
+          const body = await response.json().catch(() => ({}))
           throw new Error(body.error?.message || body.message || '未能保存，请稍后重试。')
         }
         const session = await update()

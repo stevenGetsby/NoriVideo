@@ -185,9 +185,12 @@ export async function channelReport() {
   const batchMap = new Map(batches.map((b) => [b.id, b]))
   const giftMap = new Map(gifts.map((g) => [g.userId, Number(g._sum.initialPoints)]))
   const paid = new Map<string, number>()
-  for (const order of orders)
-    if (order.status === 'settled' && order.provider !== 'mock')
-      paid.set(order.actorId, (paid.get(order.actorId) || 0) + order.payableFen)
+  for (const order of orders) {
+    if (order.provider === 'mock') continue
+    const refunded = order.refunds.reduce((sum, r) => sum + r.amountFen, 0)
+    const net = Math.max(0, order.payableFen - refunded)
+    if (net > 0) paid.set(order.actorId, (paid.get(order.actorId) || 0) + net)
+  }
   const names = new Map(people.map((p) => [p.id, p.name]))
   const name = (id: string | null) => (id ? names.get(id) || `未知账号 ${id.slice(-6)}` : '—')
   const notes = new Map<string, string>()

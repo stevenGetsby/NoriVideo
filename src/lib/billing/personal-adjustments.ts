@@ -3,7 +3,10 @@ import { Prisma, type CreditGrantBucket } from '@prisma/client'
 import { ApiError } from '@/lib/api-errors'
 import { prisma } from '@/lib/prisma'
 import { cnyToPoints, pointsToCny } from './credit-policy'
+import { toMoneyNumber } from './money'
 import {
+  expireUserDueBucketsInTx,
+  hasBucketDelegate,
   lockCreditBucketsForUpdateInTx,
   lockUserBalancesForBillingInTx,
   lockUsersForBillingInTx,
@@ -178,7 +181,10 @@ export async function adjustPersonal(operatorId: string, userId: string, body: R
         return { idempotent: true, auditId }
       }
       await lockUserBalancesForBillingInTx(tx, [userId])
-      if (bucketId) await lockCreditBucketsForUpdateInTx(tx, [bucketId])
+      if (bucketId) {
+        await lockCreditBucketsForUpdateInTx(tx, [bucketId])
+        if (hasBucketDelegate(tx)) await expireUserDueBucketsInTx(tx, userId)
+      }
       const wallet = await tx.userBalance.findUnique({ where: { userId } })
       const before = cnyToPoints(Number(wallet?.balance || 0))
       let source = '管理员发放',
@@ -200,7 +206,7 @@ export async function adjustPersonal(operatorId: string, userId: string, body: R
           where: { userId, status: 'active' },
           _sum: { remainingPoints: true },
         })
-        if (Number(total._sum.remainingPoints) > before)
+        if (Number(total._sum.remainingPoints || 0) > before + 0.0001)
           throw new ApiError('CONFLICT', { message: '积分明细与可用余额不一致，请先对账。' })
         const changed = await tx.creditGrantBucket.updateMany({
           where: {
@@ -216,9 +222,10 @@ export async function adjustPersonal(operatorId: string, userId: string, body: R
           },
         })
         if (changed.count !== 1) throw new ApiError('CONFLICT')
+        const debitCny = new Prisma.Decimal(toMoneyNumber(-amount).toFixed(6))
         const debit = await tx.userBalance.updateMany({
-          where: { userId, balance: { gte: -amount } },
-          data: { balance: { decrement: -amount } },
+          where: { userId, balance: { gte: debitCny } },
+          data: { balance: { decrement: debitCny } },
         })
         if (debit.count !== 1) throw new ApiError('CONFLICT')
       } else {

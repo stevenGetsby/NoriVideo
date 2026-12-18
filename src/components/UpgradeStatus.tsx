@@ -42,8 +42,10 @@ function Alert({ item, close }: { item: Notice; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const el = ref.current
-    el?.showModal()
-    return () => el?.close()
+    if (el && !el.open && typeof el.showModal === 'function') el.showModal()
+    return () => {
+      if (el?.open && typeof el.close === 'function') el.close()
+    }
   }, [])
   return (
     <dialog className="lm-alert" ref={ref} onCancel={close} aria-label={item.title}>

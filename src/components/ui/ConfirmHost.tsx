@@ -40,7 +40,7 @@ export function ConfirmHost() {
         current.input.accept(value)
       }
       pending.current.shift()
-      dialog.current?.close()
+      if (dialog.current?.open) dialog.current.close()
       show(pending.current[0])
       current.resolve(ok)
     },
@@ -51,7 +51,7 @@ export function ConfirmHost() {
     const el = dialog.current
     if (!current || !el) return
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    el.showModal()
+    if (!el.open && typeof el.showModal === 'function') el.showModal()
     if (current.input && input.current) {
       input.current.value = current.input.initial
       input.current.focus()
@@ -68,7 +68,7 @@ export function ConfirmHost() {
     window.addEventListener('keydown', escape, true)
     return () => {
       window.removeEventListener('keydown', escape, true)
-      el.close()
+      if (el.open && typeof el.close === 'function') el.close()
       if (previous?.isConnected) previous.focus({ preventScroll: true })
     }
   }, [current, settle])

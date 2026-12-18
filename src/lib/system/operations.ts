@@ -74,13 +74,23 @@ export async function publishedFeed(id: string) {
   if (!rows.length) return []
   const events = await prisma.opsAuditLog.findMany({
     where: { scope: noticeScope, action: 'publish', targetId: { in: rows.map((n) => n.id) } },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     select: { targetId: true, afterJson: true },
   })
-  const proofs = new Map(events.map((e) => [e.targetId, e.afterJson as { revision: number; digest: string } | null]))
+  const proofs = new Map<string, Array<{ revision: number; digest: string }>>()
+  for (const e of events) {
+    const proof = e.afterJson as { revision?: unknown; digest?: unknown } | null
+    if (typeof proof?.revision !== 'number' || typeof proof?.digest !== 'string') continue
+    const list = proofs.get(e.targetId) || []
+    list.push({ revision: proof.revision, digest: proof.digest })
+    proofs.set(e.targetId, list)
+  }
   return rows.flatMap((row) => {
-    const item = publicNotice(row, subject),
-      proof = proofs.get(row.id)
-    return item && proof?.revision === row.revision && proof.digest === digest(row) ? [item] : []
+    const item = publicNotice(row, subject)
+    if (!item) return []
+    const expectedDigest = digest(row)
+    const matched = proofs.get(row.id)?.some((p) => p.revision === row.revision && p.digest === expectedDigest)
+    return matched ? [item] : []
   })
 }
 export async function consoleData() {

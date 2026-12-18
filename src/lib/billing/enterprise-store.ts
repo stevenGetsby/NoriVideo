@@ -20,11 +20,15 @@ export async function customerPrice(userId: string) {
   // Workspaces are authoritative, even when the sub-account pays from its own balance.
   const [user] = await prisma.user.findMany({
     where: { id: userId },
-    select: { id: true, workspaceOwnerId: true, accountLayer: true, billingOrigin: true },
+    select: { id: true, workspaceOwnerId: true, parentAccountId: true, accountLayer: true, billingOrigin: true },
   })
   if (user?.billingOrigin !== 'b2b_managed') return null
   const owner =
-    user.accountLayer === 'team_member' ? user.workspaceOwnerId : user.accountLayer === 'team_admin' ? user.id : null
+    user.accountLayer === 'team_member'
+      ? (user.workspaceOwnerId || user.parentAccountId)
+      : user.accountLayer === 'team_admin'
+        ? user.id
+        : null
   if (!owner) return null
   return published(
     await prisma.opsAuditLog.findFirst({

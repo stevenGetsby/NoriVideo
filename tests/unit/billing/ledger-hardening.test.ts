@@ -407,7 +407,7 @@ describe('billing ledger hardening (BILL-004, BILL-008, BILL-009, BILL-024, B2, 
   })
 
   it('BILL-004: allocateAccountPoints syncs buckets FIFO (earliest expiry first) and reclaim preserves expiresAt without laundering', async () => {
-    const expSoon = new Date('2026-12-10T00:00:00Z')
+    const expSoon = new Date(Date.now() + 7 * 86_400_000)
     state.users.set('mgr', { id: 'mgr', role: 'admin', status: 'active', workspaceOwnerId: null, pointMode: 'unlimited', dailyPointLimit: null })
     state.users.set('sub', { id: 'sub', role: 'member', status: 'active', workspaceOwnerId: 'mgr', pointMode: 'allocated', dailyPointLimit: null })
     state.balances.set('mgr', { id: 'bm', userId: 'mgr', balance: 15, frozenAmount: 0, totalSpent: 0, createdAt: new Date(), updatedAt: new Date() })
@@ -612,7 +612,7 @@ describe('billing ledger hardening (BILL-004, BILL-008, BILL-009, BILL-024, B2, 
   })
 
   it('B2: rollbackFreeze reverts auto-allocated funds & synced buckets from member back to manager without touching member own expiring bucket', async () => {
-    const memberExp = new Date('2026-12-08T00:00:00Z')
+    const memberExp = new Date(Date.now() + 7 * 86_400_000)
     state.users.set('mgr', { id: 'mgr', role: 'admin', status: 'active', workspaceOwnerId: null, pointMode: 'unlimited', dailyPointLimit: null })
     state.users.set('child', { id: 'child', role: 'member', status: 'active', workspaceOwnerId: 'mgr', pointMode: 'unlimited', dailyPointLimit: null })
     state.balances.set('mgr', { id: 'bm', userId: 'mgr', balance: 10, frozenAmount: 0, totalSpent: 0, createdAt: new Date(), updatedAt: new Date() })

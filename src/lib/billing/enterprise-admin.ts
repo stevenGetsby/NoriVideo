@@ -160,7 +160,7 @@ export async function teamResults(operator: string, id: string) {
   if (!(await prisma.user.findFirst({ where: { ...customerWhere, id, parentAccountId: operator } })))
     throw new ApiError('FORBIDDEN')
   const users = await prisma.user.findMany({
-    where: { OR: [{ id }, { parentAccountId: id, workspaceOwnerId: id }] },
+    where: { OR: [{ id }, { workspaceOwnerId: id }, { workspaceOwnerId: null, parentAccountId: id }] },
     select: { id: true },
   })
   const who = { in: users.map((u) => u.id) }
@@ -220,7 +220,7 @@ export async function teamResults(operator: string, id: string) {
   }
   return {
     grants: Number(grants._sum.amount),
-    paid: orders.reduce((s, o) => s + o.payableFen - o.refunds.reduce((n, r) => n + r.amountFen, 0), 0) / 100,
+    paid: orders.reduce((s, o) => s + Math.max(0, o.payableFen - o.refunds.reduce((n, r) => n + r.amountFen, 0)), 0) / 100,
     balance: Number(wallets._sum.balance),
     frozen: Number(wallets._sum.frozenAmount),
     spent,

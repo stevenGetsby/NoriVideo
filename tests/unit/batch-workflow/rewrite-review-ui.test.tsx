@@ -16,7 +16,7 @@ it('requires confirmation for review, applies only selected edits to the local S
   const source = '母亲第一次看见桌上那张字条。'
   const scenes = [1, 2].map(sceneIndex => ({ sceneIndex, location: '仓库', beat: '开场', visualAction: '走进门。', dialogue: '甲：我来了。', durationSec: 10 }))
   const saved = { title: '新稿', scenes, characters: [], changeHighlights: [], conflictArc: {}, estimatedDurationSec: 20,
-    fullScriptText: formatRewrittenScriptSegments({ scenes, fullScriptText: '' }) } as RewrittenScriptArtifact
+    fullScriptText: formatRewrittenScriptSegments({ scenes, fullScriptText: '' }) } as unknown as RewrittenScriptArtifact
   const input = reviewKey(source, saved)
   const original = { fullScriptText: source, beats: [], characters: [], props: [], locations: [] }
   const item = { id: 'i', inputPayload: {}, stageStates: { script_rewrite: { status: 'waiting_review', executionEngine: 'package_agent' } },
