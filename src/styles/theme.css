@@ -25,11 +25,40 @@
   --nori-color-scheme: dark;
   --nori-asset-tab-active-bg: rgba(255, 255, 255, .16);
   --nori-asset-tab-active-text: #fff;
+  --nori-t-62d99b: 98 217 155;
+  --nori-t-8ff0b9: 143 240 185;
 }
 
 :root, .nori-force-dark, html[data-nori-theme="light"] .nori-force-dark {
   --color-white: #ffffff;
   color-scheme: dark;
+}
+
+.nori-force-dark, html[data-nori-theme="light"] .nori-force-dark {
+  --nori-text-placeholder-alpha: initial;
+  --nori-dm-line: initial;
+  --nori-dm-line-strong: initial;
+  --fos-on-cta: #ffffff;
+  --fos-cta: rgb(var(--nori-cta));
+  --fos-cta-hover: rgb(var(--nori-cta-hover));
+  --fos-brand-solid: rgb(var(--nori-brand));
+  --fos-brand-solid-hover: rgb(var(--nori-brand-hover));
+  --fos-shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 10px 30px -18px rgba(0, 0, 0, 0.9);
+  --fos-shadow-pop: 0 24px 64px -16px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --fos-danger: #ef4444;
+  --fos-danger-text: #ff8589;
+  --fos-danger-soft: rgba(239, 68, 68, 0.14);
+  --fos-warning: #fbbf24;
+  --fos-warning-soft: rgba(251, 191, 36, 0.14);
+  --fos-success: #34d399;
+  --fos-success-soft: rgba(52, 211, 153, 0.14);
+  --fos-info: #38bdf8;
+  --fos-info-soft: rgba(56, 189, 248, 0.14);
+  --fos-hue-project: #5b9dff;
+  --fos-hue-tool: #a78bfa;
+  --fos-hue-video: #a78bfa;
+  --fos-hue-asset: #fb923c;
+  --fos-hue-canvas: #f472b6;
 }
 
 @theme {
@@ -153,11 +182,23 @@ html[data-nori-theme="light"] {
   html.nori-theme-switching body *::after {
     transition: none !important;
   }
+  html.nori-theme-switching::view-transition-group(root),
+  html.nori-theme-switching::view-transition-image-pair(root) {
+    animation: none;
+    pointer-events: none;
+  }
+  html.nori-theme-switching::view-transition-image-pair(root) {
+    isolation: auto;
+    overflow: clip;
+  }
   html.nori-theme-switching::view-transition-old(root),
   html.nori-theme-switching::view-transition-new(root) {
     animation: none;
     mix-blend-mode: normal;
     pointer-events: none;
+  }
+  html.nori-theme-switching::view-transition-old(root) {
+    z-index: 0;
   }
   html.nori-theme-switching::view-transition-new(root) {
     z-index: 1;

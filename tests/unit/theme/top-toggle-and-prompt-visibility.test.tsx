@@ -126,7 +126,22 @@ describe('Top header theme switcher & light-mode MentionPromptEditor visibility'
     const themeCss = readRepo('src/styles/theme.css')
     expect(themeCss).not.toMatch(/steps\s*\(/)
     expect(themeCss).not.toContain('html[data-nori-theme="light"] :not(.nori-force-dark):not(.nori-force-dark *)')
+    expect(themeCss).toContain('html.nori-theme-switching::view-transition-group(root)')
+    expect(themeCss).toContain('html.nori-theme-switching::view-transition-image-pair(root)')
+    expect(themeCss).toContain('isolation: auto;')
+    expect(themeCss).toContain('overflow: clip;')
+    expect(themeCss).toContain('z-index: 0;')
     expect(themeCss).toContain('will-change: clip-path;')
+
+    const forceDarkStart = themeCss.indexOf('\n.nori-force-dark, html[data-nori-theme="light"] .nori-force-dark {')
+    expect(forceDarkStart).toBeGreaterThan(-1)
+    const forceDarkBlock = themeCss.slice(forceDarkStart, themeCss.indexOf('}', forceDarkStart) + 1)
+    expect(forceDarkBlock).toContain('--fos-success: #34d399;')
+    expect(forceDarkBlock).toContain('--fos-warning: #fbbf24;')
+    expect(forceDarkBlock).toContain('--fos-danger: #ef4444;')
+    expect(forceDarkBlock).toContain('--fos-danger-text: #ff8589;')
+    expect(forceDarkBlock).toContain('--fos-info: #38bdf8;')
+    expect(forceDarkBlock).toContain('--fos-info-soft: rgba(56, 189, 248, 0.14);')
 
     let resolveReady!: () => void
     let resolveFinished!: () => void
@@ -175,6 +190,91 @@ describe('Top header theme switcher & light-mode MentionPromptEditor visibility'
       )
       await act(async () => {
         resolveFinished()
+        await Promise.resolve()
+      })
+      expect(document.documentElement.classList.contains('nori-theme-switching')).toBe(false)
+    } finally {
+      Object.defineProperty(document, 'startViewTransition', { configurable: true, writable: true, value: origStartVT })
+      Object.defineProperty(document.documentElement, 'animate', { configurable: true, writable: true, value: origAnimate })
+    }
+  })
+
+  it('cancels an in-flight view transition cleanly on rapid toggle without leaking nori-theme-switching', async () => {
+    const transitions: Array<{
+      resolveReady: () => void
+      resolveFinished: () => void
+      skipTransition: ReturnType<typeof vi.fn>
+    }> = []
+    const cancelMocks: Array<ReturnType<typeof vi.fn>> = []
+    const animateMock = vi.fn(() => {
+      const cancel = vi.fn()
+      cancelMocks.push(cancel)
+      return { cancel }
+    })
+    const startViewTransitionMock = vi.fn((cb: () => void) => {
+      cb()
+      let resolveReady!: () => void
+      let resolveFinished!: () => void
+      const skipTransition = vi.fn()
+      const ready = new Promise<void>((r) => { resolveReady = r })
+      const finished = new Promise<void>((r) => { resolveFinished = r })
+      transitions.push({ resolveReady, resolveFinished, skipTransition })
+      return { ready, finished, updateCallbackDone: Promise.resolve(), skipTransition }
+    })
+    const origStartVT = (document as unknown as Record<string, unknown>).startViewTransition
+    const origAnimate = document.documentElement.animate
+    Object.defineProperty(document, 'startViewTransition', { configurable: true, writable: true, value: startViewTransitionMock })
+    Object.defineProperty(document.documentElement, 'animate', { configurable: true, writable: true, value: animateMock })
+    try {
+      act(() => root.render(<NoriThemeToggle />))
+      const lightBtn = host.querySelector<HTMLButtonElement>('[data-testid="nori-theme-toggle-light"]')!
+      const darkBtn = host.querySelector<HTMLButtonElement>('[data-testid="nori-theme-toggle-dark"]')!
+
+      act(() => {
+        lightBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 1180, clientY: 24 }))
+      })
+      await act(async () => {
+        transitions[0].resolveReady()
+        await Promise.resolve()
+      })
+      expect(animateMock).toHaveBeenCalledTimes(1)
+
+      // Rapidly switch back to dark while the first transition is still mid-flight.
+      act(() => {
+        darkBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 1220, clientY: 24 }))
+      })
+      expect(cancelMocks[0]).toHaveBeenCalledTimes(1)
+      expect(transitions[0].skipTransition).toHaveBeenCalledTimes(1)
+      expect(startViewTransitionMock).toHaveBeenCalledTimes(2)
+      expect(document.documentElement.classList.contains('nori-theme-switching')).toBe(true)
+
+      // Settling the superseded first transition must NOT strip the class from the active second transition.
+      await act(async () => {
+        transitions[0].resolveFinished()
+        await Promise.resolve()
+      })
+      expect(document.documentElement.classList.contains('nori-theme-switching')).toBe(true)
+
+      await act(async () => {
+        transitions[1].resolveReady()
+        await Promise.resolve()
+      })
+      expect(animateMock).toHaveBeenCalledTimes(2)
+      expect(animateMock).toHaveBeenLastCalledWith(
+        {
+          clipPath: [
+            'circle(0px at 1220px 24px)',
+            expect.stringMatching(/^circle\(\d+px at 1220px 24px\)$/),
+          ],
+        },
+        expect.objectContaining({
+          duration: 380,
+          pseudoElement: '::view-transition-new(root)',
+        }),
+      )
+
+      await act(async () => {
+        transitions[1].resolveFinished()
         await Promise.resolve()
       })
       expect(document.documentElement.classList.contains('nori-theme-switching')).toBe(false)
