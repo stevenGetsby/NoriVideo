@@ -12,6 +12,7 @@
  * IMPORTANT: 100% browser/client-safe. Do NOT import Node built-ins, Prisma, or server modules here.
  */
 
+import { groupedScript, type Cut } from './grouped-script'
 import { findQuotedDialogueRanges, isInsideQuotedDialogue } from '@/lib/prompt-mentions'
 
 export const WORKFLOW_TRACK_SHORT_DRAMA_COMMERCE = 'short_drama_commerce' as const
@@ -779,6 +780,7 @@ export interface ScriptDialogueLine {
 }
 
 export interface OriginalScriptBeat {
+  cuts?: Cut[]
   explicitTiming?: boolean
   directions?: Record<string, string>
   beatIndex: number
@@ -874,6 +876,7 @@ export interface LongVideoProgressSummary {
 }
 
 export interface OriginalScriptArtifact {
+  groupIssue?: string
   sourceMode: 'video_analysis' | 'pasted_script'
   title: string
   summary: string
@@ -2793,6 +2796,8 @@ export function buildOriginalScriptFromPastedText(params: {
   durationTargetSec?: number
 }): OriginalScriptArtifact {
   const fullScriptText = params.pastedScript.replace(/\r\n?/g, '\n').trim()
+  const grouped = groupedScript(fullScriptText,params.title,parseExplicitTimecodeRange)
+  if(grouped) return grouped
   const rawBlocks = fullScriptText
     .split(/\n{2,}/)
     .map((block) => block.trim())

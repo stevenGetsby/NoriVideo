@@ -13,7 +13,27 @@ export function boardSource(item: BatchItemDTO) {
   const text = src.editedScriptText?.trim() || src.fullScriptText || item.inputPayload?.pastedScript
   if (!text) return src
   const parsed = buildOriginalScriptFromPastedText({ pastedScript: text, title: src.title })
-  return parsed.beats.some((b) => b.explicitTiming) || src.editedScriptText ? parsed : src
+  // A declared whole-film duration is an upper bound, never a target for a partial excerpt.
+  const declared = Number(
+    text.match(
+      /^\s*(?:全片总时长|原剧本时间码合计|总时长|Total duration)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:秒|s\b)/im,
+    )?.[1],
+  )
+  if (declared > 0 && parsed.estimatedDurationSec > declared * 1.5 && !parsed.groupIssue) {
+    return {
+      ...parsed,
+      groupIssue: `原稿标注 ${declared} 秒，解析得到 ${parsed.estimatedDurationSec} 秒，偏差过大。请先核对分组与时间码。`,
+    }
+  }
+  if (
+    !parsed.beats.some((b) => b.cuts) &&
+    /(?:小镜号|子镜号|小镜头|子镜头)\s*\d/.test(text) &&
+    /(?:大镜头|镜头组|镜组)\s*\d/.test(text) &&
+    !parsed.groupIssue
+  ) {
+    return { ...parsed, groupIssue: '检测到多层分镜，但未能确认完整分组，请核对镜组编号和时间码。' }
+  }
+  return parsed.groupIssue || parsed.beats.some((b) => b.explicitTiming) || src.editedScriptText ? parsed : src
 }
 export function boardScenes(item: BatchItemDTO) {
   return (
@@ -32,9 +52,16 @@ export function modeFor(item: BatchItemDTO, mode?: StoryboardMode, src = boardSo
   return !activeRewrite(item) &&
     src?.sourceMode === 'pasted_script' &&
     src.beats.length &&
-    src.beats.every((b) => b.explicitTiming && /镜头|分镜|Shot|镜\s*\d/i.test(b.sceneHeading))
+    src.beats.every((b) => b.explicitTiming && (b.cuts?.length || /镜头|分镜|Shot|镜\s*\d/i.test(b.sceneHeading)))
     ? 'strict'
     : 'director'
+}
+export function groupedConflict(src: ReturnType<typeof boardSource>, max: number) {
+  if (src?.groupIssue) return src.groupIssue
+  if (!src?.beats?.some((b) => b.cuts)) return
+  const required = Math.max(...src.beats.map((b) => Number(b.endSec) - Number(b.startSec)))
+  if (required > max)
+    return `原稿共 ${src.beats.length} 个镜组，最长 ${required} 秒，超过当前单镜上限 ${max} 秒。请提高上限或选择支持更长时长的模型。`
 }
 export function modeInstruction(mode: StoryboardMode) {
   const policy =
@@ -55,11 +82,27 @@ export function fitTime(seconds: number, allowed: readonly number[]) {
   )
 }
 export class StrictBoardError extends Error {}
-export function verifyStrictShots(raw: unknown, units: readonly { unitIndex: number; durationSec: number }[]) {
+export function verifyStrictShots(
+  raw: unknown,
+  units: readonly { unitIndex: number; durationSec: number; payload?: unknown }[],
+) {
   if (!Array.isArray(raw) || raw.length !== units.length)
     throw new StrictBoardError(`严格还原需要一一对应的 ${units.length} 镜，请核对镜数。`)
   units.forEach(({ unitIndex, durationSec }, i) => {
     const s = raw[i]
+    const cuts = (units[i].payload as import('./types').OriginalScriptBeat | undefined)?.cuts
+    if (cuts) {
+      const prompt = String(s?.videoPrompt || '').replace(/[^\p{L}\p{N}]/gu, '')
+      let pos = 0
+      for (const cut of cuts) {
+        for (const match of (cut.line || '').matchAll(/[“「"]([^”」"\n]+)[”」"]/g)) {
+          const line = match[1].replace(/[^\p{L}\p{N}]/gu, '')
+          const at = prompt.indexOf(line, pos)
+          if (at < 0) throw new StrictBoardError(`第 ${unitIndex} 组小镜 ${cut.id} 的原声未按序保留，请核对。`)
+          pos = at + line.length
+        }
+      }
+    }
     if (
       Number(s?.sceneIndex) !== unitIndex ||
       Number(s?.sceneEndIndex ?? unitIndex) !== unitIndex ||
@@ -91,6 +134,9 @@ export function boardFindings(item: BatchItemDTO, shots: StoryboardArtifact['sho
   const beats = rewrite ? undefined : source?.beats
   const expected = rewrite?.scenes?.map((s) => s.sceneIndex) ?? beats?.map((b) => b.beatIndex) ?? []
   const notices: string[] = []
+  if (!rewrite && source?.groupIssue) notices.push(source.groupIssue)
+  if (!rewrite && beats?.some((b) => b.cuts) && shots.length !== beats.length)
+    notices.push(`原稿为 ${beats.length} 个镜组，当前 ${shots.length} 镜，请核对分组后再生成视频。`)
   if (!expected.length) notices.push('未取得可核对的剧本，覆盖和对白未检查。')
   const target = rewrite?.estimatedDurationSec ?? source?.estimatedDurationSec
   const total = shots.reduce((sum, s) => sum + s.durationSec, 0)

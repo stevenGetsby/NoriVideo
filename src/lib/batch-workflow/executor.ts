@@ -37,7 +37,7 @@ import { cleanDialogueTags, outlineWarnings } from './rewrite-continuity'
 import { archiveRewrite, revisionPlan, type RevisionResult } from './rewrite-revision'
 import { compareDialogue, continuityPlan, parseReview, reviewKey, reviewPrompt, sourceText, type RewriteReview } from './rewrite-review'
 import { boardHistory, boardKey, boardWarnings, dialogueWarnings, checkBoardRequest, checkRule, directionRules, fixRule, patchedShots, planRule, readChecks, readDirections, readFixes, type BoardReview } from './board-direction'
-import { StrictBoardError, boardSource, fitTime, modeFor, modeInstruction, modes, promptCamera, verifyStrictShots } from './board-source'
+import { StrictBoardError, groupedConflict, boardSource, fitTime, modeFor, modeInstruction, modes, promptCamera, verifyStrictShots } from './board-source'
 import { activeRewrite, assetIdentities, resolveReuse, scriptIdentity } from './stage-integrity'
 import { runSteps } from './skill-steps'
 import { continuityWarnings } from './rewrite-continuity'
@@ -3759,6 +3759,10 @@ export function compactStage4UnitPayload(unit: Stage4UpstreamUnit): Record<strin
   const out: Record<string, unknown> = {}
   const numericSceneIndex = Number(rec.sceneIndex)
   out.sceneIndex = Number.isFinite(numericSceneIndex) && numericSceneIndex >= 1 ? Math.floor(numericSceneIndex) : unit.unitIndex
+  if ('cuts' in unit.payload && unit.payload.cuts?.length) {
+    const start=unit.payload.cuts[0].start
+    return {...out,sceneHeading:unit.label,durationSec:unit.durationSec,cuts:unit.payload.cuts.map(c=>({...c,start:Number((c.start-start).toFixed(3)),end:Number((c.end-start).toFixed(3))}))}
+  }
   if (rec.directions) out.directions = rec.directions
   if (rec.beatIndex !== undefined) out.beatIndex = rec.beatIndex
   if (cleanText(rec.location)) out.location = cleanText(rec.location)
@@ -3917,7 +3921,8 @@ export function partitionUpstreamUnitsForParallelStoryboard(params: {
   }
 
   // Step 2: Determine balanced chunk count (cap at 8 for <900s dramas -> 1 single parallel wave!).
-  const targetChunkCount = Math.min(
+  const grouped=units.every(u=>'cuts' in u.payload && u.payload.cuts?.length)
+  const targetChunkCount = grouped ? units.length : Math.min(
     14,
     Math.max(2, Math.min(units.length, Math.ceil(totalDurationSec / 110))),
   )
@@ -3969,8 +3974,8 @@ export function partitionUpstreamUnitsForParallelStoryboard(params: {
     if (
       accUnits.length > 0
       && chunksLeft > 1
-      && accDur + blk.durationSec * 0.5 > dynamicTarget
-      && accDur >= dynamicTarget * 0.5
+      && (grouped || (accDur + blk.durationSec * 0.5 > dynamicTarget
+      && accDur >= dynamicTarget * 0.5))
     ) {
       rawSlices.push(accUnits)
       unallocatedDur -= accDur
@@ -4297,6 +4302,7 @@ export function buildStage4ParallelChunkPrompts(params: {
     params.stageParams.pacingStyle ? `期望剪辑节奏：${params.stageParams.pacingStyle}` : '',
     params.stageParams.customInstruction ? `导演分镜特别指示：${params.stageParams.customInstruction}` : '',
     `S3 资产清单（仅可用以下精确 @name 并在 referencedAssetIds 填对应 id，无引用填 []）：\n${params.assetContextJson}`,
+    params.chunk.units.some(u=>'cuts' in u.payload && u.payload.cuts?.length) ? '每个 cuts 数组对应一个大镜头内部的剪辑时间线。以组内 start/end 秒为准，按序在 videoPrompt 写出每个小镜的时间段、画面动作、景别和运镜，保留全部 line 中的原声和口音；carry 仅续音，不重复起句。禁止为片名、目录、说明、分组标题、备注增加镜头。多出的尾帧时间用作收尾。' : '',
     params.prevUnitSummary ? `上一段结尾衔接（仅供参考，勿重复拆分）：${params.prevUnitSummary}` : '',
     params.nextUnitSummary ? `下一段开头走向（仅供参考，勿提前拆分）：${params.nextUnitSummary}` : '',
     `本段必须完整拆分的上游${unitNoun}（共 ${params.chunk.units.length} 条，每条 shot 的 sceneIndex/sceneEndIndex 必须直接取下方对象的 \`sceneIndex\` 值 ${params.chunk.startUnitIndex}–${params.chunk.endUnitIndex}）：\n${JSON.stringify(
@@ -4487,7 +4493,7 @@ async function executeStage4LongFormParallelCore(params: {
     })
 
     const baseUserPrompt = segmentPrompt + handoff(previousShot)
-    const chunkMaxTokens = Math.min(20000, Math.max(8000, 2500 + chunk.recommendedMaxShots * 900))
+    const chunkMaxTokens = chunk.units.some(u=>'cuts' in u.payload && u.payload.cuts?.length) ? 20000 : Math.min(20000, Math.max(8000, 2500 + chunk.recommendedMaxShots * 900))
     const key = packageContextKey([progress?.contextKey,boardSession?.prompt,modelKey,temperature,chunkSystemPrompt,baseUserPrompt,chunkMaxTokens])
     if (progress && depth === 0) {
       const saved = progress.segments?.find(s => s.index === chunk.chunkIndex + 1)
@@ -4731,6 +4737,9 @@ async function executeStage4StoryboardCore(params: {
   // Resolve effective single-shot ceiling (单镜上限): explicit stageParams > Skill guardrail > 15s default.
   const maxShotDuration = resolveSkillAwareStage4MaxShotDuration(videoCaps, params.stageParams, params.skill)
 
+  const grouped = !s2 && !!s1?.beats.some(b=>b.cuts?.length)
+  const conflict = !s2 && groupedConflict(s1,maxShotDuration)
+  if(conflict) throw new ApiError('INVALID_PARAMS',{message:conflict})
   const source = buildStage4UpstreamUnits({s2,s1})
   const { upstreamSourceKind, upstreamUnits } = source
   let upstreamDurationSec = source.upstreamDurationSec
@@ -4741,7 +4750,7 @@ async function executeStage4StoryboardCore(params: {
     for(const unit of upstreamUnits){
       const prev=unit.durationSec
       if(prev>maxShotDuration) throw new ApiError('INVALID_PARAMS',{message:`第 ${unit.unitIndex} 条原稿 ${prev} 秒超过上限 ${maxShotDuration} 秒，请提高上限或改用导演优化拆镜。`})
-      unit.durationSec=fitTime(prev,allowed)
+      unit.durationSec=fitTime(prev,grouped?allowed.filter(d=>d>=prev):allowed)
       if(prev!==unit.durationSec) session?.audit.issues.push(`第 ${unit.unitIndex} 条受模型时长限制，${prev} 秒调整为 ${unit.durationSec} 秒。`)
     }
     upstreamDurationSec=upstreamUnits.reduce((n,u)=>n+u.durationSec,0)
@@ -4783,7 +4792,7 @@ async function executeStage4StoryboardCore(params: {
       : params.skill
 
   if (session?.audit.planBoard) {
-    const split = upstreamUnits.length >= 10 || (upstreamUnits.length >= 8 && upstreamDurationSec >= 100)
+    const split = grouped || upstreamUnits.length >= 10 || (upstreamUnits.length >= 8 && upstreamDurationSec >= 100)
     const segments = split ? partitionUpstreamUnitsForParallelStoryboard({ sourceKind:upstreamSourceKind,units:upstreamUnits,maxShotDuration,requestedTotalShots:effectiveRequestedShotCount || undefined }).map(c=>c.units) : [upstreamUnits]
     if (!upstreamUnits.length || (!session.audit.resumedFrom && !session.audit.answers && session.audit.requests+segments.length+1>session.audit.limit)) throw Error(`请确认分场完整，并为预规划与 ${segments.length} 段生成留足请求次数。`)
     const ranges=segments.map(units=>({start:units[0].unitIndex,end:units[units.length-1].unitIndex,units:units.map(compactStage4UnitPayload)}))
@@ -4807,7 +4816,7 @@ async function executeStage4StoryboardCore(params: {
 
   // Parallel chunked storyboard generation for mid/long-form scripts (>= 10 scenes/beats or >= 8 units & >= 100s)
   // Runs up to STAGE4_PARALLEL_CHUNK_CONCURRENCY chunks concurrently for fast full-story coverage.
-  if (upstreamUnits.length >= 10 || (upstreamUnits.length >= 8 && upstreamDurationSec >= 100)) {
+  if (grouped || upstreamUnits.length >= 10 || (upstreamUnits.length >= 8 && upstreamDurationSec >= 100)) {
     return await executeStage4LongFormParallelCore({
       workspaceOwnerId: params.workspaceOwnerId,
       actorId: params.actorId,
@@ -7882,6 +7891,20 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
   }
   if(params.stage==='storyboard' && mergedStageParams.boardMode!==undefined && !['strict','director','free'].some(mode=>mode===mergedStageParams.boardMode)) throw new ApiError('INVALID_PARAMS',{message:'无效的分镜编排模式。'})
   delete mergedStageParams.packageAgentV2
+  // Check the exact runtime model before queueing, preparation, or any billable request.
+  if(params.stage==='storyboard' && !reviewOnly && !activeRewrite(item)) {
+    const src=boardSource(item)
+    if(src?.groupIssue) throw new ApiError('INVALID_PARAMS',{message:src.groupIssue})
+    if(src?.beats?.some(b=>b.cuts?.length)) {
+      const viewer={workspaceOwnerId:params.workspaceOwnerId,actorId:params.actorId,userId:params.actorId}
+      const resolved=await resolveValidatedModelForStage({...viewer,requestedModelKey:run.modelConfig.videoModelKey,type:'video'})
+      const caps=resolveVideoCapabilitiesSummary(resolveEffectiveRuntimeVideoModelKey(resolved,viewer))
+      const ceiling=resolveSkillAwareStage4MaxShotDuration(caps,mergedStageParams as StoryboardStageParams,skill)
+      const available=caps.durationRange.allowed.filter(d=>d<=ceiling)
+      const conflict=groupedConflict(src,Math.max(0,...available))
+      if(conflict) throw new ApiError('INVALID_PARAMS',{message:conflict})
+    }
+  }
   const contextKey = packageRequest !== undefined && !reviewOnly ? packageContextKey({
     actor:params.actorId, item:item.id, stage:params.stage, params:mergedStageParams,
     models:run.modelConfig, stageModel:stageConfig.modelKey, preferences:skill?.modelPreferences,

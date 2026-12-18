@@ -1183,6 +1183,7 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
 
       {!isTrialView && <BoardModeControl item={item} mode={stageParams?.boardMode} min={durationBounds.min} max={durationBounds.max}
         options={videoCapabilities.durationOptions} disabled={running||saving} reviewed={!!currentReview} hasDraft={!!draft} issues={diagnostics.length}
+        modelMax={modelDurationBounds.max} setCap={onUpdateStageParams ? cap=>onUpdateStageParams({maxShotDurationSec:cap}) : undefined}
         save={onUpdateStageParams ? boardMode=>onUpdateStageParams({boardMode}) : undefined}/>}
       {draft && diagnostics.length>0 && <details className="wf-card">
         <summary>分镜核对 · {diagnostics.length} 条免费提示</summary>
