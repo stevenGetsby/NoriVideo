@@ -18,12 +18,22 @@ export function quotations(text) {
     let kind = 'speech'
     if (/(?:说|问|答|喊|念|旁白|对白|台词|画外音|\bsays?|\bdialogue|\bvoiceover)\s*[:：]?$/i.test(before))
       kind = 'speech'
+    else if (
+      words &&
+      entries.at(-1)?.kind === 'speech' &&
+      entries.at(-1)?.words === words &&
+      /^的?尾音(?:只作|在|延续|收束|淡出|继续)/.test(after) &&
+      /不重复|不起新句|不重新起句/.test(text.slice(m.index + m[0].length, m.index + m[0].length + 45))
+    )
+      kind = 'reaction'
+    else if (/^(?:等)?文字/.test(after) && /(?:不出现|禁止出现|不生成)$/.test(before)) kind = 'direction'
+    else if (/^对应/.test(after) && /手势落点与$/.test(before)) kind = 'direction'
     else if (/(?:字幕|叠字|花字|水印|标题卡|caption|overlay)\s*[:：]?$/i.test(before)) kind = 'overlay'
     else if (
       /(?:标识|光标|牌面|投影|图牌|警示文字|画内文字|屏幕|显示屏|屏显|投射|浮现|hologram|display)(?:[^，。；！？\n“”]{0,12})$/i.test(
         before,
       ) ||
-      /^(?:数字光标|光牌|全息标识|（画内投影)/.test(after)
+      /^(?:数字光标|数字光牌|光牌|全息标识|（画内投影)/.test(after)
     )
       kind = 'display'
     else if (/(?:招牌|包装|吊牌|路牌|铭牌|标签|sign|label)(?:上|写着|印有|上的字样| reads)?\s*[:：]?$/i.test(before))
@@ -90,12 +100,40 @@ export function shotTimeline(text, duration, source = []) {
         origin?.carry ||
         /续音|尾音延续|承接上(?:一)?镜(?:原声|声音|台词)|话音延续|不重复起句|voice continues/i.test(body)
       )
-    return { start: m.start, end: m.end, id: origin?.id, body, lines, carry }
+    return { start: m.start, end: m.end, id: origin?.id, body, bodyOffset: m.body, lines, carry }
   })
   const missing = Array.from(expected.values(), (c) => c.id)
-  if (missing.length)
+  const remaining = new Set(missing)
+  if (remaining.size) {
+    const byStart = new Map(source.map((c, i) => [Math.round((c.start - first) * 1000), i]))
+    for (const cut of cuts) {
+      if (cut.id) continue
+      const start = byStart.get(Math.round(cut.start * 1000))
+      if (start === undefined || !remaining.has(source[start].id)) continue
+      let last = start
+      while (
+        last + 1 < source.length &&
+        source[last].end === source[last + 1].start &&
+        remaining.has(source[last + 1].id) &&
+        source[last + 1].end - first <= cut.end + 0.00001
+      )
+        last++
+      if (last > start && Math.abs(source[last].end - first - cut.end) < 0.00001) {
+        issues.push(
+          `小镜 ${source[start].id} 至 ${source[last].id} 共用 ${cut.start}–${cut.end} 秒，未单列内部切点，请核对。`,
+        )
+        for (let i = start; i <= last; i++) remaining.delete(source[i].id)
+      } else if (start === source.length - 1 && cut.end === duration && cut.end > source[start].end - first) {
+        issues.push(
+          `末镜 ${source[start].id} 从原定 ${Number((source[start].end - first).toFixed(3))} 秒延至 ${cut.end} 秒，请核对收尾。`,
+        )
+        remaining.delete(source[start].id)
+      }
+    }
+  }
+  if (remaining.size)
     issues.push(
-      `未匹配小镜 ${missing.slice(0, 6).join('、')}${missing.length > 6 ? ' 等' : ''} 的原稿时间段，请核对剪辑点。`,
+      `未匹配小镜 ${[...remaining].slice(0, 6).join('、')}${remaining.size > 6 ? ' 等' : ''} 的原稿时间段，请核对剪辑点。`,
     )
   const intro = marks.length ? speech.filter((q) => q.offset < marks[0].offset) : []
   if (intro.length) issues.push('首个时间段之前还有引语，请核对口播时间。')
