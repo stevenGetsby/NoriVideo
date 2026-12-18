@@ -123,9 +123,7 @@ export function OperationsPanel() {
   const w = d?.maintenance.window
   return (
     <section className="lm-ops nori-admin-panel">
-      <h2>系统维护与更新</h2>
-      <p>技术发布只写内部版本记录。对外内容须独立编写、审核和发布。</p>
-      <div className="lm-line">
+      <div className="lm-line lm-nav">
         {['系统维护', '内部版本', '用户更新', '操作记录'].map((t) => (
           <button className="fos-btn" aria-pressed={t === tab} key={t} onClick={() => view(t)}>
             {t}
@@ -140,7 +138,7 @@ export function OperationsPanel() {
         <fieldset disabled={busy}>
           {tab === '系统维护' ? (
             <>
-              <article>
+              <article className="lm-current">
                 <h3>{phases[d.maintenance.phase]}</h3>
                 {w && w.phase !== 'normal' && (
                   <p>
@@ -154,11 +152,14 @@ export function OperationsPanel() {
                         .join('　')
                     : '当前没有排队或运行中的任务'}
                 </p>
-                <button className="fos-btn" onClick={() => maintenance(true)}>
-                  立即解除或取消预约
-                </button>
+                {w && w.phase !== 'normal' && w.end > Date.now() && (
+                  <button className="fos-btn" onClick={() => maintenance(true)}>
+                    立即解除或取消预约
+                  </button>
+                )}
               </article>
-              <div className="lm-line">
+              <h3>安排维护</h3>
+              <div className="lm-line lm-schedule">
                 <label>
                   维护阶段
                   <select className="fos-input" value={phase} onChange={(e) => choose(e.target.value)}>

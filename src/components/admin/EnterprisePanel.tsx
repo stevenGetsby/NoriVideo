@@ -113,6 +113,7 @@ function Editor({
 export function EnterprisePanel({ initial }: { initial: string }) {
   const [data, load] = useState<Data>(),
     [error, report] = useState(''),
+    [focusAccount, focus] = useState(initial),
     [saved, notify] = useState('')
   useEffect(() => {
     request(endpoint)
@@ -127,17 +128,27 @@ export function EnterprisePanel({ initial }: { initial: string }) {
         <Pricing
           key={data.history[0]?.id || 'new'}
           data={data}
-          initial={initial}
-          done={async () => {
-            notify('已保存，已提交的任务保留原价。')
-            load(await request(endpoint))
+          initial={focusAccount}
+          done={async (id, message) => {
+            notify(message)
+            const next = await request(endpoint)
+            focus(id)
+            load(next)
           }}
         />
       )}
     </section>
   )
 }
-function Pricing({ data: d, initial, done }: { data: Data; initial: string; done: () => Promise<void> }) {
+function Pricing({
+  data: d,
+  initial,
+  done,
+}: {
+  data: Data
+  initial: string
+  done: (id: string, message: string) => Promise<void>
+}) {
   const [tab, view] = useState('客户独立定价'),
     [ids, select] = useState<string[]>([]),
     [template, pick] = useState(''),
@@ -159,6 +170,18 @@ function Pricing({ data: d, initial, done }: { data: Data; initial: string; done
   const current = selected[0],
     previous = current?.current ? effective(current.current) : standard()
   const missing = d.rates.filter((r) => preview(policy, r) === null)
+  const fixedCount = d.rates.filter((r) => policy.overrides[r.key]?.mode === 'fixed').length
+  const exceptions = d.rates.filter((r) => policy.overrides[r.key] || policy.overrides[r.model]).length
+  const changed = d.rates.filter((r) => preview(previous, r) !== preview(policy, r)).length
+  const blocked = missing.length
+    ? `还有 ${missing.length} 个规格无法报价，请先处理缺价。`
+    : editing && !name.trim()
+      ? '请填写模板名称。'
+      : team && !selected.length
+        ? '请选择管理账号。'
+        : !reason.trim()
+          ? '填写原因后即可确认。'
+          : ''
   const risk = d.rates.filter((r) => r.cost === null || (preview(policy, r) ?? 0) < r.cost)
   function reset(t?: typeof source) {
     pick(t?.id || '')
@@ -196,7 +219,11 @@ function Pricing({ data: d, initial, done }: { data: Data; initial: string; done
   }, [current, tab])
   const inherit = team && !!source
   function agreement(model?: string) {
-    if (missing.length) return
+    if (
+      missing.length ||
+      !window.confirm('将预览金额锁定为固定协议价？锁定后不再跟随成本或默认方式变化。只需按成本计费请取消。')
+    )
+      return
     const next = { ...(inherit ? local : plan.overrides) }
     for (const row of d.rates) {
       if (model && row.model !== model) continue
@@ -239,7 +266,10 @@ function Pricing({ data: d, initial, done }: { data: Data; initial: string; done
         name,
         disabled,
       })
-      await done()
+      await done(
+        current?.id || '',
+        editing ? '模板已保存，客户价格未更改。' : `已发布至${who}，新任务按新方案计费，已提交任务保留原价。`,
+      )
     } catch (e) {
       report(String(e))
     } finally {
@@ -335,6 +365,28 @@ function Pricing({ data: d, initial, done }: { data: Data; initial: string; done
         </>
       ) : (
         <>
+          {team && current && (
+            <div className="ep-summary">
+              <div>
+                <small>当前生效 · {selected.length === 1 ? current.name : `${selected.length} 个客户`}</small>
+                <strong>{selected.length === 1 ? ruleText(previous.base) : '多客户'}</strong>
+                {selected.length === 1 && <span>{Object.keys(previous.overrides).length} 条例外规则</span>}
+              </div>
+              <div>
+                <small>待发布 · 默认计费</small>
+                <strong>{ruleText(plan.base)}</strong>
+                <span>
+                  {d.rates.length - exceptions} 项跟随默认，{exceptions} 项例外
+                  {fixedCount ? `（含 ${fixedCount} 项固定价）` : ''}
+                </span>
+              </div>
+              <div>
+                <small>影响范围</small>
+                <strong>{selected.reduce((n, a) => n + a.members, 0)} 个子账号</strong>
+                <span>{selected.length === 1 ? `${changed} 项报价有变化` : '查看下方各客户变价数量'}</span>
+              </div>
+            </div>
+          )}
           <div className="ep-tools">
             <label>
               定价模板
@@ -357,9 +409,7 @@ function Pricing({ data: d, initial, done }: { data: Data; initial: string; done
                   ))}
               </select>
             </label>
-            <button className="fos-btn" disabled={!!missing.length} onClick={() => agreement()}>
-              独立协议价 · 按当前价逐项填写
-            </button>
+
             {editing && (
               <label>
                 模板名称
@@ -367,7 +417,7 @@ function Pricing({ data: d, initial, done }: { data: Data; initial: string; done
               </label>
             )}
             <label>
-              默认方式
+              默认计费方式
               {inherit ? (
                 <strong>{ruleText(plan.base)}</strong>
               ) : (
@@ -430,8 +480,32 @@ function Pricing({ data: d, initial, done }: { data: Data; initial: string; done
             </details>
           )}
           <p>
-            具体规格优先，其次是单模型和默认方式。协议价按每行单位填写，新增规格沿用默认规则。模板修改不影响已应用的客户。
+            {plan.base.mode === 'cost'
+              ? '按成本计费会跟随采购报价变化。处理缺价规格后，填写原因并发布即可，无需设置协议价。'
+              : plan.base.mode === 'plus'
+                ? '客户价 = 采购成本 ×（1 + 加成百分比）。'
+                : plan.base.mode === 'discount'
+                  ? '按标准销售价打折，输入 9 表示九折。'
+                  : '跟随平台标准销售价。'}
           </p>
+          {exceptions > 0 && (
+            <p className="ep-risk">
+              {exceptions} 个规格有单独规则，不跟随默认方式。
+              {!inherit && (
+                <button
+                  className="fos-btn"
+                  onClick={() => {
+                    if (window.confirm('清除全部例外和固定价，恢复跟随默认计费？发布前不影响线上。')) {
+                      update({ ...plan, overrides: {} })
+                      override({})
+                    }
+                  }}
+                >
+                  清除例外，全部跟随默认
+                </button>
+              )}
+            </p>
+          )}
           {missing.length > 0 && (
             <p className="ep-risk">
               以下规格无法按当前规则报价，请先设置例外。{missing.map((r) => `${r.label}（${r.spec}）`).join('、')}{' '}
@@ -447,6 +521,56 @@ function Pricing({ data: d, initial, done }: { data: Data; initial: string; done
                 这些规格使用标准销售价
               </button>
             </p>
+          )}
+          {!client && (
+            <div className="ep-publish">
+              <label>
+                {editing ? '模板保存原因' : '调价原因（必填）'}
+                <input
+                  className="fos-input"
+                  maxLength={200}
+                  placeholder={editing ? '填写模板用途' : '填写本次调价原因'}
+                  value={reason}
+                  onChange={(e) => note(e.target.value)}
+                />
+              </label>
+              {editing && source && !source.disabled && (
+                <button className="fos-btn" disabled={!reason.trim()} onClick={() => save(true)}>
+                  停用模板
+                </button>
+              )}
+              <button
+                className="fos-btn fos-btn-primary"
+                disabled={!!blocked || selected.length > 200}
+                onClick={() => save()}
+              >
+                {busy
+                  ? '保存中…'
+                  : editing
+                    ? '仅保存模板，不应用'
+                    : '确认发布至 ' + (selected.length === 1 ? current.name : `${selected.length} 个客户`)}
+              </button>
+              <p role="status">
+                {blocked || (editing ? '不会修改已应用的客户价格。' : '发布并确认后对新任务生效。')}
+                {risk.length > 0 && ` ${risk.length} 项低于成本或成本未知，需确认风险。`}
+              </p>
+              {error && (
+                <span role="alert" className="ep-risk">
+                  {error}
+                </span>
+              )}
+            </div>
+          )}
+          {!client && (
+            <details className="ep-advanced">
+              <summary>高级设置 · 独立协议价</summary>
+              <p>
+                协议价会锁定金额。只调整个别规格时，直接在表格中选择独立协议价。规格规则优先于模型规则，模型规则优先于默认方式。
+              </p>
+              <button className="fos-btn" disabled={!!missing.length} onClick={() => agreement()}>
+                将全部预览价转为固定协议价
+              </button>
+            </details>
           )}
           <div className="ep-tools">
             <input
@@ -477,11 +601,11 @@ function Pricing({ data: d, initial, done }: { data: Data; initial: string; done
                     <>
                       <th>采购成本</th>
                       <th>标准售价</th>
-                      {team && <th>原价</th>}
+                      {team && <th>当前生效价</th>}
                       <th>覆盖规则</th>
                     </>
                   )}
-                  <th>{client ? '价格' : '客户价'}</th>
+                  <th>{client ? '价格' : '待发布价'}</th>
                   {!client && <th>毛利 / 毛利率</th>}
                 </tr>
               </thead>
@@ -546,31 +670,14 @@ function Pricing({ data: d, initial, done }: { data: Data; initial: string; done
             </table>
           </div>
           {!client && (
-            <div className="ep-tools">
-              <input
-                className="fos-input"
-                maxLength={200}
-                placeholder="填写调价原因（必填）"
-                value={reason}
-                onChange={(e) => note(e.target.value)}
-              />
-              {editing && source && !source.disabled && (
-                <button className="fos-btn" disabled={!reason.trim()} onClick={() => save(true)}>
-                  停用模板
-                </button>
-              )}
-              <button
-                className="fos-btn fos-btn-primary"
-                disabled={
-                  missing.length > 0 ||
-                  !reason.trim() ||
-                  (editing ? !name.trim() : !selected.length || selected.length > 200)
-                }
-                onClick={() => save()}
-              >
-                {busy ? '保存中…' : editing ? '保存模板' : `发布至 ${ids.length} 个客户`}
-              </button>
-            </div>
+            <button
+              className="fos-btn"
+              onClick={(e) =>
+                e.currentTarget.closest('fieldset')?.querySelector<HTMLInputElement>('.ep-publish input')?.focus()
+              }
+            >
+              返回{editing ? '模板保存' : '调价发布'}区
+            </button>
           )}
         </>
       )}

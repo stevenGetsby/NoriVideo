@@ -1731,6 +1731,7 @@ export async function listAdminInviteIssuers(
     }
   >()
   const legacyCountByIssuer = new Map<string, number>()
+  const usedLegacy = new Map<string, number>()
   const nowMs = Date.now()
   for (const code of codes) {
     if (!code.issuerUserId) continue
@@ -1747,6 +1748,7 @@ export async function listAdminInviteIssuers(
         bonusPoints: code.bonusPoints ?? 0,
       })
     } else {
+      if (!code.fixedOwnerUserId && code.redeemedByUserId) usedLegacy.set(code.issuerUserId, (usedLegacy.get(code.issuerUserId) || 0) + 1)
       legacyCountByIssuer.set(code.issuerUserId, (legacyCountByIssuer.get(code.issuerUserId) || 0) + 1)
     }
   }
@@ -1830,6 +1832,7 @@ export async function listAdminInviteIssuers(
       bonusPoints: issuer.inviteIssuerBonusPoints ?? 0,
       grantedAt: issuer.inviteIssuerGrantedAt ? issuer.inviteIssuerGrantedAt.toISOString() : null,
       fixedCode,
+      quotaUsed: (usedLegacy.get(issuer.id) || 0) + (fixedCode?.usedCount || 0),
       issuedCount: Math.max(agg.redeemed, legacyTotal),
       redeemedCount: agg.redeemed,
       ownRemainingPoints: own?.remainingPoints ?? 0,
@@ -2501,6 +2504,7 @@ export async function listAdminUserConsumptionLedger(params?: {
 export { paginateItems as paginateAdminLedgerItems }
 
 export async function upsertAdminInviteIssuer(input: {
+  byId?: boolean
   identifier: string
   enabled: boolean
   quota?: number | null
@@ -2531,14 +2535,14 @@ export async function upsertAdminInviteIssuer(input: {
     }
   }
 
-  const normalizedPhone = tryNormalizeChinesePhone(cleanIdentifier)
+  const normalizedPhone = input.byId ? null : tryNormalizeChinesePhone(cleanIdentifier)
   const targetUser = normalizedPhone
     ? await prisma.user.findUnique({
         where: { phoneHash: hashPhone(normalizedPhone) },
         select: { id: true, name: true, role: true, accountLayer: true, phoneMasked: true, phoneEncrypted: true, status: true, inviteIssuerEnabled: true, inviteIssuerQuota: true, inviteIssuerBonusPoints: true, inviteIssuerGrantedAt: true },
       })
     : await prisma.user.findFirst({
-        where: { OR: [{ id: cleanIdentifier }, { name: cleanIdentifier }] },
+        where: input.byId ? { id: cleanIdentifier } : { OR: [{ id: cleanIdentifier }, { name: cleanIdentifier }] },
         select: { id: true, name: true, role: true, accountLayer: true, phoneMasked: true, phoneEncrypted: true, status: true, inviteIssuerEnabled: true, inviteIssuerQuota: true, inviteIssuerBonusPoints: true, inviteIssuerGrantedAt: true },
       })
 

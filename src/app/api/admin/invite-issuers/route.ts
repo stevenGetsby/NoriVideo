@@ -1,3 +1,4 @@
+import { changeIssuerLimits, findIssuerCandidates } from '@/lib/invites/issuer-limits'
 import { NextRequest, NextResponse } from 'next/server'
 import { apiHandler } from '@/lib/api-errors'
 import { isErrorResponse, requireSuperAdminAuth } from '@/lib/api-auth'
@@ -42,28 +43,29 @@ export const POST = apiHandler(async (request: NextRequest) => {
   const operatorId = authResult.session.user.actorId || authResult.session.user.id
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
 
+  if (body.action === 'limits') return NextResponse.json(await changeIssuerLimits(operatorId, body))
+  if (body.action === 'candidates')
+    return NextResponse.json(
+      { items: await findIssuerCandidates(typeof body.q === 'string' ? body.q : '') },
+      { headers: { 'Cache-Control': 'private, no-store' } },
+    )
+  if (body.action !== undefined) return NextResponse.json({ message: '未知操作' }, { status: 400 })
   const quotaRaw = body.quota
-  const quota =
-    quotaRaw === undefined
-      ? undefined
-      : quotaRaw === null || quotaRaw === ''
-        ? null
-        : Number(quotaRaw)
+  const quota = quotaRaw === undefined ? undefined : quotaRaw === null || quotaRaw === '' ? null : Number(quotaRaw)
 
   const bonusRaw = body.bonusPoints
-  const bonusPoints =
-    bonusRaw === undefined || bonusRaw === null || bonusRaw === ''
-      ? undefined
-      : Number(bonusRaw)
+  const bonusPoints = bonusRaw === undefined || bonusRaw === null || bonusRaw === '' ? undefined : Number(bonusRaw)
 
   const trialDurationPatch = parseTrialDurationInputFromBody(body)
 
   const result = await upsertAdminInviteIssuer({
+    byId: body.byId === true,
     identifier: typeof body.identifier === 'string' ? body.identifier : '',
     enabled: body.enabled !== false,
     quota,
     bonusPoints,
-    expiresAt: body.expiresAt !== undefined ? (typeof body.expiresAt === 'string' ? body.expiresAt : null) : undefined,
+    expiresAt:
+      body.expiresAt !== undefined ? (typeof body.expiresAt === 'string' ? body.expiresAt : null) : undefined,
     ...trialDurationPatch,
     disableUnusedOnRevoke: body.disableUnusedOnRevoke === true,
     operatorId,

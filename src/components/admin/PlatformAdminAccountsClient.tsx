@@ -12,7 +12,6 @@ import {
 } from '@/components/frameos/FosAccountManagementParts'
 import { AdminAlert, AdminEmpty, AdminLoading, AdminMetric, AdminSearch, PlatformAdminShell } from '@/components/admin/PlatformAdminShell'
 import { PlatformAdminAccessCodesCard } from '@/components/admin/PlatformAdminAccessCodesCard'
-import { OperationsPanel } from './OperationsPanel'
 import { EnterprisePanel } from './EnterprisePanel'
 import { ChannelPanel } from './ChannelPanel'
 import { AdminPersonalAccountsPanel } from '@/components/admin/AdminPersonalAccountsPanel'
@@ -471,7 +470,7 @@ export function PlatformAdminAccountsClient() {
       )}
     >
       <nav aria-label="账号管理板块" className="admin-sections">
-        {Object.entries({ teams: '管理账号', pricing:'企业定价', personal: '个人用户', channels: '渠道与邀请', finance: '积分调账记录', ledger: '消费对账', issuers: '白名单', codes: '邀请码', redeem: '兑换码', concurrency: '并发设置', operations:'系统维护与更新' }).map(([key, label]) => <button key={key} type="button" aria-pressed={section === key} onClick={e => {
+        {Object.entries({ teams: '管理账号', pricing:'企业定价', personal: '个人用户', channels: '渠道与邀请', finance: '积分调账记录', ledger: '消费对账', issuers: '白名单', codes: '邀请码', redeem: '兑换码', concurrency: '并发设置' }).map(([key, label]) => <button key={key} type="button" aria-pressed={section === key} onClick={e => {
           setSection(key)
           e.currentTarget.parentElement?.scrollIntoView({ block: 'start' })
         }}>{label}</button>)}
@@ -610,7 +609,6 @@ export function PlatformAdminAccountsClient() {
         </div>
       </section>}
 
-      {section==='operations' && <OperationsPanel/>}
       {section==='pricing' && <EnterprisePanel initial={pricingId}/>}
       {section === 'personal' && <AdminPersonalAccountsPanel />}
       {(section === 'channels' || section === 'finance') && <ChannelPanel key={section} finance={section === 'finance'} />}
