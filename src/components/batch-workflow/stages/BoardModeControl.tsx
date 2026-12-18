@@ -1,6 +1,7 @@
 'use client'
 import { useMemo, useState } from 'react'
 import { activeRewrite } from '@/lib/batch-workflow/stage-integrity'
+import { repairCandidates } from '@/lib/batch-workflow/board-repair'
 import { boardSource, fitTime, groupedConflict, modeFor, modes } from '@/lib/batch-workflow/board-source'
 import type { BatchItemDTO, StoryboardMode } from '@/lib/batch-workflow/types'
 
@@ -35,6 +36,9 @@ export function BoardModeControl({
   const [error, setError] = useState(false)
   const src = useMemo(() => boardSource(item), [item])
   const rewrite = activeRewrite(item)
+  const failure = item.stageOutputs.packageFailures?.storyboard
+  const saved = new Set(failure?.segments?.map((s) => s.index))
+  const missing = Array.from({ length: failure?.segmentCount || 0 }, (_, i) => i + 1).filter((n) => !saved.has(n))
   const current = modeFor(item, mode, src)
   const lengths =
     rewrite?.scenes?.map((s) => Math.max(2, s.durationSec || 5)) ??
@@ -64,6 +68,16 @@ export function BoardModeControl({
   const timed = !rewrite && !!src?.beats?.length && src.beats.every((b) => b.explicitTiming)
   return (
     <section className="wf-board-mode" aria-label="分镜编排">
+      {failure?.failure && hasDraft && (
+        <div className="wf-board-warning" role="alert">
+          <strong>上次分镜生成失败，当前显示的是保留的稿件。</strong>
+          <p>
+            {failure.failure} {failure.segmentCount ? `已保存 ${saved.size}/${failure.segmentCount} 段。` : ''}
+            {missing.length ? `未通过第 ${missing.join('、')} 段。` : ''}
+          </p>
+          {repairCandidates(failure) && <p>可在上方「免费修复分镜」中选择「免费重新合并」，无需重新生成。</p>}
+        </div>
+      )}
       <div className="wf-board-mode-row">
         <strong>下次生成</strong>
         <div role="group" aria-label="编排模式">

@@ -4457,7 +4457,7 @@ async function executeStage4LongFormParallelCore(params: {
   if (progress) {
     const planKey = packageContextKey([progress.contextKey,boardSession?.prompt,modelKey,temperature,params.maxShotDuration,params.videoModelKey,params.aspectRatio,params.visualStyle,params.assetSummaryForPrompt,chunks])
     if (resumingSegments && progress.segmentPlanKey!==planKey) throw new PackageResumeError('分镜模型、素材或分段已变化，无法续跑。')
-    if (resumingSegments && progress.segments?.length===chunks.length && params.executionMeta && !params.executionMeta.usage?.calls) {
+    if (resumingSegments && (progress.segments?.length===chunks.length || progress.requests===progress.limit) && params.executionMeta && !params.executionMeta.usage?.calls) {
       params.executionMeta.chargedCostCny ??= 0
     }
     progress.segmentPlanKey = planKey
@@ -4558,7 +4558,7 @@ async function executeStage4LongFormParallelCore(params: {
         if (isNonRetryablePackageError(err)) throw err
         lastError = err
         const msg = err instanceof Error ? err.message : String(err)
-        if (err instanceof StrictBoardError) throw new ApiError('QC_FAILED',{message:err.message})
+        if (err instanceof StrictBoardError) throw new ApiError('QC_FAILED',{message:`第 ${chunk.chunkIndex+1} 段未通过。${err.message}`})
         if (progress) progress.events.push(`第 ${chunk.chunkIndex+1} 段 · 第 ${attempt+1} 次未通过 · ${msg.slice(0,300)}`)
         const isTruncationOrCoverage =
           msg.includes('截断') || msg.includes('未覆盖') || msg.includes('覆盖率过低')
