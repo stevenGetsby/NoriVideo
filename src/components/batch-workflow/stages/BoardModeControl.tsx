@@ -36,7 +36,8 @@ export function BoardModeControl({
   const [error, setError] = useState(false)
   const src = useMemo(() => boardSource(item), [item])
   const rewrite = activeRewrite(item)
-  const failure = item.stageOutputs.packageFailures?.storyboard
+  const failure = item.stageOutputs.packageFailures?.storyboard ??
+    (item.stageStates?.storyboard?.status === 'failed' ? item.stageOutputs.packageReports?.storyboard : undefined)
   const saved = new Set(failure?.segments?.map((s) => s.index))
   const missing = Array.from({ length: failure?.segmentCount || 0 }, (_, i) => i + 1).filter((n) => !saved.has(n))
   const current = modeFor(item, mode, src)
@@ -75,7 +76,7 @@ export function BoardModeControl({
             {failure.failure} {failure.segmentCount ? `已保存 ${saved.size}/${failure.segmentCount} 段。` : ''}
             {missing.length ? `未通过第 ${missing.join('、')} 段。` : ''}
           </p>
-          {repairCandidates(failure) && <p>可在上方「免费修复分镜」中选择「免费重新合并」，无需重新生成。</p>}
+          {repairCandidates(failure, item) && <p>可在上方「免费修复分镜」中选择「免费重新合并」，无需重新生成。</p>}
         </div>
       )}
       <div className="wf-board-mode-row">

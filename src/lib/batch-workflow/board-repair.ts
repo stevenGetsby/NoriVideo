@@ -1,9 +1,12 @@
 import type { PackageAudit } from './package-agent'
-import { parseArtifact } from './skill-artifact'
+import { artifactBody, parseArtifact, uniqueKeys } from './skill-artifact'
+import { boardSource, matchesContinuousSpeech } from './board-source'
+import type { BatchItemDTO } from './types'
+import { activeRewrite } from './stage-integrity'
 
 // Only the first response can match the original chunk prompt. The worker checks
 // its exact input hash again before using it. Never fabricate a saved segment.
-export function repairCandidates(report?: PackageAudit) {
+export function repairCandidates(report?: PackageAudit, item?: BatchItemDTO) {
   if (
     !report?.segmentPlanKey ||
     !report.contextKey ||
@@ -20,7 +23,22 @@ export function repairCandidates(report?: PackageAudit) {
     if (!turn?.inputHash || turn.truncated) return
     try {
       const { value, change } = parseArtifact(turn.text)
-      if (!change || !Array.isArray(value.shots) || !value.shots.length) return
+      if (!Array.isArray(value.shots) || !value.shots.length) return
+      if (!change) {
+        if (
+          !item ||
+          activeRewrite(item) ||
+          value.shots.length !== 1 ||
+          value.tool ||
+          !uniqueKeys(artifactBody(turn.text))
+        )
+          return
+        const source = boardSource(item)
+        if (source?.groupIssue || source?.beats.length !== report.segmentCount) return
+        const cuts = source.beats[i - 1].cuts
+        const shot = value.shots[0]
+        if (!cuts || !matchesContinuousSpeech(shot.videoPrompt, Number(shot.durationSec), cuts)) return
+      }
       candidates.push(turn)
     } catch {
       return

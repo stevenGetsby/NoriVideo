@@ -4,7 +4,8 @@ import {
   type StoryboardArtifact,
   type StoryboardMode,
 } from './types'
-import { shotTimeline } from '../skill-agent/shot-timeline.mjs'
+import { letters, shotTimeline } from '../skill-agent/shot-timeline.mjs'
+import type { Cut } from './grouped-script'
 import { activeRewrite } from './stage-integrity'
 
 // Reparse legacy timed imports for this request only. Never replace the saved draft or its asset identity.
@@ -83,6 +84,37 @@ export function fitTime(seconds: number, allowed: readonly number[]) {
       : best,
   )
 }
+// Only accept a split quote when the original explicitly joins the cuts.
+// Compare every speech window in order so unrelated captions, actions or a
+// repeated line elsewhere cannot supply missing words.
+export function matchesContinuousSpeech(text: string, duration: number, source: Cut[]) {
+  if (!source.some((c) => c.carry) || source[0]?.carry) return false
+  const timeline = shotTimeline(text, duration, source)
+  if (timeline.missing.length || timeline.cuts.length !== source.length) return false
+  let split = false
+  let count = 0
+  for (let i = 0; i < source.length; ) {
+    const start = i
+    const expected = Array.from((source[i].line || '').matchAll(/[“「"]([^”」"\n]+)[”」"]/g), (m) =>
+      letters(m[1]),
+    ).join('')
+    let actual = ''
+    do {
+      const cut = timeline.cuts[i]
+      if (cut.id !== source[i].id || (i > start && (source[i].line || cut.start !== timeline.cuts[i - 1].end)))
+        return false
+      const words = letters(cut.lines.join(''))
+      if (i === start && expected && !words) return false
+      if (i > start && words) split = true
+      actual += words
+      count += cut.lines.length
+      i++
+    } while (source[i]?.carry)
+    if (actual !== expected) return false
+  }
+  return split && count === timeline.entries.filter((q) => q.kind === 'speech').length
+}
+
 export class StrictBoardError extends Error {}
 export function verifyStrictShots(
   raw: unknown,
@@ -96,10 +128,11 @@ export function verifyStrictShots(
     if (cuts) {
       const prompt = String(s?.videoPrompt || '').replace(/[^\p{L}\p{N}]/gu, '')
       let pos = 0
-      for (const cut of cuts) {
+      checkLines: for (const cut of cuts) {
         for (const match of (cut.line || '').matchAll(/[“「"]([^”」"\n]+)[”」"]/g)) {
           const line = match[1].replace(/[^\p{L}\p{N}]/gu, '')
           const at = prompt.indexOf(line, pos)
+          if (at < 0 && matchesContinuousSpeech(String(s?.videoPrompt || ''), durationSec, cuts)) break checkLines
           if (at < 0) throw new StrictBoardError(`第 ${unitIndex} 组小镜 ${cut.id} 的原声未按序保留，请核对。`)
           pos = at + line.length
         }

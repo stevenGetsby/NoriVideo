@@ -83,7 +83,7 @@ export function PackageStageControl({
   const failure = lastFailure?.skillId === skill.id && lastFailure.version === skill.version ? lastFailure : undefined
   const saved = new Set(failure?.segments?.map(s=>s.index))
   const missing = Array.from({length:failure?.segmentCount || 0},(_,i)=>i+1).filter(n=>!saved.has(n))
-  const repair = skill.stage==='storyboard' && !!repairCandidates(failure)
+  const repair = skill.stage==='storyboard' && !!repairCandidates(failure, item)
   const assemble = !!failure?.segmentCount && !!failure.segmentPlanKey && (!missing.length || repair)
   const remaining = limit - (failure?.requests || 0)
   const failureLabel = typeof failure?.failureCostCny === 'number' ? `本次失败记录费用 ¥${failure.failureCostCny.toFixed(4)}。` : ''
@@ -190,7 +190,7 @@ export function PackageStageControl({
                   <strong>上次执行失败{state.status === 'waiting_review' ? ' · 已保留待审成果' : ''}</strong>
                   <p>{failure.failure || state.error}</p>
                   {!!failure.segmentCount && <p>已保存 {saved.size}/{failure.segmentCount} 段分镜。{missing.length ? `待补第 ${missing.join('、')} 段。` : '全部分段已保存。'}</p>}
-                  {repair && <p>将从第 {missing.join('、')} 段原始返回中修复格式并核对全稿。通过后生成新的待审稿，失败保留原稿。</p>}
+                  {repair && <p>将重新解析第 {missing.join('、')} 段原始返回，核对跨镜原声与全稿。通过后生成新的待审稿，失败保留原稿。</p>}
                   {assemble ? <p>{failureLabel}重新合并不调用模型。</p> : <p>{failureLabel}累计已用 {failure.requests} 次请求。{remaining > 0 ? `按下方上限，最多再请求 ${remaining} 次。` : '如需继续，请先调整下方请求上限。'}续跑沿用上次设置，下方资料选择和补充要求只用于重新生成。</p>}
                   {failure !== report && <details><summary>失败任务原始返回（{failure.turns.length}）</summary>
                     {failure.turns.map((t,i)=><details key={i}><summary>{t.action}</summary><pre className="whitespace-pre-wrap break-all">{t.text}</pre></details>)}
