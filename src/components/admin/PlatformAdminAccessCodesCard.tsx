@@ -1,6 +1,7 @@
 'use client'
 
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { confirmAction } from '@/lib/ui/feedback'
 import { IssuerLimits, IssuerLookup, type Candidate } from './IssuerControls'
 import { AdminAlert } from '@/components/admin/PlatformAdminShell'
 import { AdminRedemptionCodesPanel } from '@/components/admin/AdminRedemptionCodesPanel'
@@ -720,7 +721,12 @@ export function PlatformAdminAccessCodesCard({ section }: { section?: string } =
       setError('请先选择匹配的账号。')
       return
     }
-    if(candidate?.existing && !window.confirm(`确认重新开通或更新「${candidate.name}」？此操作会启用固定码，并按总配额重设固定码上限。仅改配额请使用列表中的“调整配额”。`))return
+    if (candidate?.existing && !await confirmAction({
+      title: '更新白名单账号？',
+      message: '此操作会启用固定码，并按总配额重设固定码上限。仅改配额请使用列表中的“调整配额”。',
+      details: [['账号', candidate.name], ['总配额', quotaInput.trim() && Number(quotaInput) ? quotaInput : '不限']],
+      confirmLabel: '确认更新', focusCancel: true,
+    })) return
     setIssuerSaving(true)
     setError('')
     setNotice('')

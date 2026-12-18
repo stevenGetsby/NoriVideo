@@ -1,5 +1,6 @@
 'use client'
 
+import { confirmAction } from '@/lib/ui/feedback'
 import { AppIcon } from '@/components/ui/icons'
 import { CANVAS_AGENT_SELECTION_KEY, type CanvasAgentModelCatalogEntry } from '@/lib/canvas-agent/model-catalog'
 import type { ServiceConfig } from './platform-admin-services'
@@ -27,8 +28,8 @@ export function CanvasAgentSettings({ config, markConfig, query = '' }: {
   const enabled = candidates.filter((item) => config.agentModels?.[item.modelKey]?.canvasAgent === true)
   const defaultKey = config.modelRouting[CANVAS_AGENT_SELECTION_KEY] || ''
 
-  const toggle = (key: string, on: boolean) => {
-    if (!on && enabled.length === 1 && !window.confirm('停用后，所有用户都无法发起喵导对话，已有对话仍可查看。')) return
+  const toggle = async (key: string, on: boolean) => {
+    if (!on && enabled.length === 1 && !await confirmAction({title:'停用最后一个喵导模型？', message:'停用后，所有用户都无法发起喵导对话，已有对话仍可查看。', danger:true, confirmLabel:'确认停用'})) return
     markConfig((current) => {
       const agentModels = { ...current.agentModels, [key]: { ...current.agentModels?.[key], canvasAgent: on } }
       const currentDefault = current.modelRouting[CANVAS_AGENT_SELECTION_KEY]
