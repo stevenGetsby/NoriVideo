@@ -1903,17 +1903,39 @@ html[data-nori-theme="light"] .nori-viewport-popover:not(.nori-force-dark) .ment
 .works-danger-btn { border-color: var(--fos-danger); background: var(--fos-danger); color: var(--fos-on-cta); }
 .works-danger-btn:hover:not(:disabled) { border-color: rgb(var(--nori-t-d13d42)); background: rgb(var(--nori-s-d13d42)); }
 .works-danger-btn:disabled { opacity: .5; }
-.nori-confirm-overlay { z-index: 100300; }
-.nori-confirm { max-width: 420px; background: var(--fos-bg-3); border-radius: 12px; }
-.nori-confirm-body { display: flex; gap: 14px; padding: 20px 20px 18px; }
-.nori-confirm-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 8px; background: var(--fos-fill-mid); color: var(--fos-text-1); }
+dialog.nori-confirm {
+  position:fixed; inset:0; margin:auto; padding:0; box-sizing:border-box;
+  width:min(452px,calc(100vw - 32px)); max-width:100%; max-height:calc(100dvh - 40px);
+  border:1px solid var(--workspace-border); border-radius:18px; overflow:hidden;
+  background:var(--workspace-surface); color:var(--workspace-text); box-shadow:0 20px 72px #0003;
+  font-family:inherit; text-align:start;
+}
+dialog.nori-confirm[open] {display:flex;flex-direction:column}
+dialog.nori-confirm::backdrop {background:var(--studio-dim);backdrop-filter:blur(5px)}
+.nori-confirm-body {display:grid;grid-template-columns:36px minmax(0,1fr);gap:18px 12px;padding:24px;overflow:auto;overscroll-behavior:contain}
+.nori-confirm-icon { display:inline-grid;place-items:center;width:36px;height:36px;border-radius:11px;background:var(--workspace-selected);color:var(--workspace-accent) }
+.nori-confirm-body :is(dl,label) {grid-column:1/-1;min-width:0}
+.nori-confirm-body dl {display:grid;gap:10px;margin:0;border-radius:12px;background:var(--workspace-control);padding:14px 16px;font-size:13px}
+.nori-confirm-body dl div {display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px}
+.nori-confirm-body dt {color:var(--workspace-muted)}
+.nori-confirm-body dd {margin:0;text-align:end;overflow-wrap:anywhere;font-weight:550;font-variant-numeric:tabular-nums}
+.nori-confirm-body label {display:grid;gap:6px;font-size:13px;color:var(--workspace-muted)}
+.nori-confirm-body input.fos-input {width:100%;min-width:0;height:40px;padding:0 12px;background:var(--workspace-control);color:var(--workspace-text);border:1px solid var(--workspace-border);border-radius:10px}
 .nori-confirm-icon.is-danger { background: var(--fos-danger-soft); color: var(--fos-danger-text); }
 .nori-confirm-icon svg { width: 18px; height: 18px; }
-.nori-confirm-copy { display: grid; gap: 6px; min-width: 0; padding-top: 5px; }
-.nori-confirm-copy p { color: var(--fos-text-2); font-size: 13px; line-height: 20px; white-space: pre-line; overflow-wrap: anywhere; }
-.nori-confirm-copy .fos-dialog-title + p { color: var(--fos-text-3); }
-.nori-confirm .fos-dialog-foot { padding: 12px 20px; }
-.nori-confirm .fos-dialog-foot .fos-btn { min-width: 72px; }
+.nori-confirm-copy {display:grid;gap:7px;min-width:0;align-content:center;overflow-wrap:anywhere}
+dialog.nori-confirm .fos-dialog-title {font-size:18px;line-height:1.4;color:var(--workspace-text);font-weight:650;margin:0}
+.nori-confirm-copy p {color:var(--workspace-text);font-size:14px;line-height:1.65;white-space:pre-line;overflow-wrap:anywhere;margin:0}
+.nori-confirm-copy .fos-dialog-title + p {color:var(--workspace-muted)}
+dialog.nori-confirm .fos-dialog-foot {display:flex;flex-wrap:wrap;gap:10px;padding:16px 24px;border-color:var(--workspace-border);max-height:45dvh;overflow:auto}
+dialog.nori-confirm .fos-dialog-foot .fos-btn {min-width:88px;max-width:100%;padding:8px 16px;min-height:38px;height:auto;white-space:normal;overflow-wrap:anywhere;border-radius:10px;line-height:1.4;font-size:14px;cursor:pointer}
+dialog.nori-confirm .fos-dialog-foot .fos-btn-ghost {color:var(--workspace-text);background:var(--workspace-control);border:1px solid var(--workspace-border)}
+html[data-nori-theme] dialog.nori-confirm .fos-dialog-foot .fos-btn-primary {background:var(--studio-action);border:1px solid transparent;color:white}
+dialog.nori-confirm .fos-dialog-foot button:hover {filter:brightness(1.1)}
+html[data-nori-theme='light'] dialog.nori-confirm .fos-dialog-foot button:hover {filter:brightness(.95)}
+dialog.nori-confirm :is(input,button):focus-visible {outline:2px solid var(--workspace-accent);outline-offset:2px}
+@media(max-width:480px){.nori-confirm-body{padding:18px;gap:14px 10px}dialog.nori-confirm .fos-dialog-foot{padding:14px 18px}}
+
 .works-confirm-copy { display: flex; align-items: flex-start; gap: 12px; color: var(--fos-text-2); }
 .works-confirm-copy svg { flex: none; color: rgb(var(--nori-t-f87171)); }
 .works-confirm-copy p { margin: 0; font-size: 13px; line-height: 1.7; }

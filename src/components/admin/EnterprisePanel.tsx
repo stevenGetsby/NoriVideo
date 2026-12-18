@@ -1,4 +1,5 @@
 'use client'
+import { confirmAction } from '@/lib/ui/feedback'
 import { apiFetch } from '@/lib/api-fetch'
 import { Fragment, useEffect, useState, useRef } from 'react'
 import {
@@ -218,10 +219,16 @@ function Pricing({
     }
   }, [current, tab])
   const inherit = team && !!source
-  function agreement(model?: string) {
+  async function agreement(model?: string) {
     if (
       missing.length ||
-      !window.confirm('将预览金额锁定为固定协议价？锁定后不再跟随成本或默认方式变化。只需按成本计费请取消。')
+      !(await confirmAction({
+        title: '锁定固定协议价？',
+        message: '锁定后，价格不再跟随采购成本或默认计费方式变化。如果只需按成本计费，请取消。',
+        details: [['适用范围', model ? d.rates.find((r) => r.model === model)?.label || model : '全部规格']],
+        confirmLabel: '锁定协议价',
+        focusCancel: true,
+      }))
     )
       return
     const next = { ...(inherit ? local : plan.overrides) }
@@ -242,18 +249,46 @@ function Pricing({
   async function save(disabled = false) {
     if (saving.current) return
     const who = editing ? name : selected.map((a) => a.name).join('、')
-    if (
-      !window.confirm(
-        `${disabled ? '停用模板' : editing ? '保存模板' : '发布价格'}「${who}」？\n${editing ? '已应用的客户价格保持不变。' : `将覆盖 ${selected.length} 个客户的原方案和例外，仅用于新任务。`}`,
-      )
-    )
-      return
-    if (!disabled && risk.length && !window.confirm(`有 ${risk.length} 项低于成本或成本未知。确认承担风险并继续？`))
-      return
     saving.current = true
-    lock(true)
-    report('')
     try {
+      const action = disabled ? '停用模板' : editing ? '保存模板' : '发布价格'
+      if (
+        !(await confirmAction({
+          title: action,
+          message: editing
+            ? '已应用此模板的客户价格保持不变。'
+            : '将覆盖所选客户的原方案和例外。新价格仅用于新任务，已提交任务仍按原价结算。',
+          details: editing
+            ? [['模板名称', who]]
+            : [
+                ['管理账号', who],
+                ['默认计费', ruleText(plan.base)],
+                [
+                  '影响范围',
+                  `${selected.length} 个客户 · ${selected.reduce((sum, a) => sum + a.members, 0)} 个子账号`,
+                ],
+                ['规格例外', `${exceptions} 项，其中固定价 ${fixedCount} 项`],
+              ],
+          confirmLabel: disabled ? '确认停用' : editing ? '保存模板' : '确认发布',
+          focusCancel: true,
+        }))
+      )
+        return
+      if (
+        !disabled &&
+        risk.length &&
+        !(await confirmAction({
+          title: '请核对价格风险',
+          message: `有 ${risk.length} 个规格低于成本或缺少成本报价。继续操作表示你已确认并接受相关风险。`,
+          details: [[editing ? '模板名称' : '管理账号', who]],
+          danger: true,
+          cancelLabel: '返回核对',
+          confirmLabel: editing ? '仍要保存' : '仍要发布',
+        }))
+      )
+        return
+      lock(true)
+      report('')
       await request(endpoint, {
         targets: editing ? [] : selected.map(({ id, version }) => ({ id, version })),
         catalog: d.catalog,
@@ -494,8 +529,15 @@ function Pricing({
               {!inherit && (
                 <button
                   className="fos-btn"
-                  onClick={() => {
-                    if (window.confirm('清除全部例外和固定价，恢复跟随默认计费？发布前不影响线上。')) {
+                  onClick={async () => {
+                    if (
+                      await confirmAction({
+                        title: '清除全部例外和固定价？',
+                        message: '清除后所有规格将跟随默认计费方式。发布前不影响线上价格。',
+                        danger: true,
+                        confirmLabel: '清除例外',
+                      })
+                    ) {
                       update({ ...plan, overrides: {} })
                       override({})
                     }

@@ -32,7 +32,7 @@ import { apiFetch } from '@/lib/api-fetch'
 import { readApiErrorMessage } from '@/lib/api/read-error-message'
 import { stageConflict } from '@/lib/batch-workflow/stage-integrity'
 import { stage3Reminder } from '@/lib/batch-workflow/rewrite-revision'
-import { confirmAction } from '@/lib/ui/feedback'
+import { confirmAction, promptText } from '@/lib/ui/feedback'
 import { toCanvasDisplayImageUrl, toVideoPosterUrl } from '@/lib/media/image-url'
 import { notifyProjectChanged } from '@/lib/projects/change-client'
 import { projectBatchWorkflowHref, projectCanvasHref, projectLinkProps } from '@/lib/projects/navigation'
@@ -2988,7 +2988,7 @@ export function BatchWorkflowClient({
   const handleRenameProject = useCallback(async () => {
     if (!projectId || renamingProject) return
     setOpenWorkMenu(false)
-    const nextName = window.prompt('请输入新的作品名称', projectName || activeRun?.title || '')?.trim()
+    const nextName = await promptText({title:'重命名作品',message:'请输入新的作品名称。',label:'作品名称',initial:projectName || activeRun?.title || '',confirmLabel:'保存名称'})
     if (!nextName || nextName === projectName) return
     setRenamingProject(true)
     try {
@@ -6438,7 +6438,7 @@ export function BatchWorkflowClient({
         </ViewportDialogLayer>
       ) : null}
 
-      {/* Adopt Builtin Trial -> Team Derived Skill Name Modal (replaces native window.prompt) */}
+      {/* Adopt Builtin Trial -> Team Derived Skill Name Modal */}
       {adoptDerivedModal ? (
         <ViewportDialogLayer>
           <div
