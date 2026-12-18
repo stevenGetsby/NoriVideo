@@ -56,6 +56,8 @@ describe('theme color tokenization', () => {
     expect(transformCss(':root { --glass-text-primary: rgb(var(--nori-s-f0f0f6)); }')).toContain('--glass-text-primary: rgb(var(--nori-t-f0f0f6))')
   })
   it('does not turn forced-dark descendants light', () => {
-    expect(generatedCss(new Map([['t-ffffff', { dark: 'ffffff', light: '161827' }]]))).toContain(':not(.nori-force-dark)')
+    const css = generatedCss(new Map([['t-ffffff', { dark: 'ffffff', light: '161827' }]]))
+    expect(css).toContain(':root, .nori-force-dark, html[data-nori-theme="light"] .nori-force-dark')
+    expect(css).not.toContain(':not(.nori-force-dark)')
   })
 })

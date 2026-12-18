@@ -33,13 +33,12 @@ import { workflowErrorText } from './workflow-error-text'
 import { resolveModelSelection } from '@/lib/api-config'
 import { selectSkillSource, stageSource } from './skill-source'
 import { stagedChecks } from './rewrite-gates'
-import { cleanDialogueTags, outlineWarnings } from './rewrite-continuity'
+import { cleanDialogueTags, continuityWarnings, outlineWarnings } from './rewrite-continuity'
 import { archiveRewrite, revisionPlan, type RevisionResult } from './rewrite-revision'
 import { compareDialogue, continuityPlan, parseReview, reviewKey, reviewPrompt, sourceText, type RewriteReview } from './rewrite-review'
 import { boardHistory, boardKey, boardWarnings, dialogueWarnings, checkBoardRequest, checkRule, directionRules, fixRule, patchedShots, planRule, readChecks, readDirections, readFixes, type BoardReview } from './board-direction'
 import { activeRewrite, assetIdentities, resolveReuse, scriptIdentity } from './stage-integrity'
 import { runSteps } from './skill-steps'
-import { continuityWarnings } from './rewrite-continuity'
 import { stageEngine, requiredReferences } from './stage-engine'
 import { keepReviewedOutput, restoreReviewedOutput } from './package-attempt'
 import { outlineText, parseArtifact } from './skill-artifact'
@@ -7970,7 +7969,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
         currentStage: params.stage,
         errorMessage: null,
         executionKey,
-        ...(executionEngine === 'package_agent' && !reviewOnly ? keepReviewedOutput(item,params.stage,executionKey) : {}),
+        ...(executionEngine === 'package_agent' ? keepReviewedOutput(item,params.stage,executionKey) : {}),
         stageStates: {
           ...item.stageStates,
           [params.stage]: {
@@ -8162,11 +8161,16 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
         const current=mapBatchItemRow(latest), state=current.stageStates.storyboard
         if (!matchesStageExecutionKey(current,'storyboard',executionKey) || state.status!=='running') {skipped=true;return null}
         const valid=!state.stale && boardKey(current)===review.key && asRecord(boardInput).key===review.key
+        const stageOutputs = valid ? {...current.stageOutputs,boardReviewHistory:boardHistory(current.stageOutputs),boardReview:review} : {...current.stageOutputs}
+        if (stageOutputs.packageFallback?.storyboard) {
+          stageOutputs.packageFallback = { ...stageOutputs.packageFallback }
+          delete stageOutputs.packageFallback.storyboard
+        }
         return {
           ...(WORKFLOW_STAGES.some(s=>s!=='storyboard' && current.stageStates[s].status==='running') ? {} : {status:'waiting_review' as const,currentStage:'storyboard' as const}),
           ...(current.executionKey===executionKey ? {executionKey:null} : {}),
           stageStates:{...current.stageStates,storyboard:{...state,status:'waiting_review' as const,executionKey:null,finishedAt:new Date().toISOString(),durationMs:Date.now()-startedAtMs,...buildStageCostPatch(state,executionMeta)}},
-          stageOutputs:valid ? {...current.stageOutputs,boardReviewHistory:boardHistory(current.stageOutputs),boardReview:review} : current.stageOutputs,
+          stageOutputs,
         }
       },{workspaceOwnerId:params.workspaceOwnerId})
       return {item:mapBatchItemRow(row),run:(await recomputeBatchRunSummary(run.id))||run,stage:params.stage,outcome:skipped?'skipped':'waiting_review'}
@@ -8197,7 +8201,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
           if (systemPrompt.length + userPrompt.length > 400000) throw Error('全稿与资料超出上下文上限，本次请求未发送。')
           if (revise && ++revision.calls > Math.min(2,session.audit.limit)) throw Error('修订请求达到上限。')
           const response = await callWorkflowLlmJson({ workspaceOwnerId: params.workspaceOwnerId, actorId: params.actorId, projectId: run.projectId,
-            action: `batch-workflow.script_rewrite.${action}`, modelKey: priority.requestedModelKey, temperature: 0.2, packageTextOnly: true,
+            action: `batch-workflow.script_rewrite.${action}`, modelKey: priority.requestedModelKey, explicitModel: priority.explicitRequested, temperature: 0.2, packageTextOnly: true,
             enableSkillTools: false, systemPrompt, userPrompt, maxTokens: 16000 })
           result.modelKey = executionMeta.modelKey = response.modelKey
           if (response.usage) executionMeta.usage = addUsage(executionMeta.usage, response.usage)
@@ -8244,17 +8248,22 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
         const stillCurrent = current.stageOutputs.script_rewrite && reviewKey(sourceText(current),current.stageOutputs.script_rewrite) === reviewInput &&
           (!revise || current.stageOutputs.rewriteReview?.createdAt === revision.review)
         const otherRunning = WORKFLOW_STAGES.some(s => s !== params.stage && current.stageStates[s].status === 'running')
+        const stageOutputs = !stillCurrent ? { ...current.stageOutputs } : { ...current.stageOutputs,
+          ...(current.stageOutputs.rewriteRevision || (!revise && current.stageOutputs.rewriteReview)
+            ? { rewriteHistory: archiveRewrite(current,revise ? '修订' : '复核') } : {}),
+          ...(revise ? { rewriteRevision: { ...revision, ...((executionMeta.chargedCostCny != null) ? { costCny: executionMeta.chargedCostCny } : {}) } }
+            : { rewriteReview: report, rewriteRevision: undefined }) }
+        if (stageOutputs.packageFallback?.[params.stage]) {
+          stageOutputs.packageFallback = { ...stageOutputs.packageFallback }
+          delete stageOutputs.packageFallback[params.stage]
+        }
         return {
           ...(otherRunning ? {} : { status: 'waiting_review' as const, currentStage: params.stage }),
           ...(current.executionKey === executionKey ? { executionKey: null } : {}),
           stageStates: { ...current.stageStates, script_rewrite: { ...state, status: 'waiting_review' as const, executionKey: null,
             finishedAt: new Date().toISOString(), durationMs: Math.max(1, Date.now() - startedAtMs), ...buildStageCostPatch(state, executionMeta),
             ...(result.modelKey ? { modelKey: result.modelKey } : {}) } },
-          stageOutputs: !stillCurrent ? current.stageOutputs : { ...current.stageOutputs,
-            ...(current.stageOutputs.rewriteRevision || (!revise && current.stageOutputs.rewriteReview)
-              ? { rewriteHistory: archiveRewrite(current,revise ? '修订' : '复核') } : {}),
-            ...(revise ? { rewriteRevision: { ...revision, ...((executionMeta.chargedCostCny != null) ? { costCny: executionMeta.chargedCostCny } : {}) } }
-              : { rewriteReview: report, rewriteRevision: undefined }) },
+          stageOutputs,
         }
       }, { workspaceOwnerId: params.workspaceOwnerId })
       return { item: mapBatchItemRow(row), run: (await recomputeBatchRunSummary(run.id)) || run, stage: params.stage, outcome: skipped ? 'skipped' : 'waiting_review' }
@@ -8504,7 +8513,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
           violations: [{ rule: 'structure' as const, path: 'product', message }] }
       : normalizeWorkflowQcReport(rawQc) || (isQcFailed ? normalizeWorkflowQcReport(executionMeta.qcReport) : null)
     const pausedReport = currentPackageSession(skill)?.audit
-    if (pausedReport?.steps) recordPackageErrorUsage(executionMeta,error)
+    if (pausedReport) recordPackageErrorUsage(executionMeta, error)
     if (pausedReport?.question) {
       const paused = await updateBatchItemWithRetry(item.id, (latest) => {
         const current = mapBatchItemRow(latest)

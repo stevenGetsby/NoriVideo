@@ -19,6 +19,15 @@ const prismaMock = vi.hoisted(() => ({
 const serviceMock = vi.hoisted(() => ({ resolveWorkflowSkill: vi.fn() }))
 const llmMock = vi.hoisted(() => ({ runModelGatewayTextCompletion: vi.fn() }))
 const submitMock = vi.hoisted(() => ({ submitTask: vi.fn() }))
+const modelSelectionMock = vi.hoisted(() => ({
+  resolveModelKeyForViewer: vi.fn(
+    (_c: unknown, key: string): { allowed: true; modelKey: string; runtimeModelKey: string } | { allowed: false; reason: string } => ({
+      allowed: true,
+      modelKey: key,
+      runtimeModelKey: key,
+    }),
+  ),
+}))
 
 vi.mock('@/lib/prisma', () => ({ prisma: prismaMock }))
 vi.mock('@/lib/batch-workflow/service', async (importOriginal) => {
@@ -53,7 +62,7 @@ vi.mock('@/lib/storage', () => ({
 }))
 vi.mock('@/lib/platform-services/config', () => ({ getPlatformServiceConfigResponse: () => ({ models: [], defaults: {} }) }))
 vi.mock('@/lib/platform-services/model-selection', () => ({
-  resolveModelKeyForViewer: (_c: unknown, key: string) => ({ allowed: true, modelKey: key, runtimeModelKey: key }),
+  resolveModelKeyForViewer: (...args: [unknown, string]) => modelSelectionMock.resolveModelKeyForViewer(...args),
   listSelectableModelsForViewer: () => [{ modelKey: 'fallback', runtimeModelKey: 'fallback' }],
 }))
 vi.mock('@/lib/api-config', () => ({ resolveModelSelection: vi.fn(async (_u: string, key: string) => ({ modelKey: key })) }))
@@ -64,6 +73,8 @@ vi.mock('@/lib/model-capabilities/lookup', () => ({
 }))
 
 import { runBatchItemStage } from '@/lib/batch-workflow/executor'
+import { reviewKey, sourceText } from '@/lib/batch-workflow/rewrite-review'
+import { mapBatchItemRow } from '@/lib/batch-workflow/service'
 import {
   PackagePauseError,
   PackageQuotaExceededError,
@@ -193,6 +204,11 @@ beforeEach(() => {
   vi.clearAllMocks()
   process.env.WORKFLOW_PACKAGE_AGENT_ACTOR = 'actor-1'
   process.env.WORKFLOW_PACKAGE_AGENT_IDS = 'skill-pkg-1'
+  modelSelectionMock.resolveModelKeyForViewer.mockImplementation((_c: unknown, key: string) => ({
+    allowed: true,
+    modelKey: key,
+    runtimeModelKey: key,
+  }))
   db.billingCalls = 0
   db.perCallCostCny = 0.03
   db.items = [makeItemRow()]
@@ -887,5 +903,201 @@ describe('Medium 4 & Low 5D: runtime.mjs args:null, missing required refs, and a
       },
     )
     expect(mismatchRes.issues.some((i: string) => i.includes('对白与确认稿不一致'))).toBe(true)
+  })
+
+  it('records billed cost when S4 direction_plan pauses or fails without steps', async () => {
+    const skill = makePackageSkill('storyboard')
+    serviceMock.resolveWorkflowSkill.mockResolvedValue(skill)
+    db.items = [
+      makeItemRow({
+        currentStage: 'storyboard',
+        status: 'running',
+        stageStates: Object.fromEntries(
+          WORKFLOW_STAGES.map((stage) => [
+            stage,
+            stage === 'storyboard'
+              ? { status: 'running', executionKey: 'exec-1', skillSlug: 'pkg-skill', startedAt: new Date().toISOString() }
+              : { status: 'pending', skillSlug: '' },
+          ]),
+        ),
+      }),
+    ]
+    llmMock.runModelGatewayTextCompletion.mockResolvedValueOnce({
+      content: JSON.stringify({
+        tool: 'ask_user',
+        args: { question: '确认整体节奏基调？', options: ['快节奏', '慢节奏'] },
+      }),
+      usage: { prompt_tokens: 400, completion_tokens: 120 },
+    })
+
+    const res = await runBatchItemStage({
+      workspaceOwnerId: 'ws-1',
+      actorId: 'actor-1',
+      batchRunId: 'run-1',
+      itemId: 'item-0',
+      stage: 'storyboard',
+      taskId: 'task-worker-1',
+      executionKey: 'exec-1',
+      stageParamsOverride: {
+        packageAgentV2: {
+          id: skill.id,
+          version: skill.version,
+          limit: 6,
+          paths: ['references/guide.md'],
+          planBoard: true,
+          instruction: '',
+        },
+      } as never,
+    })
+
+    expect(res.outcome).toBe('waiting_review')
+    expect(res.item.stageStates.storyboard.costCnyTotal).toBeCloseTo(0.03, 6)
+  })
+
+  it('preserves waiting_review when reviewSavedRewrite fails at submit or before worker inner try/catch, and cleans packageFallback on success', async () => {
+    const skill = makePackageSkill('script_rewrite')
+    serviceMock.resolveWorkflowSkill.mockResolvedValue(skill)
+    const savedRewrite = {
+      title: '纯剧情短剧',
+      scenes: [{ sceneIndex: 1, location: '咖啡馆', durationSec: 15, dialogue: '林月：我们离婚吧。', action: '放下文件袋' }],
+      fullScriptText: '第1场 咖啡馆\n林月：我们离婚吧。',
+    }
+    const baseItem = () =>
+      makeItemRow({
+        currentStage: 'script_rewrite',
+        status: 'waiting_review',
+        executionKey: null,
+        stageStates: Object.fromEntries(
+          WORKFLOW_STAGES.map((stage) => [
+            stage,
+            stage === 'script_rewrite'
+              ? {
+                  status: 'waiting_review',
+                  executionEngine: 'package_agent',
+                  skillSlug: 'pkg-skill',
+                  skillId: skill.id,
+                  skillVersion: skill.version,
+                  startedAt: new Date().toISOString(),
+                  finishedAt: new Date().toISOString(),
+                }
+              : { status: 'pending', skillSlug: '' },
+          ]),
+        ),
+        stageOutputs: {
+          ...makeItemRow().stageOutputs,
+          script_rewrite: savedRewrite,
+          packageReports: {
+            script_rewrite: {
+              skillId: skill.id,
+              version: skill.version,
+              preloaded: ['references/guide.md'],
+              reads: [],
+              turns: [],
+              requests: 1,
+              limit: 8,
+              events: [],
+              issues: [],
+            },
+          },
+        },
+      })
+
+    // 1) submitTask failure must restore waiting_review instead of corrupting stage to failed
+    db.items = [baseItem()]
+    const mappedBase = mapBatchItemRow(db.items[0] as any)
+    const key = reviewKey(sourceText(mappedBase), mappedBase.stageOutputs.script_rewrite!)
+    submitMock.submitTask.mockRejectedValueOnce(new Error('queue down'))
+    const submitFail = await runBatchItemStage({
+      workspaceOwnerId: 'ws-1',
+      actorId: 'actor-1',
+      batchRunId: 'run-1',
+      itemId: 'item-0',
+      stage: 'script_rewrite',
+      stageParamsOverride: {
+        packageAgentV2: { id: skill.id, version: skill.version, limit: 2, paths: ['references/guide.md'], instruction: '' },
+        reviewSavedRewrite: key,
+      } as never,
+    })
+    expect(submitFail.item.status).toBe('waiting_review')
+    expect(submitFail.item.stageStates.script_rewrite.status).toBe('waiting_review')
+    expect(submitFail.item.stageOutputs.packageFallback?.script_rewrite).toBeUndefined()
+
+    // 2) worker pre-try failure (stale review version) must also restore waiting_review
+    db.items = [baseItem()]
+    submitMock.submitTask.mockResolvedValueOnce({ taskId: 'task-review-1' })
+    const queued = await runBatchItemStage({
+      workspaceOwnerId: 'ws-1',
+      actorId: 'actor-1',
+      batchRunId: 'run-1',
+      itemId: 'item-0',
+      stage: 'script_rewrite',
+      stageParamsOverride: {
+        packageAgentV2: { id: skill.id, version: skill.version, limit: 2, paths: ['references/guide.md'], instruction: '' },
+        reviewSavedRewrite: key,
+      } as never,
+    })
+    const execKey = queued.item.stageStates.script_rewrite.executionKey!
+    expect(queued.item.stageOutputs.packageFallback?.script_rewrite?.executionKey).toBe(execKey)
+
+    const workerFail = await runBatchItemStage({
+      workspaceOwnerId: 'ws-1',
+      actorId: 'actor-1',
+      batchRunId: 'run-1',
+      itemId: 'item-0',
+      stage: 'script_rewrite',
+      taskId: 'task-review-1',
+      executionKey: execKey,
+      stageParamsOverride: {
+        packageAgentV2: { id: skill.id, version: skill.version, limit: 2, paths: ['references/guide.md'], instruction: '' },
+        reviewSavedRewrite: 'stale-key',
+      } as never,
+    })
+    expect(workerFail.item.status).toBe('waiting_review')
+    expect(workerFail.item.stageStates.script_rewrite.status).toBe('waiting_review')
+    expect(workerFail.item.stageOutputs.packageFallback?.script_rewrite).toBeUndefined()
+
+    // 3) successful reviewSavedRewrite falls back from unavailable skill-preferred model and cleans up packageFallback
+    db.items = [baseItem()]
+    submitMock.submitTask.mockResolvedValueOnce({ taskId: 'task-review-2' })
+    const queuedOk = await runBatchItemStage({
+      workspaceOwnerId: 'ws-1',
+      actorId: 'actor-1',
+      batchRunId: 'run-1',
+      itemId: 'item-0',
+      stage: 'script_rewrite',
+      stageParamsOverride: {
+        packageAgentV2: { id: skill.id, version: skill.version, limit: 2, paths: ['references/guide.md'], instruction: '' },
+        reviewSavedRewrite: key,
+      } as never,
+    })
+    const okExecKey = queuedOk.item.stageStates.script_rewrite.executionKey!
+    modelSelectionMock.resolveModelKeyForViewer.mockImplementation((_c: unknown, modelKey: string) =>
+      modelKey !== 'fallback'
+        ? { allowed: false, reason: 'MODEL_UNAVAILABLE' }
+        : { allowed: true, modelKey, runtimeModelKey: modelKey },
+    )
+    llmMock.runModelGatewayTextCompletion.mockResolvedValueOnce({
+      content: JSON.stringify({ checks: [], edits: [], summary: '复核完成' }),
+      usage: { promptTokens: 200, completionTokens: 80 },
+    })
+
+    const workerOk = await runBatchItemStage({
+      workspaceOwnerId: 'ws-1',
+      actorId: 'actor-1',
+      batchRunId: 'run-1',
+      itemId: 'item-0',
+      stage: 'script_rewrite',
+      taskId: 'task-review-2',
+      executionKey: okExecKey,
+      stageParamsOverride: {
+        packageAgentV2: { id: skill.id, version: skill.version, limit: 2, paths: ['references/guide.md'], instruction: '' },
+        reviewSavedRewrite: key,
+      } as never,
+    })
+    expect(workerOk.attemptError).toBeUndefined()
+    expect(workerOk.outcome).toBe('waiting_review')
+    expect(workerOk.item.stageStates.script_rewrite.status).toBe('waiting_review')
+    expect(workerOk.item.stageOutputs.rewriteReview?.modelKey).toBe('fallback')
+    expect(workerOk.item.stageOutputs.packageFallback?.script_rewrite).toBeUndefined()
   })
 })

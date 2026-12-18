@@ -43,7 +43,7 @@ export function enterpriseCatalog() {
       const input = { model, apiType, selections: selection, requireTokenPricing: token } as const
       const base = resolveBuiltinPricing(input)
       if (base.status !== 'resolved' || base.amount <= 0) continue
-      const key = rateKey(model, base.entry, selection)
+      const key = rateKey(model, base.entry, selection, token)
       const unit =
         apiType === 'image'
           ? '张'

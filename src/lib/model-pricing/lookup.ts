@@ -380,7 +380,7 @@ export function resolveBuiltinPricing(input:LookupInput):PricingResolution {
   const request=model!==key&&!input.pricingSnapshot?{...input,model}:input
   const base=resolveBasePricing(request)
   if(base.status!=='resolved')return base
-  const amount=assignedPrice(plan,model,base.entry,input.selections||{},base.amount,()=>enterpriseProcurement(request))
+  const amount=assignedPrice(plan,model,base.entry,input.selections||{},base.amount,()=>enterpriseProcurement(request),input.requireTokenPricing)
   return {...base,amount}
 }
 function resolveBasePricing(input:LookupInput):PricingResolution {

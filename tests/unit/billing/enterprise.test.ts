@@ -147,4 +147,30 @@ describe('enterprise pricing', () => {
     expect((await customerPrice('legacy_member'))?.id).toBe('v2')
     expect(mocks.audit.mock.calls.at(-1)?.[0].where.targetId).toBe('legacy_team')
   })
+  it('separates containsVideoInput keys when requireTokenPricing is true even if static tiers only declare resolution', () => {
+    const seedanceFast = {
+      provider: 'bytestream',
+      modelId: 'doubao-seedance-2-0-fast',
+      apiType: 'video' as const,
+      pricing: {
+        mode: 'capability' as const,
+        tiers: [{ when: { resolution: '720p' }, amount: 30 }],
+      },
+    }
+    const withVideoKey = rateKey('bytestream::doubao-seedance-2-0-fast', seedanceFast, { resolution: '720p', containsVideoInput: true }, true)
+    const noVideoKey = rateKey('bytestream::doubao-seedance-2-0-fast', seedanceFast, { resolution: '720p', containsVideoInput: false }, true)
+    expect(withVideoKey).not.toBe(noVideoKey)
+    const plan = {
+      base: { mode: 'retail' as const },
+      overrides: {
+        [withVideoKey]: { mode: 'fixed' as const, value: 18 },
+        [noVideoKey]: { mode: 'fixed' as const, value: 24 },
+      },
+    }
+    expect(assignedPrice(plan, 'bytestream::doubao-seedance-2-0-fast', seedanceFast, { resolution: '720p', containsVideoInput: true }, 30, () => 10, true)).toBe(18)
+    expect(assignedPrice(plan, 'bytestream::doubao-seedance-2-0-fast', seedanceFast, { resolution: '720p', containsVideoInput: false }, 30, () => 10, true)).toBe(24)
+    expect(rateKey('bytestream::doubao-seedance-2-0-fast', seedanceFast, { resolution: '720p', containsVideoInput: true })).toBe(
+      rateKey('bytestream::doubao-seedance-2-0-fast', seedanceFast, { resolution: '720p', containsVideoInput: false }),
+    )
+  })
 })
