@@ -235,6 +235,11 @@ export const PATCH = apiHandler(async (
       }
     }
   }
+  const boardMode = isPlainObject(body.stageParams) && isPlainObject(body.stageParams.storyboard)
+    ? body.stageParams.storyboard.boardMode : undefined
+  if (boardMode !== undefined && boardMode !== 'strict' && boardMode !== 'director' && boardMode !== 'free') {
+    throw new ApiError('INVALID_PARAMS', { message: '无效的分镜编排模式。' })
+  }
   if (
     isPlainObject(body.stageParams)
     && isPlainObject(body.stageParams.storyboard)

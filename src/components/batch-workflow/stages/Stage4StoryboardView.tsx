@@ -1,5 +1,7 @@
 'use client'
 
+import { BoardModeControl } from './BoardModeControl'
+import { boardFindings } from '@/lib/batch-workflow/board-source'
 import { boardKey, boardWarnings, dialogueWarnings, patchedShots, readyEdits } from '@/lib/batch-workflow/board-direction'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppIcon, Maximize2 } from '@/components/ui/icons'
@@ -81,7 +83,7 @@ export interface Stage4StoryboardViewProps {
   onUpdateModelConfig: (patch: Partial<WorkflowModelConfig>) => Promise<void>
   onUpdateStageParams?: (patch: Partial<StoryboardStageParams>) => Promise<void>
   onSaveDraft: (edited: StoryboardArtifact) => Promise<void>
-  onApproveAndNext: (edited: StoryboardArtifact) => Promise<void>
+  onApproveAndNext: (edited: StoryboardArtifact) => Promise<void | boolean>
   onRegisterGetDraft?: (getter: (() => StoryboardArtifact | null) | null) => void
   onDirtyChange?: (dirty: boolean) => void
   onQuoteSnippet?: (snippet: { label: string; text: string }) => void
@@ -793,7 +795,11 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
   const handleApprove = async () => {
     if (!draft) return
     const version = draftVersionRef.current
-    const res = await trySave(onApproveAndNext, normalizeForSave(draft))
+    let cancelled = false
+    const res = await trySave(async (value: StoryboardArtifact) => {
+      cancelled = (await onApproveAndNext(value)) === false
+    }, normalizeForSave(draft))
+    if (cancelled) return
     if (res.ok) {
       commitDirtySuccess(version)
       setSaveError(null)
@@ -832,7 +838,7 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
   }, [commitDirtySuccess, currentStageParams, dirty, draft, normalizeForSave, onFlushBeforeRun, onNotify, onRunStage, onSaveDraft])
 
   const check = item.stageOutputs.boardReview
-  const diagnostics = useMemo(()=>draft ? [...dialogueWarnings(draft.shots,item),...boardWarnings(draft.shots)] : [],[draft,item])
+  const diagnostics = useMemo(()=>draft ? [...boardFindings(item,draft.shots),...dialogueWarnings(draft.shots,item),...boardWarnings(draft.shots)] : [],[draft,item])
   const currentReview = draft && check && !isTrialView && check.key===boardKey(item,draft.shots) ? check : null
   return (
     <div className="wf-stage-root" data-stage="storyboard">
@@ -1175,8 +1181,11 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
         )
       })()}
 
+      {!isTrialView && <BoardModeControl item={item} mode={stageParams?.boardMode} min={durationBounds.min} max={durationBounds.max}
+        options={videoCapabilities.durationOptions} disabled={running||saving} reviewed={!!currentReview} hasDraft={!!draft} issues={diagnostics.length}
+        save={onUpdateStageParams ? boardMode=>onUpdateStageParams({boardMode}) : undefined}/>}
       {draft && diagnostics.length>0 && <details className="wf-card">
-        <summary>分镜连续性 · {diagnostics.length} 条免费提示</summary>
+        <summary>分镜核对 · {diagnostics.length} 条免费提示</summary>
         <p>按当前草稿检查。动作时间按每个动作约 1.4 秒、每秒约 5 字粗估，表演可能与对白重叠。跳切、换人、反打请结合画面判断。</p>
         {diagnostics.map((line,i)=><p className="break-words" key={i}>{line}</p>)}
       </details>}
