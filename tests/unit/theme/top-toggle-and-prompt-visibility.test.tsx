@@ -121,4 +121,66 @@ describe('Top header theme switcher & light-mode MentionPromptEditor visibility'
     expect(batchCss).toContain('html[data-nori-theme="light"] .wf-s2-script-ref-box,\nhtml[data-nori-theme="light"] .wf-s2-script-editor-frame')
     expect(batchCss).toContain('html[data-nori-theme="light"] .wf-s2-pane.is-original,\nhtml[data-nori-theme="light"] .wf-s2-pane.is-rewritten')
   })
+
+  it('drives day/night view transitions with high-FPS GPU WAAPI clip-path and no steps() throttling', async () => {
+    const themeCss = readRepo('src/styles/theme.css')
+    expect(themeCss).not.toMatch(/steps\s*\(/)
+    expect(themeCss).not.toContain('html[data-nori-theme="light"] :not(.nori-force-dark):not(.nori-force-dark *)')
+    expect(themeCss).toContain('will-change: clip-path;')
+
+    let resolveReady!: () => void
+    let resolveFinished!: () => void
+    const cancelMock = vi.fn()
+    const animateMock = vi.fn(() => ({ cancel: cancelMock }))
+    const skipMock = vi.fn()
+    const startViewTransitionMock = vi.fn((cb: () => void) => {
+      cb()
+      return {
+        ready: new Promise<void>((r) => { resolveReady = r }),
+        finished: new Promise<void>((r) => { resolveFinished = r }),
+        updateCallbackDone: Promise.resolve(),
+        skipTransition: skipMock,
+      }
+    })
+    const origStartVT = (document as unknown as Record<string, unknown>).startViewTransition
+    const origAnimate = document.documentElement.animate
+    Object.defineProperty(document, 'startViewTransition', { configurable: true, writable: true, value: startViewTransitionMock })
+    Object.defineProperty(document.documentElement, 'animate', { configurable: true, writable: true, value: animateMock })
+    try {
+      act(() => root.render(<NoriThemeToggle />))
+      const lightBtn = host.querySelector<HTMLButtonElement>('[data-testid="nori-theme-toggle-light"]')!
+      act(() => {
+        lightBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 1200, clientY: 28 }))
+      })
+      expect(startViewTransitionMock).toHaveBeenCalledTimes(1)
+      expect(document.documentElement.classList.contains('nori-theme-switching')).toBe(true)
+      expect(document.documentElement.style.getPropertyValue('--nori-theme-switch-center')).toBe('')
+      await act(async () => {
+        resolveReady()
+        await Promise.resolve()
+      })
+      expect(animateMock).toHaveBeenCalledWith(
+        {
+          clipPath: [
+            'circle(0px at 1200px 28px)',
+            expect.stringMatching(/^circle\(\d+px at 1200px 28px\)$/),
+          ],
+        },
+        expect.objectContaining({
+          duration: 380,
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          fill: 'both',
+          pseudoElement: '::view-transition-new(root)',
+        }),
+      )
+      await act(async () => {
+        resolveFinished()
+        await Promise.resolve()
+      })
+      expect(document.documentElement.classList.contains('nori-theme-switching')).toBe(false)
+    } finally {
+      Object.defineProperty(document, 'startViewTransition', { configurable: true, writable: true, value: origStartVT })
+      Object.defineProperty(document.documentElement, 'animate', { configurable: true, writable: true, value: origAnimate })
+    }
+  })
 })

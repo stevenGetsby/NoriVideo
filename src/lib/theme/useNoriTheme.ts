@@ -6,7 +6,11 @@ export type NoriThemePreference = 'dark' | 'orange' | 'light' | 'system'
 export type NoriResolvedTheme = 'dark' | 'light'
 
 type ThemeSwitchOrigin = { clientX: number; clientY: number; currentTarget: HTMLElement }
+const THEME_REVEAL_DURATION_MS = 380
+const THEME_REVEAL_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
+
 let activeThemeTransition: ViewTransition | undefined
+let activeThemeAnimation: Animation | undefined
 let themeSwitchSequence = 0
 
 export function systemTheme(): NoriResolvedTheme {
@@ -51,6 +55,8 @@ export function useNoriTheme() {
       setResolved(root.dataset.noriTheme === 'light' ? 'light' : 'dark')
     }
     if (!origin || !document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      activeThemeAnimation?.cancel()
+      activeThemeAnimation = undefined
       activeThemeTransition?.skipTransition()
       update()
       return
@@ -60,28 +66,43 @@ export function useNoriTheme() {
       return
     }
     const rect = origin.clientX === 0 && origin.clientY === 0 ? origin.currentTarget.getBoundingClientRect() : null
-    const x = rect ? rect.left + rect.width / 2 : origin.clientX
-    const y = rect ? rect.top + rect.height / 2 : origin.clientY
+    const x = Math.round(rect ? rect.left + rect.width / 2 : origin.clientX)
+    const y = Math.round(rect ? rect.top + rect.height / 2 : origin.clientY)
     const radius = Math.ceil(Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y)))
+    activeThemeAnimation?.cancel()
+    activeThemeAnimation = undefined
     activeThemeTransition?.skipTransition()
-    // Batch the reveal geometry and theme into the new snapshot. Writing inherited
-    // variables before capture would invalidate styles across the old page too.
     const transition = document.startViewTransition(() => {
       if (sequence !== themeSwitchSequence) return
-      root.style.setProperty('--nori-theme-switch-center', `${x}px ${y}px`)
-      root.style.setProperty('--nori-theme-switch-radius', `${radius}px`)
       root.classList.add('nori-theme-switching')
       update()
     })
     activeThemeTransition = transition
     const cleanup = () => {
       if (activeThemeTransition !== transition) return
+      activeThemeAnimation = undefined
       activeThemeTransition = undefined
       root.classList.remove('nori-theme-switching')
-      root.style.removeProperty('--nori-theme-switch-center')
-      root.style.removeProperty('--nori-theme-switch-radius')
     }
-    void transition.ready.catch(() => undefined)
+    void transition.ready.then(() => {
+      if (sequence !== themeSwitchSequence || typeof root.animate !== 'function') return
+      // Drive concrete pixel coordinates via WAAPI so Chromium/WebKit promote
+      // the clip-path reveal directly to the GPU compositor at native refresh rate.
+      activeThemeAnimation = root.animate(
+        {
+          clipPath: [
+            `circle(0px at ${x}px ${y}px)`,
+            `circle(${radius}px at ${x}px ${y}px)`,
+          ],
+        },
+        {
+          duration: THEME_REVEAL_DURATION_MS,
+          easing: THEME_REVEAL_EASING,
+          fill: 'both',
+          pseudoElement: '::view-transition-new(root)',
+        },
+      )
+    }, () => undefined)
     void transition.finished.then(cleanup, cleanup)
   }, [])
   return { preference, resolved, setPreference }

@@ -145,8 +145,8 @@ html[data-nori-theme="light"] {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* The reveal supplies the color transition. Paint the new controls once,
-     without interpolating each descendant behind the moving clip. */
+  /* The GPU-composited clip-path reveal supplies the transition. Paint the new
+     snapshot once without per-descendant CSS transitions fighting the reveal. */
   html.nori-theme-switching body,
   html.nori-theme-switching body *,
   html.nori-theme-switching body *::before,
@@ -157,12 +157,10 @@ html[data-nori-theme="light"] {
   html.nori-theme-switching::view-transition-new(root) {
     animation: none;
     mix-blend-mode: normal;
+    pointer-events: none;
   }
   html.nori-theme-switching::view-transition-new(root) {
-    animation: nori-theme-reveal 560ms steps(12, end) both;
-  }
-  @keyframes nori-theme-reveal {
-    from { clip-path: circle(0 at var(--nori-theme-switch-center)); }
-    to { clip-path: circle(var(--nori-theme-switch-radius) at var(--nori-theme-switch-center)); }
+    z-index: 1;
+    will-change: clip-path;
   }
 }
