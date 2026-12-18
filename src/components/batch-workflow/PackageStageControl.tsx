@@ -241,7 +241,14 @@ export function PackageStageControl({
                     {report.requests > 0 && <div className="wf-engine-summary">
                       <strong>执行步骤</strong>
                       {[...new Set(report.turns.map(turn => turn.action))].map(action => <p key={action}>{action} · {report.turns.filter(turn => turn.action === action).length} 次返回</p>)}
-                      <p>预载 {report.preloaded.length} 份文件 · 工具读取 {report.events.filter(e=>e.includes(' · read_skill_file ')).length} 次。预载仅表示已提供给模型。</p>
+                      {report.guide ? <details>
+                        <summary>资料记录 · 预载 {report.preloaded.length} 份 · 按需送达 {new Set(report.guide.deliveries.flatMap(row=>row.paths)).size} 份</summary>
+                        <p>仅记录已加入模型请求并收到返回的文件，不代表模型采纳了其中的规则。</p>
+                        <p>预载文件 · {report.preloaded.join('、')}</p>
+                        {report.guide.deliveries.map((row,i)=><p key={i}>{row.action} · {row.paths.join('、')}</p>)}
+                        {report.guide.linked.filter(path=>!report.guide?.deliveries.some(row=>row.paths.includes(path))).map(path=><p key={path}>主文件引用，未见全文送达记录 · {path}</p>)}
+                        {!!report.guide.steps.length && <p>主文件流程线索（仅供核对） · {report.guide.steps.join(' / ')}</p>}
+                      </details> : <p>预载 {report.preloaded.length} 份文件 · 工具读取 {report.events.filter(e=>e.includes(' · read_skill_file ')).length} 次。预载仅表示已提供给模型。</p>}
                       {report.events.map((event, index) => <p key={index}>{event}</p>)}
                       {report.gates?.length ? <>
                         <p>同一模型分次审核，摘录已与相应输入文本核对。结论仍需人工判断。</p>
@@ -291,6 +298,7 @@ export function PackageStageControl({
                 ) : (
                   <details>
                     <summary>随主指令预载 {validSelectedPaths.length} 份资料</summary>
+                    <p>新任务按安装包决定创作方法。模型可按需批量读取包内文件，续答计入请求上限。正文支持阶段 JSON、同字段数组或单张 Markdown 表格。</p>
                     <p>已自动加入 {required.length} 份资料{routed.length ? `，其中洗稿路径 ${routed.filter(p => required.includes(p)).length}/${routed.length} 份（含条件资料）` : ''}。可手选补充，脚本不会执行。</p>
                     {missingRequired.length > 0 && (
                       <p role="alert" className="py-1 text-xs text-[var(--fos-danger-text,#f59e0b)]">

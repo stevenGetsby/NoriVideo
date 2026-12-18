@@ -5,6 +5,8 @@ import { resolveReuse, shotWarnings, stageConflict, type AssetReuse } from './st
 import { calls, digest, inspect } from '../skill-agent/runtime.mjs'
 import { convert } from '../skill-agent/artifacts.mjs'
 import { inspectRequiredReferences } from './stage-engine'
+import { nativePackagePrompt, skillGuide } from './skill-guide'
+import { adaptStageRows, PackageFormatError } from './skill-output'
 import { repairCandidates } from './board-repair'
 import { artifactBody, parseArtifact } from './skill-artifact'
 import type { WorkflowSkillDTO, BatchItemDTO, WorkflowStage } from './types'
@@ -45,6 +47,8 @@ export type PackageAudit = {
   failureCostCny?: number
   contextKey?: string
   fingerprintVersion?: 2
+  contractVersion?: 1
+  guide?: { steps: string[]; linked: string[]; deliveries: { action:string; paths:string[] }[] }
 }
 export type PackageSession = {
   audit: PackageAudit
@@ -64,7 +68,7 @@ export class PackagePauseError extends Error {}
 export class PackageQuotaExceededError extends Error {}
 export const isPackagePauseError = (err: unknown): boolean => err instanceof PackagePauseError
 export const isNonRetryablePackageError = (err: unknown): boolean =>
-  err instanceof PackagePauseError || err instanceof PackageQuotaExceededError || err instanceof PackageResumeError
+  err instanceof PackageFormatError || err instanceof PackagePauseError || err instanceof PackageQuotaExceededError || err instanceof PackageResumeError
 
 export type PackageUsageSnapshot = {
   modelKey?: string
@@ -192,7 +196,10 @@ export function preparePackageSession(
       throw Error('准备步骤必须来自当前安装包并按原顺序选择，最多六步，请为生成保留请求预算。')
     }
   }
+  const contractVersion = continuing ? previous?.contractVersion : 1
+  const guide = contractVersion ? skillGuide(instructions,files,preloaded) : undefined
   const audit: PackageAudit = {
+    ...(guide ? {contractVersion,guide:{steps:guide.steps,linked:guide.linked,deliveries:[...(continuing ? previous?.guide?.deliveries ?? [] : [])]}} : {}),
     ...(stage==='script_rewrite' && (!continuing || previous?.sceneBudget) ? {sceneBudget:true} : {}),
     ...(planBoard ? {planBoard:true} : {}),
     ...(steps ? {steps,stepResults:[]} : {}),
@@ -244,8 +251,9 @@ export function preparePackageSession(
       replay.set(turn.action, keys)
       if (turn.truncated) continue
       try {
-        const tools = calls({content:turn.text})
-        if (!tools.length && !artifactBody(turn.text).startsWith('{')) continue
+        const adapted = guide && adaptStageRows(stage,turn.action,turn.text)
+        const tools = adapted ? [] : calls({content:turn.text})
+        if (!tools.length && !artifactBody(turn.text).startsWith('{') && !adapted) continue
         // A failed semantic validation must get a fresh answer, not replay itself.
         if (!tools.length && (turn.action === previous.failedAction || (!previous.segmentCount && !previous.failedAction && turn === previous.turns.at(-1)))) continue
         cache.set(turn.inputHash,turn)
@@ -293,7 +301,7 @@ export function preparePackageSession(
     files,
     stopped: false,
     paused: false,
-    prompt: `${body}\n可用资料 ${JSON.stringify(Object.keys(files))}\n只允许只读工具。需要时单独输出 {"tool":"read_skill_file","args":{"path":"资料路径"}} 或 list_skill_files、search_skill_files(query)。禁止执行脚本。请遵照本批场次、输出契约和确认稿。需要确认时用 ask_user(question)。\n人工补充要求：${audit.instruction}`,
+    prompt: guide ? nativePackagePrompt(stage,body,guide,audit.instruction) : `${body}\n可用资料 ${JSON.stringify(Object.keys(files))}\n只允许只读工具。需要时单独输出 {"tool":"read_skill_file","args":{"path":"资料路径"}} 或 list_skill_files、search_skill_files(query)。禁止执行脚本。请遵照本批场次、输出契约和确认稿。需要确认时用 ask_user(question)。\n人工补充要求：${audit.instruction}`,
   }
   sessions.set(skill, session)
   return session
@@ -305,6 +313,7 @@ export function packageContextKey(value:unknown) {
 }
 
 export function packagePrompt(session: PackageSession, system: string) {
+  if (session.audit.contractVersion) return system + '\n' + session.prompt
   const main = session.files['SKILL.md']
   const instructions = main.replace(/^---\r?\n[\s\S]*?\r?\n---\s*/, '').trim()
   return (
@@ -341,7 +350,9 @@ export async function runPackageRequest(
     lastModelKey = '',
     requestStopped = false
   try {
+    let pendingPaths:string[]=[]
     for (let turn = 0; turn < 8; turn++) {
+      if (audit.contractVersion && context.length + session.prompt.length + requestIdentity.length > 400000) throw new PackageFormatError('本批指令与资料合计超过 40 万字符，已在请求前停止。')
       const inputHash = digest([action, requestIdentity, context])
       const keys = session.replay?.get(action)
       if (session.replay && (keys?.size ? !keys.has(inputHash) : !keys && !session.replayStarted)) {
@@ -362,6 +373,8 @@ export async function runPackageRequest(
         if (session.onRequest) await session.onRequest(action,audit.requests,audit.limit)
       }
       const result = saved ? { ...saved, chargedCostCny: 0, usage: undefined } : await invoke(context)
+      if (!saved && pendingPaths.length) audit.guide?.deliveries.push({action,paths:pendingPaths})
+      pendingPaths=[]
       if (saved) {
         audit.events.push(`${action} · 复用已完成的请求`)
       } else {
@@ -383,8 +396,10 @@ export async function runPackageRequest(
       }
       if (result.truncated) throw Error('模型返回被截断，请减少单批内容。')
       let list: ReturnType<typeof calls>
-      let recovered: Record<string, unknown> | undefined
-      try { list = calls({ content: result.text }) }
+      const adapted = audit.contractVersion ? adaptStageRows(session.stage,action,result.text) : undefined
+      if(adapted) audit.events.push(`${action} · ${adapted.event}`)
+      let recovered: Record<string, unknown> | undefined = adapted?.json
+      try { list = adapted ? [] : calls({ content: result.text }) }
       catch (error) {
         if (!(error instanceof SyntaxError)) throw error
         const { value, change } = parseArtifact(result.text)
@@ -395,7 +410,10 @@ export async function runPackageRequest(
       }
       if (!list.length) {
         const body = artifactBody(result.text)
-        if (!body.startsWith('{')) throw Error('原始成果已保留，尚未提供此阶段所需的结构化数据。')
+        if (!recovered && !body.startsWith('{')) {
+          const message = '原始成果已保留，尚未提供此阶段所需的结构化数据。'
+          throw audit.contractVersion ? new PackageFormatError(message) : Error(message)
+        }
         const json = recovered ?? JSON.parse(body) as Record<string, unknown>
         if (session.stage === 'storyboard' && Array.isArray(json.shots))
           for (const shot of json.shots) {
@@ -430,8 +448,15 @@ export async function runPackageRequest(
             : {}
         const { path, query, question } = args
         let value: unknown
-        if (tool === 'read_skill_file' && typeof path === 'string' && Object.hasOwn(files, path))
+        if (tool === 'read_skill_files' && audit.contractVersion) {
+          const paths=args.paths
+          if (!Array.isArray(paths) || !paths.length || paths.length>12 || new Set(paths).size!==paths.length || paths.some(p=>typeof p!=='string'||!Object.hasOwn(files,p))) throw new PackageFormatError('批量读取仅允许 1–12 个不同的包内文件。')
+          pendingPaths.push(...paths)
+          value=paths.map(p=>({path:p,content:files[p]}))
+        } else if (tool === 'read_skill_file' && typeof path === 'string' && Object.hasOwn(files, path)) {
+          pendingPaths.push(path)
           value = files[path]
+        }
         else if (tool === 'list_skill_files') value = Object.keys(files)
         else if (tool === 'search_skill_files' && typeof query === 'string' && query.trim())
           value = Object.keys(files).filter((k) => files[k].includes(query))
@@ -451,6 +476,7 @@ export async function runPackageRequest(
             throw new PackagePauseError('等待安装包答复')
           }
         } else throw Error('工具未授权或文件不存在：' + tool)
+        if (audit.contractVersion && (pendingPaths.length>32 || pendingPaths.reduce((n,p)=>n+files[p].length,0)>400000)) throw new PackageFormatError('本轮读取资料过多，请缩小范围。')
         audit.events.push(`${action} · ${tool} ${path ?? query ?? ''}`)
         responses.push({ tool, args, value })
       }

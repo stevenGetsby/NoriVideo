@@ -1,0 +1,121 @@
+import { it, expect, vi, afterEach } from 'vitest'
+import { adaptStageRows, PackageFormatError } from '@/lib/batch-workflow/skill-output'
+import { preparePackageSession, runPackageRequest, packagePrompt } from '@/lib/batch-workflow/package-agent'
+import { buildStage4SingleStoryboardPrompts } from '@/lib/batch-workflow/executor'
+import { assertStrictWorkflowArtifact } from '@/lib/batch-workflow/quality'
+import type { WorkflowSkillDTO } from '@/lib/batch-workflow/types'
+const action = 'batch-workflow.storyboard'
+const table = '|镜头ID|来源场号|时长|视频提示词|引用资产ID|\n|---|---|---|---|---|\n|001|2|2.5秒|甲\\|乙<br>风|a,b|'
+const main = '## Workflow\n1. Choose\n2. Deliver\nOptional [form](forms/a.md)'
+const files = { 'SKILL.md': main, 'forms/a.md': '# Form\nFORM-A', 'notes/b.txt': 'NOTE-B' }
+const opts = { id: 'custom', version: 1, limit: 4, paths: [], instruction: '' }
+function open(limit = 4) {
+  vi.stubEnv('WORKFLOW_PACKAGE_AGENT_ACTOR', 'tester')
+  vi.stubEnv('WORKFLOW_PACKAGE_AGENT_IDS', 'custom')
+  const skill = {
+    id: 'custom',
+    version: 1,
+    stage: 'storyboard',
+    systemPrompt: '[出镜角色-物品-场景]',
+    skillPackage: { files },
+    persistedPackage: true,
+  } as WorkflowSkillDTO
+  const s = preparePackageSession(skill, 'storyboard', { ...opts, limit }, 'tester')!
+  return { s, skill }
+}
+afterEach(() => vi.unstubAllEnvs())
+const read = JSON.stringify({ tool: 'read_skill_files', args: { paths: ['forms/a.md', 'notes/b.txt'] } })
+it('indexes optional links and records files only after the next model response', async () => {
+  const { s } = open()
+  expect(s.prompt).not.toContain('FORM-A')
+  expect(s.audit.guide).toMatchObject({ steps: ['Choose', 'Deliver'], linked: ['forms/a.md'] })
+  const invoke = vi.fn(async (context: string) => ({
+    text: context.includes('FORM-A') ? table : read,
+    modelKey: 'm',
+    chargedCostCny: 1,
+  }))
+  const result = await runPackageRequest(s, action, 'batch', invoke)
+  expect(result.chargedCostCny).toBe(2)
+  expect(invoke.mock.calls[1][0]).toContain('NOTE-B')
+  expect(s.audit.turns[1].text).toBe(table)
+  expect(s.audit.guide?.deliveries).toEqual([{ action, paths: ['forms/a.md', 'notes/b.txt'] }])
+  expect(result.json.shots).toEqual([
+    { shotId: '001', sceneIndex: 2, durationSec: 2.5, videoPrompt: '甲|乙\n风', referencedAssetIds: ['a', 'b'] },
+  ])
+  assertStrictWorkflowArtifact('storyboard', result.json, ['a', 'b'])
+  expect(() => assertStrictWorkflowArtifact('storyboard', result.json, ['a'])).toThrow(/非法资产/)
+})
+it('does not count tools stranded by the limit', async () => {
+  const { s } = open(1)
+  await expect(runPackageRequest(s, action, 'batch', async () => ({ text: read, modelKey: 'm' }))).rejects.toThrow(
+    /上限/,
+  )
+  expect(s.audit.guide?.deliveries).toEqual([])
+})
+it('rejects unknown files as one batch', async () => {
+  const { s } = open()
+  await expect(
+    runPackageRequest(s, action, 'batch', async () => ({
+      text: read.replace('notes/b.txt', '../bad'),
+      modelKey: 'm',
+    })),
+  ).rejects.toThrow(PackageFormatError)
+  expect(s.audit.requests).toBe(1)
+})
+it('keeps platform constraints without a fixed shooting style', () => {
+  const { skill, s } = open()
+  const prompts = buildStage4SingleStoryboardPrompts({
+    skill,
+    maxShotDuration: 15,
+    videoModelKey: 'test',
+    videoCaps: { supportsFirstLastFrame: true, durationRange: { min: 4, max: 15, allowed: [4, 6, 15] } },
+    aspectRatio: '9:16',
+    visualStyle: { name: '', prompt: '' },
+    stageParams: { boardMode: 'strict' },
+    upstreamUnitCount: 1,
+    upstreamDurationSec: 6,
+    expectedShots: 1,
+    effectiveRequestedShotCount: 0,
+    assetContextJson: '{}',
+    compactUpstreamJson: '{}',
+  })
+  const text = packagePrompt(s, prompts.systemPrompt) + prompts.userPrompt
+  expect(text).toContain('禁止生成字幕')
+  expect(text).toContain('逐条一对一')
+  expect(text).not.toMatch(/六段式|run_skill_script|严禁细碎|常规优先/)
+  expect(text.split(main)).toHaveLength(2)
+})
+it('retains pre-upgrade prompts on resume', () => {
+  const { s, skill } = open()
+  delete s.audit.contractVersion
+  delete s.audit.guide
+  s.audit.requests = 1
+  s.audit.turns.push({ action, modelKey: 'm', inputHash: 'old', text: '{}' })
+  const next = preparePackageSession(skill, 'storyboard', { ...opts, resume: true }, 'tester', s.audit)!
+  expect(next.prompt).not.toContain('read_skill_files')
+  expect(next.audit.contractVersion).toBeUndefined()
+})
+it('adapts only complete rows for the requested final stage', () => {
+  expect(
+    adaptStageRows(
+      'asset_extraction',
+      'batch-workflow.asset_extraction',
+      '```md\n资产ID|类型|名称|图片提示词\n---|---|---|---\nA|角色|甲|雨中\n```',
+    )?.json.items,
+  ).toEqual([{ id: 'A', kind: 'character', name: '甲', imagePrompt: '雨中' }])
+  const rows = [{ sceneIndex: 1, location: '内', beat: '雨', visualAction: '看', durationSec: 12 }]
+  expect(
+    adaptStageRows('script_rewrite', 'batch-workflow.script_rewrite.chunk_2', JSON.stringify(rows))?.json.scenes,
+  ).toEqual(rows)
+  expect(adaptStageRows('storyboard', action + '.direction_plan', table)).toBeUndefined()
+  expect(adaptStageRows('storyboard', action, read)).toBeUndefined()
+})
+it.each([
+  table.replace('时长', '来源场号'),
+  table + '\n尾注',
+  table.replace('2.5秒', '-1'),
+  table.replace('镜头ID', '未知字段'),
+  '[{"tool":"ask_user"}]',
+])('rejects ambiguous output %#', (raw) =>
+  expect(() => adaptStageRows('storyboard', action, raw)).toThrow(PackageFormatError),
+)

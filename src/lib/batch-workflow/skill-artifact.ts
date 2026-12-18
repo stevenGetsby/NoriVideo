@@ -4,7 +4,7 @@ export function artifactBody(raw: string) {
   return raw.trim().replace(/^```(?:json)?\s*\n([\s\S]*?)\n```$/i,'$1')
 }
 
-function uniqueKeys(text: string) {
+export function uniqueKeys(text: string) {
   const frames: Set<string>[] = []
   for (const m of text.matchAll(/"(?:[^"\\]|\\.)*"\s*:?|[{}]/g)) {
     const token = m[0]
