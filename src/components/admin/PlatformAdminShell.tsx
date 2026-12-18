@@ -10,7 +10,7 @@ import { NoriThemeToggle } from '@/components/theme/NoriThemeToggle'
 import { statTileStyle } from '@/components/workspace/stat-tile-hue'
 import './admin-console.css'
 
-export type AdminNavKey = 'services' | 'models' | 'customer-models' | 'accounts' | 'usage' | 'payments' | 'mp-review' | 'mp-ops' | 'mp-stats'
+export type AdminNavKey = 'services' | 'models' | 'customer-models' | 'accounts' | 'usage' | 'payments' | 'mp-review' | 'mp-ops' | 'mp-stats' | 'operations'
 
 interface NavItem {
   key: AdminNavKey
@@ -18,7 +18,7 @@ interface NavItem {
   label: string
   caption: string
   icon: AppIconName
-  group: 'compute' | 'finance' | 'mp'
+  group: 'compute' | 'finance' | 'mp' | 'system'
 }
 
 const NAV: NavItem[] = [
@@ -31,12 +31,14 @@ const NAV: NavItem[] = [
   { key: 'mp-review', href: 'mp-review', label: '内容审核', caption: '小程序作品版本审核', icon: 'badgeCheck', group: 'mp' },
   { key: 'mp-ops', href: 'mp-ops', label: '内容运营', caption: '推荐位、专题、渠道、举报', icon: 'sparkles', group: 'mp' },
   { key: 'mp-stats', href: 'mp-stats', label: '小程序数据', caption: '用户、游玩与渠道', icon: 'chart', group: 'mp' },
+  { key: 'operations', href: 'operations', label: '系统维护与更新', caption: '维护计划、版本与用户公告', icon: 'refresh', group: 'system' },
 ]
 
-const NAV_GROUPS: Array<{ key: 'compute' | 'finance' | 'mp'; label: string }> = [
+const NAV_GROUPS: Array<{ key: NavItem['group']; label: string }> = [
   { key: 'compute', label: '模型与算力' },
   { key: 'finance', label: '用户与财务' },
   { key: 'mp', label: '小程序中心' },
+  { key: 'system', label: '系统管理' },
 ]
 
 const COMPUTE_PIPELINE_STEPS: Array<{ key: 'services' | 'models' | 'customer-models'; step: string; title: string; hint: string }> = [
@@ -81,6 +83,7 @@ const SIDEBAR_NOTES: Record<AdminNavKey, { icon: AppIconName; tone?: 'warn'; tex
     icon: 'infoCircle',
     text: '推荐位与专题只在生效时间内展示；封禁立即对观众生效。',
   },
+  operations: { icon: 'infoCircle', text: '维护公告只展示通用状态。用户更新须单独审核和发布。' },
   'mp-stats': {
     icon: 'infoCircle',
     text: '数据每 10 分钟聚合一次，按北京时间统计。',

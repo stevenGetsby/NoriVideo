@@ -14,6 +14,22 @@
 .ep pre {overflow:auto;max-height:350px}
 .ep-results {display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:18px;margin-block:20px}
 .ep-results strong {display:block;font-size:19px;font-variant-numeric:tabular-nums}
+.ep-summary {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin:18px 0}
+.ep-summary>div,.ep-publish,.issuer-matches {border:1px solid var(--workspace-border);border-radius:14px;padding:16px;min-width:0;overflow-wrap:anywhere}
+.ep-summary strong {display:block;font-size:18px;margin-block:6px}
+.ep-summary small,.ep-summary span,.ep-publish p {font-size:13px;color:var(--workspace-muted)}
+.ep-summary>div:nth-child(2),.ep-publish {background:color-mix(in srgb,var(--workspace-accent) 6%,transparent)}
+.ep-publish {margin:16px 0;display:flex;align-items:end;gap:10px;flex-wrap:wrap}
+.ep-publish label {display:grid;flex:1 1 245px;gap:6px;min-width:0}
+.ep-publish input,.issuer-limits input {width:100%;min-width:0}
+.ep-publish p {flex-basis:100%;margin:0}
+.ep-publish button,.ep .ep-tools button {white-space:normal;max-width:100%;overflow-wrap:anywhere;height:auto;min-height:36px}
+.ep .ep-advanced summary {cursor:pointer;color:var(--workspace-accent)}
+.issuer-matches {max-height:215px;overflow:auto;padding:6px}
+.issuer-matches button {display:block;width:100%;text-align:left;padding:8px;border-radius:8px;cursor:pointer}
+.issuer-matches button:is(:hover,:focus-visible) {background:color-mix(in srgb,var(--workspace-accent) 15%,transparent)}
+.issuer-limits label {display:grid;gap:6px;margin:14px 0}
+.issuer-limits .lm-line {justify-content:flex-end;margin-bottom:0}
 .ep .ep-risk {color:var(--workspace-danger,#e65252)}
 .ep [aria-pressed=true] {box-shadow:inset 0 0 0 1px var(--workspace-accent)}
 .ep .audit-tabs {flex-wrap:wrap}
