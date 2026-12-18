@@ -1,16 +1,4 @@
-const clean = (s) => s.replace(/[^\p{L}\p{N}]/gu, '')
-const time = /(?:\[|(?<![\d:]))(\d\d):(\d\d)\s*[-–—]\s*(\d\d):(\d\d)(?:\]|(?!\d))/g
-const quotes = (s) => [...s.matchAll(/“([^”]*)”|"([^"\n]+)"/g)].map((m) => m[1] ?? m[2])
-const speech = (s) => {
-  // A reaction can repeat a short fragment of the previous spoken line in quotes.
-  let spoken = ''
-  for (const match of s.matchAll(/“([^”]*)”|"([^"\n]+)"/g)) {
-    const text = clean((match[1] ?? match[2]).replace(time, ''))
-    if (text && spoken.includes(text) && /(?:听到|听见|听完|听他提到|听她提到)\s*$/.test(s.slice(Math.max(0,match.index-10),match.index))) continue
-    spoken += text
-  }
-  return spoken
-}
+import { letters as clean, shotTimeline, spokenText as speech } from './shot-timeline.mjs'
 const unquotedSpeech = (s) =>
   clean(
     String(s ?? '')
@@ -24,7 +12,6 @@ const unquotedSpeech = (s) =>
       )
       .join(''),
   )
-const seconds = (m, i) => Number(m[i]) * 60 + Number(m[i + 1])
 export function decodeResult(text) {
   const body = text.trim().replace(/^```(?:json)?\s*\n([\s\S]*?)\n```$/i, '$1')
   if (!body) throw Error('成果为空')
@@ -135,22 +122,13 @@ export function convert(stage, raw, project = {}) {
       flag(at, '缺少视频提示词')
       continue
     }
+    const source = n === end && project.scenes?.length === data.shots.length ? project.scenes[index] : undefined
+    const timeline = shotTimeline(p, d, source?.sceneIndex === n ? source.cuts : undefined)
     for (let j = n; j <= end; j++) {
       covered.add(j)
-      dialogue.set(j, (dialogue.get(j) ?? '') + speech(p))
+      dialogue.set(j, (dialogue.get(j) ?? '') + timeline.spoken)
     }
-    if (quotes(p).some((t) => t.match(time))) flag(at, '对白内含时间码')
-    const segments = [...p.matchAll(time)]
-    const rates = [speech(p).length / d]
-    for (const [i, m] of segments.entries()) {
-      const start = seconds(m, 1),
-        finish = seconds(m, 3)
-      if (start >= finish || finish > d) flag(at, '时间码越界')
-      const line = p.slice(m.index + m[0].length, segments[i + 1]?.index)
-      if (finish > start) rates.push(speech(line).length / (finish - start))
-    }
-    const rate = Math.max(...rates)
-    if (rate > 6) flag(at, `对白偏快，约 ${rate.toFixed(1)} 字/秒`)
+    for (const issue of timeline.issues) flag(at, issue)
   }
   if (key === 'shots') {
     if (!project.scenes?.length) flag('剧本', '未提供确认稿，未核对白和覆盖范围')

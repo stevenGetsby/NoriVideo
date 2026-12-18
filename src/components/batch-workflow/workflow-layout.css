@@ -226,6 +226,11 @@
 .wf-board-mode-row button:focus-visible { outline: 2px solid var(--workspace-accent); outline-offset: 1px; }
 .wf-board-mode-row button:disabled { cursor: default; opacity: .66; }
 .wf-board-mode p { margin: 0; line-height: 1.6; color: var(--workspace-muted); overflow-wrap: anywhere; }
+.wf-board-diagnostics { min-width: 0; overflow-wrap: anywhere; line-height: 1.6; }
+.wf-board-diagnostics summary { cursor: pointer; }
+.wf-board-diagnostics > p { margin-block: 8px; }
+.wf-board-diagnostics ol { padding: 0; margin: 0; list-style: none; }
+.wf-board-diagnostics li { padding: 10px 12px; border-top: 1px solid var(--workspace-border); font-variant-numeric: tabular-nums; }
 .wf-group-preview { min-width: 0; overflow-wrap: anywhere; }
 .wf-group-preview[open] { max-height: 45vh; overflow-y: auto; overscroll-behavior: contain; }
 .wf-group-preview summary { padding: 7px 2px; cursor: pointer; color: var(--workspace-text); }
