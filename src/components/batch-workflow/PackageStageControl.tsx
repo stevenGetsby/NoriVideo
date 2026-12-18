@@ -1,6 +1,6 @@
 'use client'
 import { repairCandidates } from '@/lib/batch-workflow/board-repair'
-import { boardKey, boardWarnings } from '@/lib/batch-workflow/board-direction'
+import { boardKey, currentBoardWarnings } from '@/lib/batch-workflow/board-direction'
 import { discoverSteps } from '@/lib/batch-workflow/skill-steps'
 import { activeRewrite, stageConflict, shotWarnings, type AssetReuse } from '@/lib/batch-workflow/stage-integrity'
 import { currentWarnings, estimatedCharge } from '@/lib/batch-workflow/rewrite-revision'
@@ -53,7 +53,7 @@ export function PackageStageControl({
     const shots = item.stageOutputs.storyboard?.shots
     if (!open || skill.stage !== 'storyboard' || !shots?.length) return []
     const audit = item.stageOutputs.packageReports?.storyboard
-    return [...shotWarnings(item,shots,audit?.reuse),...boardWarnings(shots)].filter(line=>!audit?.issues.includes(line))
+    return [...new Set([...currentBoardWarnings(item,shots),...shotWarnings(item,shots,audit?.reuse)])]
   },[item,open,skill.stage])
   const warning = stageConflict(item,skill.stage)
   useEffect(() => {
@@ -163,7 +163,7 @@ export function PackageStageControl({
       <button type="button" className={`wf-ctrl-chip is-package-report${question || failure || report?.issues.length ? ' needs-review' : ''}`}
         aria-haspopup="dialog" aria-expanded={open} title="查看核对提示、选择参考资料或运行安装包" onClick={() => setOpen(true)}>
         <AppIcon name={question || failure || report?.issues.length ? 'alert' : 'folder'} className="h-3.5 w-3.5" />
-        {repair ? '免费修复分镜' : question ? '回答问题' : failure ? '上次执行失败' : report?.issues.length ? `${report.issues.length} 项待核对` : report ? '执行记录' : '资料与执行'}
+        {repair ? '免费修复分镜' : question ? '回答问题' : failure ? '上次执行失败' : report?.issues.length && skill.stage !== 'storyboard' ? `${report.issues.length} 项待核对` : report ? '执行记录' : '资料与执行'}
       </button>
       {open && (
         <ViewportDialogLayer>
@@ -253,9 +253,11 @@ export function PackageStageControl({
                       </> : canStage && <p>暂无 G1–G4 审核证据。成稿复核请查看剧本上方的「对白核对」。</p>}
                     </div>}
                     {report.stepResults?.map((r,i)=><details key={i}><summary>准备 {i+1} · {r.step}</summary><p>{r.finding}</p><p>原文　{r.quote}</p></details>)}
-                    {report.issues.map((line, i) => (
-                      <p key={i}>{line}</p>
-                    ))}
+                    {skill.stage === 'storyboard' && report.issues.length > 0 ? <details>
+                      <summary>生成时的检查记录 · {report.issues.length} 条</summary>
+                      <p>保留当时的检查结果。当前稿请查看「分镜核对」。</p>
+                      {report.issues.map((line,i)=><p className="break-words" key={i}>{line}</p>)}
+                    </details> : report.issues.map((line,i)=><p key={i}>{line}</p>)}
                     <details>
                       <summary>读取与转换记录</summary>
                       <pre className="whitespace-pre-wrap break-all">

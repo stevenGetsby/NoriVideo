@@ -1,8 +1,9 @@
 'use client'
 
+import { BoardDiagnostics } from './BoardDiagnostics'
+import { boardTimelines } from '@/lib/batch-workflow/board-source'
 import { BoardModeControl } from './BoardModeControl'
-import { boardFindings } from '@/lib/batch-workflow/board-source'
-import { boardKey, boardWarnings, dialogueWarnings, patchedShots, readyEdits } from '@/lib/batch-workflow/board-direction'
+import { boardKey, currentBoardWarnings, patchedShots, readyEdits } from '@/lib/batch-workflow/board-direction'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppIcon, Maximize2 } from '@/components/ui/icons'
 import { ViewportPopover } from '@/components/ui/viewport-popover'
@@ -838,7 +839,8 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
   }, [commitDirtySuccess, currentStageParams, dirty, draft, normalizeForSave, onFlushBeforeRun, onNotify, onRunStage, onSaveDraft])
 
   const check = item.stageOutputs.boardReview
-  const diagnostics = useMemo(()=>draft ? [...boardFindings(item,draft.shots),...dialogueWarnings(draft.shots,item),...boardWarnings(draft.shots)] : [],[draft,item])
+  const tracks = useMemo(()=>draft ? boardTimelines(item,draft.shots) : [],[draft,item])
+  const diagnostics = useMemo(()=>draft ? currentBoardWarnings(item,draft.shots,tracks) : [],[draft,item,tracks])
   const currentReview = draft && check && !isTrialView && check.key===boardKey(item,draft.shots) ? check : null
   return (
     <div className="wf-stage-root" data-stage="storyboard">
@@ -1185,11 +1187,7 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
         options={videoCapabilities.durationOptions} disabled={running||saving} reviewed={!!currentReview} hasDraft={!!draft} issues={diagnostics.length}
         modelMax={modelDurationBounds.max} setCap={onUpdateStageParams ? cap=>onUpdateStageParams({maxShotDurationSec:cap}) : undefined}
         save={onUpdateStageParams ? boardMode=>onUpdateStageParams({boardMode}) : undefined}/>}
-      {draft && diagnostics.length>0 && <details className="wf-card">
-        <summary>分镜核对 · {diagnostics.length} 条免费提示</summary>
-        <p>按当前草稿检查。动作时间按每个动作约 1.4 秒、每秒约 5 字粗估，表演可能与对白重叠。跳切、换人、反打请结合画面判断。</p>
-        {diagnostics.map((line,i)=><p className="break-words" key={i}>{line}</p>)}
-      </details>}
+      {draft && <BoardDiagnostics diagnostics={diagnostics} tracks={tracks} shots={draft.shots} />}
       {draft && currentReview?.edits?.length ? <details className="wf-card" open>
         <summary>局部修订 · {currentReview.edits.length} 处，尚未写入草稿</summary>
         {currentReview.edits.map(e=><p key={e.shot} className="break-words">第 {e.shot} 镜　<del>{e.before}</del> → {e.after}</p>)}

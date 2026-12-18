@@ -36,7 +36,7 @@ import { stagedChecks } from './rewrite-gates'
 import { cleanDialogueTags, outlineWarnings } from './rewrite-continuity'
 import { archiveRewrite, revisionPlan, type RevisionResult } from './rewrite-revision'
 import { compareDialogue, continuityPlan, parseReview, reviewKey, reviewPrompt, sourceText, type RewriteReview } from './rewrite-review'
-import { boardHistory, boardKey, boardWarnings, dialogueWarnings, checkBoardRequest, checkRule, directionRules, fixRule, patchedShots, planRule, readChecks, readDirections, readFixes, type BoardReview } from './board-direction'
+import { boardHistory, boardKey, currentBoardWarnings, checkBoardRequest, checkRule, directionRules, fixRule, patchedShots, planRule, readChecks, readDirections, readFixes, type BoardReview } from './board-direction'
 import { StrictBoardError, groupedConflict, boardSource, fitTime, modeFor, modeInstruction, modes, promptCamera, verifyStrictShots } from './board-source'
 import { activeRewrite, assetIdentities, resolveReuse, scriptIdentity } from './stage-integrity'
 import { runSteps } from './skill-steps'
@@ -8179,7 +8179,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
           platformDefaultLlmModelKey:resolvePlatformDefaultForExecutor(getPlatformServiceConfigResponse(),'llm',{userId:params.actorId,actorId:params.actorId,workspaceOwnerId:params.workspaceOwnerId}),skillLlmModelKey:skill.modelPreferences?.llmModelKey})
         const call=async (step:string,rule:string,board:typeof shots,targets?:unknown)=>{
           const systemPrompt=[session.prompt,cleanVideoRule,'本轮只做分镜审核或修订，禁止调用工具。仅按以下 JSON 契约返回。',rule].join('\n')
-          const userPrompt=JSON.stringify({source,assets,targets,plan:generation?.directions,boundaries:generation?.boundaries,warnings:[...boardWarnings(board),...dialogueWarnings(board,item)],
+          const userPrompt=JSON.stringify({source,assets,targets,plan:generation?.directions,boundaries:generation?.boundaries,warnings:currentBoardWarnings(item,board),
             shots:board.map(({shotIndex,sceneIndex,sceneEndIndex,durationSec,shotType,cameraMovement,videoPrompt,referencedAssetIds,negativeConstraints})=>({shotIndex,sceneIndex,sceneEndIndex,durationSec,shotType,cameraMovement,videoPrompt,referencedAssetIds,negativeConstraints}))})
           if (review.calls>=session.audit.limit || systemPrompt.length+userPrompt.length>400000) throw Error('分镜复核超过请求或上下文上限，未发送本次请求。')
           const action=`batch-workflow.storyboard.${step}`

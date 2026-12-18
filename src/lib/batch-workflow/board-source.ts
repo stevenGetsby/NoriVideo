@@ -4,6 +4,7 @@ import {
   type StoryboardArtifact,
   type StoryboardMode,
 } from './types'
+import { shotTimeline } from '../skill-agent/shot-timeline.mjs'
 import { activeRewrite } from './stage-integrity'
 
 // Reparse legacy timed imports for this request only. Never replace the saved draft or its asset identity.
@@ -40,6 +41,7 @@ export function boardScenes(item: BatchItemDTO) {
     activeRewrite(item)?.scenes ??
     boardSource(item)?.beats?.map((b) => ({
       sceneIndex: b.beatIndex,
+      cuts: b.cuts,
       dialogue: b.dialogue,
       voiceover: b.voiceover,
       durationSec: Number(b.endSec) - Number(b.startSec),
@@ -128,7 +130,19 @@ const key = (v: string) =>
     .replace(/上升/g, '拉升')
     .replace(/推近/g, '推进')
     .replace(/缓慢|缓缓|镜头/g, '')
-export function boardFindings(item: BatchItemDTO, shots: StoryboardArtifact['shots']) {
+export function boardTimelines(item: BatchItemDTO, shots: StoryboardArtifact['shots'], source = boardSource(item)) {
+  const beats = activeRewrite(item) ? undefined : source?.beats
+  const aligned =
+    beats?.length === shots.length &&
+    shots.every((s, i) => s.sceneIndex === beats[i].beatIndex && (s.sceneEndIndex ?? s.sceneIndex) === s.sceneIndex)
+  return shots.map((s, i) => shotTimeline(s.videoPrompt || '', s.durationSec, aligned ? beats?.[i]?.cuts : undefined))
+}
+
+export function boardFindings(
+  item: BatchItemDTO,
+  shots: StoryboardArtifact['shots'],
+  tracks?: ReturnType<typeof boardTimelines>,
+) {
   const rewrite = activeRewrite(item)
   const source = boardSource(item)
   const beats = rewrite ? undefined : source?.beats
@@ -149,8 +163,11 @@ export function boardFindings(item: BatchItemDTO, shots: StoryboardArtifact['sho
     beats?.length === shots.length &&
     shots.every((s, i) => s.sceneIndex === beats[i].beatIndex && (s.sceneEndIndex ?? s.sceneIndex) === s.sceneIndex)
   const exterior: number[] = []
-  for (const shot of shots) {
+  const timeline = tracks ?? boardTimelines(item, shots, source)
+  for (const [index, shot] of shots.entries()) {
     const at = `第 ${shot.shotIndex} 镜`
+    const track = timeline[index]
+    for (const issue of track.issues) notices.push(`${at} · ${issue}`)
     const first = shot.sceneIndex,
       last = shot.sceneEndIndex ?? first
     for (let n = first; n <= Math.min(last, first + 2000); n++) covered.add(n)
@@ -163,7 +180,15 @@ export function boardFindings(item: BatchItemDTO, shots: StoryboardArtifact['sho
       if (specified && value && value !== '待核对' && key(value) !== key(specified))
         notices.push(`${at}${label}与原稿「${specified}」不同，请确认是否有意调整。`)
       if (!value || value === '待核对') notices.push(`${at}${label}未明确，请核对。`)
-      else if (camera[field] && key(value) !== key(camera[field]))
+      else if (
+        camera[field] &&
+        key(value) !== key(camera[field]) &&
+        !(
+          track.cuts.length > 1 &&
+          (/组合|组接|多段|分段|多镜|多景别|切换|内含|[、→]|montage|multiple/i.test(value) ||
+            key(value).includes(key(camera[field])))
+        )
+      )
         notices.push(`${at}${label}「${value}」与提示词「${camera[field]}」可能不一致。`)
     }
     const visual = (shot.videoPrompt || '').split('镜尾')[0].replace(/“[^”]*”/g, '')
