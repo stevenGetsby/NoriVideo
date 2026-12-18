@@ -227,6 +227,9 @@ export function boardFindings(
   for (const [index, shot] of shots.entries()) {
     const at = `第 ${shot.shotIndex} 镜`
     const track = timeline[index]
+    const label = /^\s*(?:【|\[)\s*(?:镜头|shot)\s*#?\s*(\d{1,6})\s*(?:】|\])/i.exec(shot.videoPrompt || '')
+    if (label && Number(label[1]) !== shot.shotIndex)
+      notices.push(`${at} · 提示词开头标为「${label[0].trim()}」，可能是分段内编号，请确认。`)
     for (const issue of track.issues) notices.push(`${at} · ${issue}`)
     const first = shot.sceneIndex,
       last = shot.sceneEndIndex ?? first

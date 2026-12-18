@@ -47,8 +47,8 @@ export type PackageAudit = {
   failureCostCny?: number
   contextKey?: string
   fingerprintVersion?: 2
-  contractVersion?: 1
-  guide?: { steps: string[]; linked: string[]; deliveries: { action:string; paths:string[] }[] }
+  contractVersion?: 1 | 2
+  guide?: { required?: string[]; missing?: string[]; responses?: string[]; steps: string[]; linked: string[]; deliveries: { action:string; paths:string[] }[] }
 }
 export type PackageSession = {
   audit: PackageAudit
@@ -197,10 +197,11 @@ export function preparePackageSession(
       throw Error('准备步骤必须来自当前安装包并按原顺序选择，最多六步，请为生成保留请求预算。')
     }
   }
-  const contractVersion = continuing ? previous?.contractVersion : 1
-  const guide = contractVersion ? skillGuide(instructions,files,preloaded) : undefined
+  const contractVersion = continuing ? previous?.contractVersion : 2
+  const guide = contractVersion ? skillGuide(instructions,files,preloaded,contractVersion === 2) : undefined
+  const evidence = contractVersion === 2 ? {required,missing,responses:[...(continuing ? previous?.guide?.responses ?? [] : [])]} : {}
   const audit: PackageAudit = {
-    ...(guide ? {contractVersion,guide:{steps:guide.steps,linked:guide.linked,deliveries:[...(continuing ? previous?.guide?.deliveries ?? [] : [])]}} : {}),
+    ...(guide ? {contractVersion,guide:{...evidence,steps:guide.steps,linked:guide.linked,deliveries:[...(continuing ? previous?.guide?.deliveries ?? [] : [])]}} : {}),
     ...(stage==='script_rewrite' && (!continuing || previous?.sceneBudget) ? {sceneBudget:true} : {}),
     ...(planBoard ? {planBoard:true} : {}),
     ...(steps ? {steps,stepResults:[]} : {}),
@@ -374,6 +375,7 @@ export async function runPackageRequest(
         if (session.onRequest) await session.onRequest(action,audit.requests,audit.limit)
       }
       const result = saved ? { ...saved, chargedCostCny: 0, usage: undefined } : await invoke(context)
+      if (!saved) audit.guide?.responses?.push(action)
       if (!saved && pendingPaths.length) audit.guide?.deliveries.push({action,paths:pendingPaths})
       pendingPaths=[]
       if (saved) {
