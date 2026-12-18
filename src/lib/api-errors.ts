@@ -11,6 +11,7 @@ import {
 } from '@/lib/llm-observe/internal-stream-context'
 import { getTaskFlowMeta } from '@/lib/llm-observe/stage-pipeline'
 import { requiredPermissionsForApiPath } from '@/lib/account/permissions'
+import { admission } from '@/lib/system/maintenance'
 import { withAccountPermissionContext } from '@/lib/account/request-context'
 
 type RouteParamValue = string | string[] | undefined
@@ -486,7 +487,11 @@ export function apiHandler<TParams extends RouteParams>(handler: ApiHandler<TPar
         try {
           const response = await withAccountPermissionContext(
             accountPermissions,
-            async () => await withInternalLLMStreamCallbacks(streamCallbacks, async () => await handler(req, ctx)),
+            async () => {
+              const execute = () => withInternalLLMStreamCallbacks(streamCallbacks, async () => await handler(req, ctx))
+              const trustedWorker = process.env.INTERNAL_TASK_TOKEN && req.headers.get('x-internal-task-token') === process.env.INTERNAL_TASK_TOKEN
+              return trustedWorker ? execute() : admission.run({path:req.nextUrl.pathname},execute)
+            },
             routeContext.projectId,
             req.nextUrl.pathname,
             req.method,

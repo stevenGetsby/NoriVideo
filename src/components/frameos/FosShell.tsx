@@ -23,7 +23,7 @@ import { assignmentAttentionCount } from './assignments-view-model'
 import { useAccountBalance, type DailyBalanceUsage } from '@/hooks/common/useAccountBalance'
 import { SupportGroupQrCard, type SupportGroupQrInfo } from '@/components/billing/SupportGroupQrCard'
 import type { PointMode } from '@/lib/billing/point-mode'
-import { FeedbackModal, AccountModal, UpdatesToast } from './FosShellModals'
+import { FeedbackModal, AccountModal } from './FosShellModals'
 import Gear from '@/components/ui/icons/ph/gear-six'
 import Bolt from '@/components/ui/icons/ph/lightning'
 import { StudioAvatar, StudioSearchTrigger } from './StudioControls'
@@ -84,7 +84,7 @@ const primaryNav: NavItem[] = [
 const secondaryNav: Array<{ key: 'records' | 'feedback' | 'updates'; label: string; icon: AppIconName }> = [
   { key: 'records', label: '服务记录', icon: 'receipt' },
   { key: 'feedback', label: '问题反馈', icon: 'infoCircle' },
-  { key: 'updates', label: '检查更新', icon: 'refresh' },
+  { key: 'updates', label: '更新日志', icon: 'refresh' },
 ]
 
 const TEST_MODE = process.env.NEXT_PUBLIC_NORI_TEST_MODE === 'true'
@@ -537,16 +537,15 @@ function Sidebar({
     return () => window.removeEventListener('studio-account',showAccount)
   }, [])
   const [modal, setModal] = useState<'feedback' | 'account' | null>(initialPanel)
-  const [toast, setToast] = useState(false)
+  const updatesRouter=useRouter()
 
   useEffect(() => {
     if (!collapsed) return
     setModal(null)
-    setToast(false)
   }, [collapsed])
 
   const onFooter = (key: 'feedback' | 'updates') => {
-    if (key === 'updates') { setToast(true); return }
+    if (key === 'updates') { updatesRouter.push({pathname:'/updates'}); return }
     setModal(key)
   }
 
@@ -747,7 +746,6 @@ function Sidebar({
           onClose={() => setModal(null)}
         />
       ) : null}
-      {!collapsed && toast ? <UpdatesToast onDone={() => setToast(false)} /> : null}
       {resizeHandle}
     </aside>
   )
