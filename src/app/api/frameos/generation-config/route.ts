@@ -19,12 +19,12 @@ import {
   canvasVideoAspectRatioOptions,
   isBopbopGptImageModelKey,
   isBopbopModelKey,
+  isOpenLuxImageModelKey,
   resolveVideoModelSurfaceFlags,
   videoSoundPolicy,
 } from '@/lib/canvas/generator-options'
 import { huimengiRatios } from '@/lib/providers/huimengi/image-ratios'
 import { openLuxSizeOptions } from '@/lib/providers/openlux/image-sizes'
-import { isOpenLuxImageModelKey } from '@/lib/canvas/generator-options'
 import { parseModelKeyStrict } from '@/lib/model-config-contract'
 import { getFrameos3DModelAvailability } from '@/lib/model3d/frameos-3d-provider'
 import { resolveCanvasGenerationInputSchema } from '@/lib/canvas/generation-input-schema'

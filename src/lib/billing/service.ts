@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { logError as _ulogError } from '@/lib/logging/core'
 import { getLogContext } from '@/lib/logging/context'
-import { getAccountActorContext } from '@/lib/account/request-context'
+import { getAccountActorContext, resolveGenerationPayerId } from '@/lib/account/request-context'
 import { getServiceLlmConfig } from '@/lib/service-config'
 import { prisma } from '@/lib/prisma'
 import { parseModelKeyStrict } from '@/lib/model-config-contract'
@@ -62,7 +62,6 @@ import type {
 } from './types'
 import { BUILTIN_PRICING_VERSION } from '@/lib/model-pricing/version'
 import { requireGenerationCredit } from './generation-gate'
-import { resolveGenerationPayerId } from '@/lib/account/request-context'
 
 type CostInput = {
   apiType: ApiType

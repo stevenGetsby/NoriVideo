@@ -107,21 +107,6 @@ html[data-nori-theme="light"] {
   --nori-s-f472b6: 164 45 112;
 }
 
-html[data-nori-theme="light"] :not(.nori-force-dark):not(.nori-force-dark *) {
-  --nori-s-a9aabb: 99 102 110;
-  --nori-s-d5d6e0: 69 71 79;
-  --nori-s-8d8ea0: 99 102 110;
-  --fos-success: #1f7a4d;
-  --fos-success-soft: #e9f5ee;
-  --fos-warning: #b45309;
-  --fos-warning-soft: #fcf1df;
-  --fos-danger: #c42b31;
-  --fos-danger-text: #c42b31;
-  --fos-danger-soft: #fceded;
-  --fos-info: #2a6fbf;
-  --fos-info-soft: #eaf2fb;
-}
-
 /* Inherit light tokens from the root. Forced-dark surfaces reset them locally. */
 html[data-nori-theme="light"] {
   --nori-t-8f9bff: 4 61 114;

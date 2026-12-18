@@ -25,8 +25,7 @@ import {
 import { bopPrices } from '@/lib/providers/bopbop/pricing-sync'
 import { readOpenLuxLiveModelPrice } from '@/lib/providers/openlux/pricing-sync'
 import { assignedPrice,enterpriseRates } from '@/lib/billing/enterprise-context'
-import { getServiceLlmConfig } from '@/lib/service-config'
-import type { RouteFixedRetailPrice } from '@/lib/service-config'
+import { getServiceLlmConfig, type RouteFixedRetailPrice } from '@/lib/service-config'
 
 export { extractPricingSnapshot, type PricingSnapshot }
 

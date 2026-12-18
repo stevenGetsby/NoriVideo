@@ -1,5 +1,4 @@
-import type { Session } from 'next-auth'
-import { getServerSession } from 'next-auth'
+import { getServerSession, type Session } from 'next-auth'
 import { redirect } from 'next/navigation'
 import { authOptions } from '@/lib/auth'
 import { PlatformAdminShell } from '@/components/admin/PlatformAdminShell'

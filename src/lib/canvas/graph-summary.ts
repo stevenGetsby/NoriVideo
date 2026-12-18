@@ -1,5 +1,13 @@
-import type { CanvasGenerationHistoryItem, CanvasHistorySummaryItemV1, CanvasNode, CanvasNodeData, CanvasNodeSummaryV1, CanvasPlaylistItem } from '@/features/canvas/types'
-import { createCanvasNodeDetailVersion, getCanvasCurrentCostLabel } from '@/features/canvas/types'
+import {
+  createCanvasNodeDetailVersion,
+  getCanvasCurrentCostLabel,
+  type CanvasGenerationHistoryItem,
+  type CanvasHistorySummaryItemV1,
+  type CanvasNode,
+  type CanvasNodeData,
+  type CanvasNodeSummaryV1,
+  type CanvasPlaylistItem,
+} from '@/features/canvas/types'
 
 export const CANVAS_SUMMARY_VIEW = 'summary-v1'
 export const CANVAS_DETAIL_VIEW = 'detail-v1'

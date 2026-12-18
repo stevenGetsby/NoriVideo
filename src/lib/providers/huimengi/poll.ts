@@ -2,9 +2,8 @@ import { getProviderConfig } from '@/lib/api-config'
 import type { PollResult } from '@/lib/async-poll'
 import { providerFailure } from '@/lib/errors/provider-failure'
 import { pickVideoResultMetadata } from '@/lib/video-result'
-import { asRecord, readFiniteNumber, readString, requestHuimengi } from './client'
+import { asRecord, readFiniteNumber, readString, requestHuimengi, type JsonRecord } from './client'
 import { decodeHuimengiExternalToken, type HuimengiAsyncType } from './external-id'
-import type { JsonRecord } from './client'
 
 function imageUrls(record: JsonRecord): string[] {
   const urls: string[] = []
