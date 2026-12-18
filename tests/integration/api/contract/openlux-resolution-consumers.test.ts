@@ -105,6 +105,9 @@ const prismaMock = vi.hoisted(() => ({
     findFirst: vi.fn(async (): Promise<Record<string, unknown> | null> => null),
     findMany: vi.fn(async (): Promise<Array<Record<string, unknown>>> => []),
   },
+  opsAuditLog: {
+    findFirst: vi.fn(async () => null),
+  },
 }))
 
 const submitTaskMock = vi.hoisted(() =>

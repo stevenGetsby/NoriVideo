@@ -371,7 +371,7 @@ describe('OpenLux no-resolution UI contract across CanvasGenerator, multi-model 
     // Passive mount must not dirty autosave before user edits
     expect(onDraftChange).not.toHaveBeenCalled()
     const parameterButton = container.querySelector('button[aria-label="生成参数"]') as HTMLButtonElement
-    expect(parameterButton.textContent).toContain('9:16 · 高 · 1张')
+    expect(parameterButton.textContent).toContain('9:16 · 1152×2048 · 高 · 1张')
     expect(parameterButton.textContent).not.toContain('2K')
 
     const submitButton = container.querySelector('button.nori-canvas-generate-button') as HTMLButtonElement
