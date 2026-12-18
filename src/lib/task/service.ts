@@ -202,6 +202,8 @@ export async function rollbackTaskBillingForTask(params: {
 }
 
 export async function createTask(input: CreateTaskInput) {
+  const { assertAdmission } = await import('@/lib/system/maintenance')
+  await assertAdmission(input.type)
   const model = taskModel
 
   if (input.dedupeKey) {

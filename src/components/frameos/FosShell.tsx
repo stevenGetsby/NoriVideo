@@ -23,7 +23,7 @@ import { assignmentAttentionCount } from './assignments-view-model'
 import { useAccountBalance, type DailyBalanceUsage } from '@/hooks/common/useAccountBalance'
 import { SupportGroupQrCard, type SupportGroupQrInfo } from '@/components/billing/SupportGroupQrCard'
 import type { PointMode } from '@/lib/billing/point-mode'
-import { FeedbackModal, AccountModal, UpdatesToast } from './FosShellModals'
+import { FeedbackModal, AccountModal } from './FosShellModals'
 import Gear from '@/components/ui/icons/ph/gear-six'
 import Bolt from '@/components/ui/icons/ph/lightning'
 import { StudioAvatar, StudioSearchTrigger } from './StudioControls'
@@ -71,7 +71,7 @@ interface NavItem {
 const primaryNav: NavItem[] = [
   { key: 'projects', label: '我的项目', href: '/projects', icon: 'folder' },
   { key: 'assignments', label: '我的任务', href: '/my-assignments', icon: 'clipboardCheck' },
-  { key: 'screenwriter', label: '编剧工作台', href: '/writer-workbench', icon: 'edit' },
+  { key: 'screenwriter', label: '剧本库', href: '/writer-workbench', icon: 'edit' },
   { key: 'toolbox', label: '工具箱', href: '/toolbox', icon: 'settingsHexMinor' },
   { key: 'canvas', label: '无限画布', href: '/canvas', icon: 'monitor' },
   { key: 'interactive', label: '影游画布', href: '/interactive', icon: 'film' },
@@ -84,7 +84,7 @@ const primaryNav: NavItem[] = [
 const secondaryNav: Array<{ key: 'records' | 'feedback' | 'updates'; label: string; icon: AppIconName }> = [
   { key: 'records', label: '服务记录', icon: 'receipt' },
   { key: 'feedback', label: '问题反馈', icon: 'infoCircle' },
-  { key: 'updates', label: '检查更新', icon: 'refresh' },
+  { key: 'updates', label: '更新日志', icon: 'refresh' },
 ]
 
 const TEST_MODE = process.env.NEXT_PUBLIC_NORI_TEST_MODE === 'true'
@@ -141,7 +141,8 @@ export function FosTitlebar({ title }: { title?: string }) {
   )
 }
 
-function BalancePill({ points, dailyUsage, isMember, pointMode, creditAvailable }: {
+function BalancePill({ sponsored, points, dailyUsage, isMember, pointMode, creditAvailable }: {
+  sponsored?: boolean
   points: number
   dailyUsage: DailyBalanceUsage | null
   isMember: boolean
@@ -188,10 +189,10 @@ function BalancePill({ points, dailyUsage, isMember, pointMode, creditAvailable 
 
   return (
     <div ref={rootRef} className="relative">
-      <button type="button" className="fos-credits" aria-label={`${unlimitedMember ? '我的积分（无限）' : '我的积分'} ${display(points)}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+      <button type="button" className="fos-credits" aria-label={`${unlimitedMember ? '我的积分（无限）' : '我的积分'} ${sponsored ? '无限' : display(points)}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
         <span className="fos-cr-badge blue"><Bolt /></span>
         <span className="fos-cr-label">{unlimitedMember ? '我的积分（无限）' : '我的积分'}</span>
-        <span className={short ? 'text-[var(--fos-danger-text)]' : ''}>{display(points)}</span>
+        <span className={short ? 'text-[var(--fos-danger-text)]' : ''}>{sponsored ? '无限' : display(points)}</span>
       </button>
       {open ? (
         <div className="fos-balance-pop" role="menu">
@@ -199,8 +200,8 @@ function BalancePill({ points, dailyUsage, isMember, pointMode, creditAvailable 
           <div className="fos-bp-cards is-single">
             <div className="fos-bp-card">
               <div className="fos-bp-card-label">可用积分</div>
-              <div className={`fos-bp-card-value${short ? ' text-[var(--fos-danger-text)]' : ''}`}>{display(points)}</div>
-              <div className="fos-bp-card-desc">¥1 = 100 积分 · {isMember
+              <div className={`fos-bp-card-value${short ? ' text-[var(--fos-danger-text)]' : ''}`}>{sponsored ? '无限' : display(points)}</div>
+              <div className="fos-bp-card-desc">¥1 = 100 积分 · {sponsored ? '平台承担生成费用，每日额度仍有效' : isMember
                 ? unlimitedMember
                   ? '无限积分：自己的积分不够时，自动从管理账号补足'
                   : '积分由管理账号分配，不足时请联系管理账号'
@@ -281,7 +282,7 @@ function WorkspaceNavHeader({ collapsed, onToggle, projectNavigation }: {
 
 export function FosHeader({ canvasMode = false, navigation, studio = false }: { canvasMode?: boolean; navigation?: ReactNode; studio?: boolean }) {
   const { data: session } = useSession()
-  const { points, dailyUsage, isMember, pointMode, creditAvailable, inviteIssuerEnabled } = useAccountBalance()
+  const { sponsored, points, dailyUsage, isMember, pointMode, creditAvailable, inviteIssuerEnabled } = useAccountBalance()
   const [screencastCleanMode, setScreencastCleanMode] = useScreencastCleanMode()
   const role = session?.user?.role
   const actionsRef = useRef<HTMLDivElement>(null)
@@ -357,6 +358,7 @@ export function FosHeader({ canvasMode = false, navigation, studio = false }: { 
         ) : null}
         {studio && <StudioSearchTrigger canvas={canvasMode} />}
         <BalancePill
+          sponsored={sponsored}
           points={points}
           dailyUsage={dailyUsage}
           isMember={isMember}
@@ -535,16 +537,15 @@ function Sidebar({
     return () => window.removeEventListener('studio-account',showAccount)
   }, [])
   const [modal, setModal] = useState<'feedback' | 'account' | null>(initialPanel)
-  const [toast, setToast] = useState(false)
+  const updatesRouter=useRouter()
 
   useEffect(() => {
     if (!collapsed) return
     setModal(null)
-    setToast(false)
   }, [collapsed])
 
   const onFooter = (key: 'feedback' | 'updates') => {
-    if (key === 'updates') { setToast(true); return }
+    if (key === 'updates') { updatesRouter.push({pathname:'/updates'}); return }
     setModal(key)
   }
 
@@ -745,7 +746,6 @@ function Sidebar({
           onClose={() => setModal(null)}
         />
       ) : null}
-      {!collapsed && toast ? <UpdatesToast onDone={() => setToast(false)} /> : null}
       {resizeHandle}
     </aside>
   )

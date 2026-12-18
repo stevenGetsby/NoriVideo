@@ -143,6 +143,7 @@ vi.mock('@/lib/billing/ledger', () => ({
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    user: { findMany: async () => [] },
     userPreference: { findUnique: vi.fn(async () => null) },
     membershipSubscription: {
       findUnique: vi.fn(async () => (

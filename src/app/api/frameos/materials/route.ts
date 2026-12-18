@@ -1,4 +1,6 @@
+import { materialCreators, creatorDisplay } from '@/lib/frameos/material-creator'
 import { requireCanvasInProject } from '@/lib/canvas/access'
+import { mountedPersonalScope } from '@/lib/frameos/inherit-scope'
 import { canvasMaterialWhere } from '@/lib/frameos/canvas-material-scope'
 import { NextRequest, NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
@@ -21,7 +23,9 @@ import {
 } from '@/lib/frameos/material-service'
 
 const ALLOWED_TYPES = new Set<FrameosMaterialType>(['image', 'video', 'audio', 'model3d'])
-const ALLOWED_SOURCES = new Set(['toolbox', 'creative', 'production', 'upload'])
+import { generationSource } from '@/lib/frameos/generation-source'
+
+const ALLOWED_SOURCES = new Set(['toolbox', 'canvas', 'batch_workflow', 'creative', 'production', 'upload'])
 const ACCOUNT_MATERIAL_PROJECT_IDS = ['global', 'global-asset-hub'] as const
 
 function cleanText(value: unknown): string {
@@ -126,7 +130,8 @@ export const GET = apiHandler(async (request: NextRequest) => {
   ])
   const workspaceUserIds = workspaceUsers.map((user) => user.id)
   const workspaceUserNames = new Map(workspaceUsers.map((user) => [user.id, user.name]))
-  const matchingCreatorUserIds = creator
+  const creatorId = params.get('creatorId') === 'me' ? actor.actorId : cleanText(params.get('creatorId'))
+  const matchingCreatorUserIds = creatorId ? [creatorId] : creator
     ? workspaceUsers
       .filter((user) => creatorExact
         ? user.name.trim() === creator
@@ -160,6 +165,8 @@ export const GET = apiHandler(async (request: NextRequest) => {
   const privateRows = { projectId: PERSONAL_MATERIAL_PROJECT_ID, personalOwnerId: actor.actorId }
   const sharedRows = { projectId: { in: sharedIds }, personalOwnerId: null }
   const exactWork = Boolean(projectId || workId) && requestedScope !== 'all' && !available
+  const inheritScope = params.get('inherit') === '1' && scopedProjectId && scope === 'project' && !forCanvas && !workId && !deleted && !currentProject
+    ? await mountedPersonalScope(prisma, scopedProjectId, actor.actorId) : null
   const scopeWhere: Prisma.FrameosMaterialWhereInput = forCanvas ? {
     ...canvasMaterialWhere(workspaceUserIds,actor.actorId,projectIds,forCanvas,currentProject ? 'project' : scope,mounted),
     ...(onlyWork ? {projectId:onlyWork} : {}),
@@ -167,38 +174,53 @@ export const GET = apiHandler(async (request: NextRequest) => {
     status: 'ready',
   } : {
     userId: { in: workspaceUserIds },
-    ...(personal ? privateRows : shared || exactWork ? sharedRows : { OR: [sharedRows, privateRows] }),
+    ...(inheritScope ? { OR: [{ projectId: scopedProjectId!, personalOwnerId: null }, inheritScope], status: 'ready' }
+      : personal ? privateRows : shared || exactWork ? sharedRows : { OR: [sharedRows, privateRows] }),
     deletedAt: deleted ? { not: null } : null,
   }
+  // Keep the storage/ACL source stable. Resolve legacy generation links before paging.
+  const byGeneration = ['toolbox','canvas','batch_workflow'].includes(source)
+  async function linkedSources(ids?:string[]) {
+    const result = new Map<string,ReturnType<typeof generationSource>>()
+    if (!workspaceUserIds.length || (ids && !ids.length)) return result
+    const links = await prisma.$queryRaw<Array<{materialId:string; businessSource:string}>>(Prisma.sql`
+      SELECT materialId, CASE WHEN source='batch_workflow'
+        OR COALESCE(NULLIF(params->>'$.batchRunId','null'),'') <> ''
+        OR COALESCE(NULLIF(params->>'$.batchItemId','null'),'') <> '' THEN 'batch_workflow'
+        WHEN source='canvas' OR COALESCE(NULLIF(params->>'$.canvasId','null'),'') <> '' THEN 'canvas'
+        ELSE 'toolbox' END AS businessSource
+      FROM frameos_toolbox_assets
+      WHERE userId IN (${Prisma.join(workspaceUserIds)}) AND materialId IS NOT NULL
+        ${ids ? Prisma.sql`AND materialId IN (${Prisma.join(ids)})` : Prisma.empty}
+      HAVING businessSource <> 'toolbox'`)
+    for (const link of links) result.set(link.materialId,generationSource({source:link.businessSource}))
+    return result
+  }
+  const linked = byGeneration ? await linkedSources() : null
+  const sourceIds = linked ? [...linked].filter(([,kind])=>source === 'toolbox' || source === kind).map(([id])=>id) : []
+  const exported = { metadata:{ path:'$.originType', equals:'workflow-export' } }
+  const generationWhere: Prisma.FrameosMaterialWhereInput = source === 'toolbox'
+    ? { id:{notIn:sourceIds}, OR:[{metadata:{path:'$.originType',equals:Prisma.AnyNull}},{NOT:exported}] }
+    : source === 'batch_workflow' ? { OR:[{id:{in:sourceIds}},exported] } : { id:{in:sourceIds} }
+  const selectedCreators = creatorId || creator ? await materialCreators(workspaceUserIds, { actors: matchingCreatorUserIds }) : null
   const baseWhere: Prisma.FrameosMaterialWhereInput = {
     ...(type ? { type } : {}),
-    ...(source ? { source } : {}),
+    ...(byGeneration ? { source:'toolbox' } : source ? { source } : {}),
     ...(favorite ? { isFavorited: true } : {}),
     ...(canvasId ? { metadata: { path: '$.canvasId', equals: canvasId } } : {}),
-    ...(creator ? {
-      OR: [
-        { ownerName: creatorExact ? { equals: creator } : { contains: creator } },
-        ...(matchingCreatorUserIds.length > 0 ? [{
-          userId: { in: matchingCreatorUserIds },
-          // New subaccount uploads share the workspace userId but retain the
-          // real creator in ownerName. Never attribute every shared row to
-          // the manager; userId is only a fallback for unnamed legacy rows.
-          ...(creatorExact ? { OR: [{ ownerName: null }, { ownerName: '' }] } : {}),
-        }] : []),
-      ],
-    } : {}),
+    ...(selectedCreators ? { id: { in: [...selectedCreators.keys()] } } : {}),
     ...(createdFrom || createdTo ? {
       createdAt: {
         ...(createdFrom ? { gte: createdFrom } : {}),
         ...(createdTo ? { lte: createdTo } : {}),
       },
     } : {}),
-    ...(query ? { AND: [{ OR: [
+    ...(query || byGeneration ? { AND: [...(byGeneration ? [generationWhere] : []), ...(query ? [{ OR: [
       { title: { contains: query } },
       ...(readableProjects.length > 0
         ? [{ projectId: { in: readableProjects.filter((project) => project.name.toLocaleLowerCase().includes(query.toLocaleLowerCase())).map((project) => project.id) } }]
         : []),
-    ] }] } : {}),
+    ] }] : [])] } : {}),
   }
   const missingVoiceWhere: Prisma.FrameosMaterialWhereInput = {
     AND: [scopeWhere, baseWhere, frameosAssetCategoryWhere('character'), { type: 'image' }],
@@ -235,6 +257,8 @@ export const GET = apiHandler(async (request: NextRequest) => {
     ?? await prisma.frameosMaterial.findMany({ where: { ...scopeWhere, id: { in: detailIds } } })
   const materialsById = new Map(materialRows.map((material) => [material.id, material]))
   const orderedMaterials = detailIds.map((id) => materialsById.get(id)).filter((material): material is NonNullable<typeof material> => Boolean(material))
+  const pageCreators = selectedCreators ?? await materialCreators(workspaceUserIds, { page: detailIds })
+  const origins = linked ?? await linkedSources(orderedMaterials.filter(m => m.source === 'toolbox').map(m => m.id))
   const realProjectIds = Array.from(new Set(orderedMaterials
     .map((material) => material.projectId)
     .filter((id) => id !== 'global' && id !== 'global-asset-hub' && id !== PERSONAL_MATERIAL_PROJECT_ID)))
@@ -286,6 +310,7 @@ export const GET = apiHandler(async (request: NextRequest) => {
     },
     materials: orderedMaterials.map((material) => ({
       ...material,
+      businessSource: material.source === 'toolbox' ? ((material.metadata as {originType?:string}|null)?.originType === 'workflow-export' ? 'batch_workflow' : origins.get(material.id) || 'toolbox') : material.source,
       voice: (() => {
         const voice = voicesById.get(characterVoiceMaterialId(material.metadata) || '')
         if (!voice) return null
@@ -295,7 +320,7 @@ export const GET = apiHandler(async (request: NextRequest) => {
       canReturnToPersonal: material.type === 'image' && !material.personalOwnerId && !ACCOUNT_MATERIAL_PROJECT_IDS.some(id => id === material.projectId) && (material.metadata as Record<string,unknown>|null)?.assetAuthor === actor.actorId,
       canEdit: forCanvas ? Boolean(material.personalOwnerId===actor.actorId || (!material.personalOwnerId && (actor.isManagement || (material.metadata as Record<string,unknown>|null)?.assetAuthor===actor.actorId))) : !material.personalOwnerId || material.personalOwnerId === actor.actorId,
       personal: material.personalOwnerId === actor.actorId && material.projectId === PERSONAL_MATERIAL_PROJECT_ID,
-      ownerName: material.ownerName || workspaceUserNames.get(material.userId) || null,
+      ...creatorDisplay(material, pageCreators, workspaceUserNames),
       storageKey: material.storageKey || extractStorageKey(material.resultUrl),
       url: (() => {
         const key = material.storageKey || extractStorageKey(material.resultUrl)

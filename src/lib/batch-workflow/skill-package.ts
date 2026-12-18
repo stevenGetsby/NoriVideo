@@ -107,7 +107,7 @@ export function parseSkillMarkdown(
 } {
   const normalized = (rawSkillMd || '').replace(/\r\n?/g, '\n')
   const match = normalized.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/)
-  const parsedMap: Record<string, string> = {}
+  const parsedMap: Record<string, string> = Object.create(null)
   let body = normalized.trim()
   let hasFrontmatter = false
 
@@ -115,14 +115,20 @@ export function parseSkillMarkdown(
     hasFrontmatter = true
     const fmBlock = match[1]
     body = match[2].trim()
-    for (const line of fmBlock.split('\n')) {
-      const trimmed = line.trim()
-      if (!trimmed || trimmed.startsWith('#')) continue
+    const lines = fmBlock.split('\n')
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]
+      // Nested metadata belongs to the skill. It must never override the stage or name.
+      if (!line || /^[\s#]/.test(line)) continue
       const colonIdx = line.indexOf(':')
       if (colonIdx <= 0) continue
       const key = line.slice(0, colonIdx).trim()
-      const val = stripYamlScalarQuotes(line.slice(colonIdx + 1))
-      if (key) parsedMap[key] = val
+      const raw = line.slice(colonIdx + 1).trim()
+      if (/^[>|][+-]?$/.test(raw)) {
+        const block: string[] = []
+        while (i + 1 < lines.length && (!lines[i+1].trim() || /^\s/.test(lines[i+1]))) block.push(lines[++i].trim())
+        parsedMap[key] = block.join(raw.startsWith('>') ? ' ' : '\n').trim()
+      } else if (key) parsedMap[key] = stripYamlScalarQuotes(raw)
     }
   }
 

@@ -21,6 +21,7 @@ const audioAvailabilityMock = vi.hoisted(() => vi.fn(async () => ({
 })))
 const prepareCanvasOutputsMock = vi.hoisted(() => vi.fn())
 const prismaMock = vi.hoisted(() => ({
+  opsAuditLog: { findFirst: async () => null },
   project: { findMany: vi.fn() },
   user: { findMany: vi.fn() },
   frameosMaterial: {

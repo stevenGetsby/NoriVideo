@@ -50,7 +50,6 @@ interface MockCode {
 interface MockRedemption {
   id: string
   codeId: string
-  batchId?: number | null
   code: string
   issuerType: string
   issuerUserId: string | null
@@ -60,22 +59,12 @@ interface MockRedemption {
   redeemedAt: Date
 }
 
-interface MockInviteBatch {
-  id: number
-  codeId: string
-  label: string | null
-  expiresAt: Date | null
-  trialDurationHours: number | null
-  createdAt: Date
-}
-
 const state = vi.hoisted(() => ({
   actorUserId: 'issuer_a',
   adminAllowed: true,
   users: new Map<string, MockUser>(),
   codes: new Map<string, MockCode>(),
   redemptions: new Map<string, MockRedemption>(),
-  batches: [] as MockInviteBatch[],
   balances: new Map<string, { userId: string; balance: number; totalSpent: number }>(),
   transactions: [] as Array<{
     userId: string
@@ -100,7 +89,6 @@ const state = vi.hoisted(() => ({
   auditLogs: [] as Record<string, unknown>[],
   codeSeq: 1,
   redSeq: 1,
-  batchSeq: 1,
 }))
 
 const prismaMock = vi.hoisted(() => {
@@ -287,29 +275,9 @@ const prismaMock = vi.hoisted(() => {
       ),
     },
     inviteBatch: {
-      findFirst: vi.fn(async ({ where }: { where?: { codeId?: string } } = {}) => {
-        const list = state.batches
-          .filter((b) => !where?.codeId || b.codeId === where.codeId)
-          .sort((a, b) => b.id - a.id)
-        return list[0] ?? null
-      }),
-      findMany: vi.fn(async ({ where }: { where?: { codeId?: string } } = {}) => {
-        return state.batches
-          .filter((b) => !where?.codeId || b.codeId === where.codeId)
-          .sort((a, b) => b.id - a.id)
-      }),
-      create: vi.fn(async ({ data }: { data: { codeId: string; label?: string | null; expiresAt?: Date | null; trialDurationHours?: number | null } }) => {
-        const rec: MockInviteBatch = {
-          id: state.batchSeq++,
-          codeId: data.codeId,
-          label: data.label ?? null,
-          expiresAt: data.expiresAt ?? null,
-          trialDurationHours: data.trialDurationHours ?? null,
-          createdAt: new Date(),
-        }
-        state.batches.push(rec)
-        return rec
-      }),
+      create: vi.fn(async ({data}) => ({...data, id: 1})),
+      findFirst: vi.fn(async () => null),
+      findMany: vi.fn(async () => []),
     },
     platformAccessInviteRedemption: {
       findUnique: vi.fn(async ({ where }: { where: { id?: string; redeemedByUserId?: string } }) => {
@@ -319,7 +287,7 @@ const prismaMock = vi.hoisted(() => {
         }
         return null
       }),
-      findMany: vi.fn(async ({ where, include }: { where?: { issuerUserId?: string | { in?: string[] }; codeId?: { in?: string[] } }; include?: { batch?: boolean } } = {}) => {
+      findMany: vi.fn(async ({ where }: { where?: { issuerUserId?: string | { in?: string[] }; codeId?: { in?: string[] } } } = {}) => {
         let list = Array.from(state.redemptions.values())
         if (typeof where?.issuerUserId === 'string') {
           list = list.filter((r) => r.issuerUserId === where.issuerUserId)
@@ -331,9 +299,7 @@ const prismaMock = vi.hoisted(() => {
           const set = new Set(where.codeId.in)
           list = list.filter((r) => set.has(r.codeId))
         }
-        return list
-          .sort((a, b) => b.redeemedAt.getTime() - a.redeemedAt.getTime())
-          .map((r) => (include?.batch ? { ...r, batch: r.batchId ? state.batches.find((b) => b.id === r.batchId) ?? null : null } : r))
+        return list.sort((a, b) => b.redeemedAt.getTime() - a.redeemedAt.getTime())
       }),
       create: vi.fn(async ({ data }: { data: Omit<MockRedemption, 'id'> }) => {
         for (const existing of state.redemptions.values()) {
@@ -411,7 +377,6 @@ const prismaMock = vi.hoisted(() => {
       const snapUsers = new Map(Array.from(state.users.entries()).map(([k, v]) => [k, { ...v }]))
       const snapCodes = new Map(Array.from(state.codes.entries()).map(([k, v]) => [k, { ...v }]))
       const snapRedemptions = new Map(Array.from(state.redemptions.entries()).map(([k, v]) => [k, { ...v }]))
-      const snapBatchesLen = state.batches.length
       const snapBucketsLen = state.buckets.length
       const snapBalances = new Map(Array.from(state.balances.entries()).map(([k, v]) => [k, { ...v }]))
       const snapLedgers = new Map(Array.from(state.phoneLedgers.entries()).map(([k, v]) => [k, { ...v }]))
@@ -421,7 +386,6 @@ const prismaMock = vi.hoisted(() => {
         state.users = snapUsers
         state.codes = snapCodes
         state.redemptions = snapRedemptions
-        state.batches.length = snapBatchesLen
         state.buckets.length = snapBucketsLen
         state.balances = snapBalances
         state.phoneLedgers = snapLedgers
@@ -532,7 +496,6 @@ describe('Contract: Fixed Whitelist Invite Code API Routes', () => {
     state.users.clear()
     state.codes.clear()
     state.redemptions.clear()
-    state.batches = []
     state.balances.clear()
     state.transactions = []
     state.usages = []
@@ -542,7 +505,6 @@ describe('Contract: Fixed Whitelist Invite Code API Routes', () => {
     state.auditLogs = []
     state.codeSeq = 1
     state.redSeq = 1
-    state.batchSeq = 1
     vi.clearAllMocks()
 
     seedUser({

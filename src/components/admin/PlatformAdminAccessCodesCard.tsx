@@ -1,6 +1,8 @@
 'use client'
 
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { confirmAction } from '@/lib/ui/feedback'
+import { IssuerLimits, IssuerLookup, type Candidate } from './IssuerControls'
 import { AdminAlert } from '@/components/admin/PlatformAdminShell'
 import { AdminRedemptionCodesPanel } from '@/components/admin/AdminRedemptionCodesPanel'
 import {
@@ -167,6 +169,7 @@ interface AdminLedgerPagination {
 }
 
 interface AdminLedgerReconciliation {
+  business?: {name:string;amount:number}[]
   all: {
     totalUsers: number
     activeUsers: number
@@ -443,6 +446,7 @@ interface InviteIssuerRow {
   bonusPoints: number
   grantedAt: string | null
   fixedCode?: IssuerFixedCodeSummary | null
+  quotaUsed?: number
   issuedCount: number
   redeemedCount: number
   ownRemainingPoints?: number
@@ -468,7 +472,7 @@ interface InviteIssuerSummary {
   totalConsumedPoints: number
 }
 
-export function PlatformAdminAccessCodesCard() {
+export function PlatformAdminAccessCodesCard({ section }: { section?: string } = {}) {
   // Separated Reconciliation Consumption Ledger state (Teams vs Personal vs Issuers + Server Pagination)
   const [ledgerTab, setLedgerTab] = useState<LedgerTabKey>('teams')
   const [ledgerRange, setLedgerRange] = useState<LedgerRangeKey>('all')
@@ -509,7 +513,9 @@ export function PlatformAdminAccessCodesCard() {
   const [issuersLoading, setIssuersLoading] = useState(true)
   const [issuerSaving, setIssuerSaving] = useState(false)
   const [issuerSearch, setIssuerSearch] = useState('')
-  const [identifierInput, setIdentifierInput] = useState('')
+  const [candidate, chooseCandidate] = useState<Candidate>()
+  const [limitRow, editLimits] = useState<InviteIssuerRow>()
+  const issuerSeq = useRef(0)
   const [quotaInput, setQuotaInput] = useState('100')
   const [issuerBonusInput, setIssuerBonusInput] = useState('0')
   const [issuerTrialPreset, setIssuerTrialPreset] = useState<Exclude<TrialDurationPresetKey, 'custom'>>('keep')
@@ -643,6 +649,7 @@ export function PlatformAdminAccessCodesCard() {
   }, [issuerPage, ledgerActiveOnly, ledgerPageSize, ledgerRange, ledgerSearch, personalPage, teamPage])
 
   const loadIssuers = useCallback(async (q = '') => {
+    const seq=++issuerSeq.current
     setIssuersLoading(true)
     try {
       const qs = q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''
@@ -652,12 +659,13 @@ export function PlatformAdminAccessCodesCard() {
         summary?: InviteIssuerSummary
         issuers?: InviteIssuerRow[]
       }
+      if(seq!==issuerSeq.current)return
       setIssuers(Array.isArray(data.issuers) ? data.issuers : [])
       if (data.summary) setIssuerSummary(data.summary)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '加载白名单列表失败')
+      if(seq===issuerSeq.current)setError(err instanceof Error ? err.message : '加载白名单列表失败')
     } finally {
-      setIssuersLoading(false)
+      if(seq===issuerSeq.current)setIssuersLoading(false)
     }
   }, [])
 
@@ -694,19 +702,31 @@ export function PlatformAdminAccessCodesCard() {
     }
   }, [])
 
+  useEffect(()=>{
+    if(section && section!=='issuers')return
+    const timer=setTimeout(()=>void loadIssuers(issuerSearch),issuerSearch?240:0)
+    return()=>{clearTimeout(timer);issuerSeq.current++}
+  },[section,issuerSearch,loadIssuers])
   useEffect(() => {
-    void Promise.all([loadIssuers(), loadCodes(), loadConsumptionLedger({ range: 'all', q: '' })])
+    if (!section || section === 'codes') void loadCodes()
+    if (!section || section === 'ledger') void loadConsumptionLedger({ range: 'all', q: '' })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadIssuers, loadCodes])
+  }, [section, loadIssuers, loadCodes])
 
   const handleGrantIssuer = async (event: FormEvent) => {
     event.preventDefault()
     if (issuerSaving) return
-    const cleanId = identifierInput.trim()
+    const cleanId = candidate?.userId
     if (!cleanId) {
-      setError('请输入要开白的 11 位手机号或用户名。')
+      setError('请先选择匹配的账号。')
       return
     }
+    if (candidate?.existing && !await confirmAction({
+      title: '更新白名单账号？',
+      message: '此操作会启用固定码，并按总配额重设固定码上限。仅改配额请使用列表中的“调整配额”。',
+      details: [['账号', candidate.name], ['总配额', quotaInput.trim() && Number(quotaInput) ? quotaInput : '不限']],
+      confirmLabel: '确认更新', focusCancel: true,
+    })) return
     setIssuerSaving(true)
     setError('')
     setNotice('')
@@ -718,7 +738,7 @@ export function PlatformAdminAccessCodesCard() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          identifier: cleanId,
+          identifier: cleanId, byId:true,
           enabled: true,
           quota: parsedQuota,
           bonusPoints: Number.isFinite(parsedBonus) ? parsedBonus : 0,
@@ -727,7 +747,8 @@ export function PlatformAdminAccessCodesCard() {
       })
       if (!res.ok) throw new Error(await readApiErrorMessage(res, '开白操作失败'))
       const data = (await res.json()) as { issuer?: { name: string; phoneMasked: string | null; quota: number | null } }
-      setIdentifierInput('')
+      chooseCandidate(undefined)
+      setQuotaInput('100');setIssuerBonusInput('0');setIssuerTrialPreset('keep')
       setNotice(
         `已为「${data.issuer?.name || cleanId}」${data.issuer?.phoneMasked ? `（${data.issuer.phoneMasked}）` : ''}开通邀请码分发白名单（配额：${data.issuer?.quota ?? '不限'}）。`,
       )
@@ -750,7 +771,7 @@ export function PlatformAdminAccessCodesCard() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          identifier: row.userId,
+          identifier: row.userId, byId:true,
           enabled: nextEnabled,
           quota: row.quota,
           bonusPoints: row.bonusPoints,
@@ -772,13 +793,7 @@ export function PlatformAdminAccessCodesCard() {
     }
   }
 
-  const handleEditIssuerQuota = (row: InviteIssuerRow) => {
-    setIdentifierInput(row.name)
-    setQuotaInput(row.quota === null ? '' : String(row.quota))
-    setIssuerBonusInput(String(row.bonusPoints))
-    setIssuerTrialPreset('keep')
-    setNotice(`已填入「${row.name}」当前配额参数，修改后点击「开白 / 更新」即可保存。`)
-  }
+  const handleEditIssuerQuota = (row: InviteIssuerRow) => editLimits(row)
 
   const handleCreate = async (event: FormEvent) => {
     event.preventDefault()
@@ -887,13 +902,13 @@ export function PlatformAdminAccessCodesCard() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: editingCode.id,
-          maxUses: nextMaxUses,
+          ...(editingCode.source==='issuers'?{}:{maxUses: nextMaxUses}),
           expiresAt: nextExpiresAt,
           ...trialResult.patch,
         }),
       })
       if (!res.ok) throw new Error(await readApiErrorMessage(res, '更新邀请码参数失败'))
-      setNotice(`邀请码 ${editingCode.code} 配额、有效期与单人试用期限已更新。`)
+      setNotice(`邀请码 ${editingCode.code} ${editingCode.source==='issuers'?'':'配额、'}有效期与单人试用期限已更新。`)
       setEditingCode(null)
       await Promise.all([loadIssuers(issuerSearch), loadCodes()])
     } catch (err) {
@@ -973,10 +988,10 @@ export function PlatformAdminAccessCodesCard() {
         <div className="flex items-center font-mono text-[12px] font-semibold text-sky-200 md:col-span-2">
           {titlePrefix} {editingCode.code}
         </div>
-        <label className="space-y-1 text-[11.5px] md:col-span-2">
+        {editingCode.source==='issuers'?<p className="md:col-span-2">配额请在账号行点击「调整配额」</p>:<label className="space-y-1 text-[11.5px] md:col-span-2">
           <span className="text-white/70">可用上限 (0=不限)</span>
           <input type="number" min={0} max={100000} value={editCodeMaxUses} onChange={(e) => setEditCodeMaxUses(e.target.value)} className="fos-input h-8 w-full font-mono text-[12px]" />
-        </label>
+        </label>}
         <label className="space-y-1 text-[11.5px] md:col-span-3">
           <span className="text-white/70">码有效期截止（清空=永久）</span>
           <input type="datetime-local" value={editCodeExpiresLocal} onChange={(e) => setEditCodeExpiresLocal(e.target.value)} className="fos-input h-8 w-full font-mono text-[11.5px]" />
@@ -1024,7 +1039,7 @@ export function PlatformAdminAccessCodesCard() {
   return (
     <div className="mt-6 space-y-6">
       {/* 0) Separated Reconciliation Consumption Ledger: Teams vs Personal vs Issuers + Pagination */}
-      <section className="nori-admin-panel" data-testid="admin-consumption-ledger">
+      {(!section || section === 'ledger') && <section className="nori-admin-panel" data-testid="admin-consumption-ledger">
         <div className="nori-admin-panel-head">
           <div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1076,6 +1091,10 @@ export function PlatformAdminAccessCodesCard() {
         </div>
 
         <div className="nori-admin-panel-body space-y-4">
+          {Boolean(reconciliation.business?.length) && <div className="flex flex-wrap items-center gap-2" aria-label="所选时段全站业务消耗">
+            <strong>所选时段 · 全站业务消耗</strong>
+            {reconciliation.business?.map(b=><span className="nori-admin-pill" key={b.name}>{b.name} ¥{b.amount.toFixed(4)}</span>)}
+          </div>}
           {/* 3-Card Site Reconciliation Strip: Site Total = Team + Personal */}
           {(() => {
             const isAll = ledgerRange === 'all'
@@ -1208,7 +1227,7 @@ export function PlatformAdminAccessCodesCard() {
                 type="text"
                 value={ledgerSearch}
                 onChange={(e) => setLedgerSearch(e.target.value)}
-                placeholder="搜团队 / 成员 / 个人 / 手机 / 邀请码"
+                placeholder="搜团队 / 用户名 / ID / 手机 / 邀请码"
                 className="fos-input h-8 w-[240px] text-[12px]"
               />
               {ledgerSearch ? (
@@ -1827,10 +1846,10 @@ export function PlatformAdminAccessCodesCard() {
             </div>
           )}
         </div>
-      </section>
+      </section>}
 
       {/* 1) Whitelist Invite Issuers Panel */}
-      <section className="nori-admin-panel" data-testid="admin-invite-issuers-card">
+      {(!section || section === 'issuers') && <section className="nori-admin-panel" data-testid="admin-invite-issuers-card">
         <div className="nori-admin-panel-head">
           <div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1841,18 +1860,18 @@ export function PlatformAdminAccessCodesCard() {
               <span className="nori-admin-pill">名下累计消耗 ¥{issuerSummary.totalConsumedCny.toFixed(2)}</span>
             </div>
             <p>
-              仅在此处开白的账号，才可在用户端（/zh/invites）使用「1 枚固定可复用邀请码」（支持设置有效期与启停）并查看名下每个受邀注册账户的消耗与充值统计；未开白账号零入口且无法分发解锁码。
+              这里搜索已开白或曾开白的账号。新增账号请在下方输入用户名或完整手机号。账号总配额包含历史用量，固定码另有使用上限，两项均不限时才不限制次数。
             </p>
           </div>
           <div className="flex items-center gap-2">
             <input
               type="text"
               value={issuerSearch}
-              onChange={(e) => setIssuerSearch(e.target.value)}
+              onChange={(e) => {issuerSeq.current++;setIssuerSearch(e.target.value)}}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void loadIssuers(issuerSearch)
               }}
-              placeholder="搜索用户名 / 手机号"
+              placeholder="搜索用户名 / ID / 手机号"
               className="fos-input h-8 w-[180px] text-[12px]"
             />
             <button
@@ -1871,23 +1890,14 @@ export function PlatformAdminAccessCodesCard() {
           {notice ? <AdminAlert tone="success" onDismiss={() => setNotice('')}>{notice}</AdminAlert> : null}
 
           <form onSubmit={(e) => void handleGrantIssuer(e)} className="grid gap-3 md:grid-cols-12">
-            <label className="space-y-1 text-[12px] md:col-span-3">
-              <span className="text-white/70">手机号（11位）或用户名</span>
-              <input
-                type="text"
-                value={identifierInput}
-                onChange={(e) => setIdentifierInput(e.target.value)}
-                disabled={issuerSaving}
-                placeholder="如 17601426829 或 创作者_8A1F"
-                className="fos-input w-full"
-                data-testid="admin-whitelist-identifier-input"
-              />
-            </label>
+            <IssuerLookup selected={candidate} disabled={issuerSaving} choose={row=>{
+              chooseCandidate(row);setQuotaInput(row?.existing?String(row.quota??0):'100');setIssuerBonusInput(String(row?.bonusPoints??0));setIssuerTrialPreset('keep')
+            }}/>
             <label className="space-y-1 text-[12px] md:col-span-2">
-              <span className="text-white/70">发码总配额（留空=不限）</span>
+              <span className="text-white/70">账号总配额（0 或留空不限）</span>
               <input
                 type="number"
-                min={1}
+                min={0}
                 max={100000}
                 value={quotaInput}
                 onChange={(e) => setQuotaInput(e.target.value)}
@@ -1928,7 +1938,7 @@ export function PlatformAdminAccessCodesCard() {
             <div className="flex items-end md:col-span-2">
               <button
                 type="submit"
-                disabled={issuerSaving}
+                disabled={issuerSaving || !candidate}
                 className="fos-btn fos-btn-primary fos-btn-sm w-full justify-center"
                 data-testid="admin-whitelist-grant-btn"
               >
@@ -1938,6 +1948,10 @@ export function PlatformAdminAccessCodesCard() {
             </div>
           </form>
 
+          {limitRow && <IssuerLimits row={limitRow} close={()=>editLimits(undefined)} saved={message=>{
+            if(candidate?.userId===limitRow.userId){chooseCandidate(undefined);setQuotaInput('100');setIssuerBonusInput('0');setIssuerTrialPreset('keep')}
+            editLimits(undefined);setError('');setNotice(message);void loadIssuers(issuerSearch);void loadCodes()
+          }}/>}
           {editingCode?.source === 'issuers' ? renderAccessCodeEditForm('编辑固定码') : null}
 
           <div className="overflow-x-auto rounded-xl border border-white/10">
@@ -1946,7 +1960,7 @@ export function PlatformAdminAccessCodesCard() {
                 <tr>
                   <th className="px-3.5 py-2.5 font-medium">账号</th>
                   <th className="px-3.5 py-2.5 font-medium">白名单状态</th>
-                  <th className="px-3.5 py-2.5 font-medium">已发 / 配额</th>
+                  <th className="px-3.5 py-2.5 font-medium">已用 / 上限</th>
                   <th className="px-3.5 py-2.5 font-medium">本人账号消耗</th>
                   <th className="px-3.5 py-2.5 font-medium">名下学员数</th>
                   <th className="px-3.5 py-2.5 font-medium">名下学员总消耗</th>
@@ -2002,17 +2016,15 @@ export function PlatformAdminAccessCodesCard() {
                           </td>
                           <td className="px-3.5 py-2.5">
                             <span
-                              className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] ${
-                                row.enabled
-                                  ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-300'
-                                  : 'border-white/15 bg-white/5 text-white/50'
-                              }`}
+                              className="issuer-state" data-enabled={row.enabled}
                             >
                               {row.enabled ? '已开白' : '已关白'}
                             </span>
                           </td>
                           <td className="px-3.5 py-2.5 font-mono text-white/85">
-                            {row.issuedCount} / {row.quota === null ? '不限' : row.quota}
+                            <button className="fos-btn fos-btn-sm" type="button" onClick={()=>handleEditIssuerQuota(row)}>调整配额</button>
+                            <div>账号 {row.quotaUsed??row.redeemedCount} / {row.quota??'不限'}</div>
+                            {row.fixedCode&&<div>固定码 {row.fixedCode.usedCount} / {row.fixedCode.maxUses||'不限'}</div>}
                             <span className="ml-1.5 text-[10px] text-white/45">(+{row.bonusPoints}分)</span>
                           </td>
                           <td className="px-3.5 py-2.5">
@@ -2061,13 +2073,7 @@ export function PlatformAdminAccessCodesCard() {
                                   </button>
                                 </>
                               ) : null}
-                              <button
-                                type="button"
-                                onClick={() => handleEditIssuerQuota(row)}
-                                className="fos-btn fos-btn-ghost fos-btn-sm"
-                              >
-                                调配额
-                              </button>
+
                               <button
                                 type="button"
                                 disabled={togglingIssuerId === row.userId}
@@ -2156,10 +2162,10 @@ export function PlatformAdminAccessCodesCard() {
             </table>
           </div>
         </div>
-      </section>
+      </section>}
 
       {/* 2) Platform Official & Whitelisted Access Codes Overview (split into two sections) */}
-      <section className="nori-admin-panel" data-testid="admin-access-codes-card">
+      {(!section || section === 'codes') && <section className="nori-admin-panel" data-testid="admin-access-codes-card">
         <div className="nori-admin-panel-head">
           <div>
             <div className="flex flex-wrap items-center gap-2">
@@ -2523,10 +2529,10 @@ export function PlatformAdminAccessCodesCard() {
             )
           })()}
         </div>
-      </section>
+      </section>}
 
       {/* 3) Admin Credit Redemption Codes Management */}
-      <AdminRedemptionCodesPanel />
+      {(!section || section === 'redeem') && <AdminRedemptionCodesPanel />}
 
       <StudentAccessExpiryModal
         open={Boolean(expiryModalTarget)}

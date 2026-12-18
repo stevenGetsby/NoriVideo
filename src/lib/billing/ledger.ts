@@ -126,6 +126,7 @@ export async function getBalance(userId: string) {
 }
 
 export type FundingSource = {
+  sponsored?: boolean
   isMember: boolean
   /** Not a member account: null. */
   pointMode: PointMode | null
@@ -137,10 +138,10 @@ export type FundingSource = {
 export async function resolveFundingSource(userId: string): Promise<FundingSource> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { role: true, workspaceOwnerId: true, pointMode: true },
+    select: { role: true, status: true, workspaceOwnerId: true, pointMode: true },
   })
   if (!user || isWorkspaceOwnerRole(normalizeAccountRole(user.role)) || !user.workspaceOwnerId || user.workspaceOwnerId === userId) {
-    return { isMember: false, pointMode: null, ownerUserId: null }
+    return { isMember: false, pointMode: null, ownerUserId: null, ...(isSponsoredManager(user) ? { sponsored: true } : {}) }
   }
   return { isMember: true, pointMode: normalizePointMode(user.pointMode), ownerUserId: user.workspaceOwnerId }
 }
@@ -150,11 +151,21 @@ export async function resolveFundingSource(userId: string): Promise<FundingSourc
  * the manager's non-negative balance. The manager balance is never returned
  * to clients, only the resulting boolean.
  */
+function isSponsoredManager(user?: { role?: string | null; status?: string | null; pointMode?: string | null } | null) {
+  return user?.status === 'active' && (user.role === 'super_admin' || user.role === 'admin') && user.pointMode === 'sponsored'
+}
+
+// Only a locked billing reservation can set this flag. Ignore caller metadata.
+function sponsoredFreeze(raw?: string | null) {
+  try { return !!raw && JSON.parse(raw)?.platformSponsoredV1 === true } catch { return false }
+}
+
 export async function getSpendableBalance(userId: string) {
   const [own, funding] = await Promise.all([getBalance(userId), resolveFundingSource(userId)])
   let spendableCny = own.balance
   if (funding.pointMode === 'unlimited' && funding.ownerUserId) {
-    const owner = await getBalance(funding.ownerUserId)
+    const [owner, account] = await Promise.all([getBalance(funding.ownerUserId), prisma.user.findUnique({ where: { id: funding.ownerUserId }, select: { status: true, role: true, pointMode: true } })])
+    funding.sponsored = isSponsoredManager(account)
     spendableCny = normalizeMoney(own.balance + Math.max(owner.balance, 0))
   }
   return { own, spendableCny, ...funding }
@@ -172,15 +183,18 @@ async function lockPayerRows(
   extraIds: string[] = [],
 ) {
   const ids = Array.from(new Set([payerId, ...extraIds, ...(funding.ownerUserId ? [funding.ownerUserId] : [])])).sort()
-  const rows = await tx.$queryRaw<Array<{ id: string; status: string | null; pointMode: string | null; workspaceOwnerId: string | null }>>(
-    Prisma.sql`SELECT id, status, pointMode, workspaceOwnerId FROM user WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`,
+  const rows = await tx.$queryRaw<Array<{ id: string; role: string; status: string | null; pointMode: string | null; workspaceOwnerId: string | null }>>(
+    Prisma.sql`SELECT id, status, pointMode, workspaceOwnerId, role FROM user WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`,
   )
   const payer = rows.find((row) => row.id === payerId)
+  funding.sponsored = isSponsoredManager(payer)
   if (!payer || (payer.status && payer.status !== 'active')) return null
   if (!funding.ownerUserId || payer.workspaceOwnerId !== funding.ownerUserId) return null
   const owner = rows.find((row) => row.id === funding.ownerUserId)
   if (owner?.status && owner.status !== 'active') return null
-  return normalizePointMode(payer.pointMode) === 'unlimited' ? funding.ownerUserId : null
+  if (normalizePointMode(payer.pointMode) !== 'unlimited') return null
+  funding.sponsored = isSponsoredManager(owner)
+  return funding.ownerUserId
 }
 
 /**
@@ -266,7 +280,8 @@ export async function getFreezeByIdempotencyKey(idempotencyKey: string): Promise
 }
 
 export async function checkBalance(userId: string, requiredAmount: number): Promise<boolean> {
-  const balance = await getBalance(userId)
+  const { own: balance, sponsored } = await getSpendableBalance(userId)
+  if (sponsored) return true
   const required = Math.max(0, normalizeMoney(Number(requiredAmount) || 0))
   return canStartGeneration(balance.balance) && balance.balance - required >= GENERATION_CREDIT_FLOOR - MONEY_EPSILON
 }
@@ -353,7 +368,11 @@ export async function freezeBalance(
         // Reserve only when the complete quote fits inside the remaining
         // evaluation credit. Unlimited members may have the shortfall topped up
         // from their manager in the same transaction before this reserve.
-        if (!await reserveWithAutoFund(tx, {
+        delete freezeMetadata.platformSponsoredV1
+        if (funding.sponsored) {
+          freezeMetadata.platformSponsoredV1 = true
+          await tx.userBalance.update({ where: { userId }, data: { frozenAmount: { increment: normalizedAmount } } })
+        } else if (!await reserveWithAutoFund(tx, {
           userId,
           amount: normalizedAmount,
           fundingUserId,
@@ -362,7 +381,7 @@ export async function freezeBalance(
           return null
         }
 
-        const bucketAllocations = await allocateBucketsForFreezeInTx(tx, userId, normalizedAmount)
+        const bucketAllocations = funding.sponsored ? null : await allocateBucketsForFreezeInTx(tx, userId, normalizedAmount)
 
         await tx.balanceFreeze.create({
           data: {
@@ -509,7 +528,8 @@ export async function confirmChargeWithRecord(
       const bucketSettlement = bucketAllocations.length > 0
         ? await settleBucketAllocationsInTx(tx, freeze.userId, bucketAllocations, freezeAmount, chargedAmount)
         : { restorableCny: refundAmount, forfeitedCny: 0 }
-      const effectiveRefundAmount = bucketSettlement.restorableCny
+      const sponsored = sponsoredFreeze(freeze.metadata)
+      const effectiveRefundAmount = sponsored ? 0 : bucketSettlement.restorableCny
 
       const updatedBalance = await tx.userBalance.update({
         where: { userId: freeze.userId },
@@ -533,6 +553,13 @@ export async function confirmChargeWithRecord(
       if (chargedAmount > 0) {
         const metadata = { ...(recordParams.metadata || {}) }
         delete metadata.quotaUserId
+        if (sponsored) {
+          metadata.platformSponsoredV1 = true
+          await tx.balanceTransaction.create({ data: {
+            userId: freeze.userId, type: 'platform_cover', amount: chargedAmount, balanceAfter: updatedBalance.balance,
+            freezeId, description: '无限积分 · 平台承担本次消耗',
+          } })
+        }
         const actor = extractQuotaUserIdFromMetadata(freeze.metadata)
         if (actor) metadata.quotaUserId = actor
         await recordUsageCostOnly(tx, {
@@ -636,7 +663,7 @@ export async function rollbackFreeze(freezeId: string): Promise<boolean> {
       await lockUserBalancesForBillingInTx(tx, allUserIds)
 
       const bucketAllocations = parseBucketAllocations(freeze.bucketAllocations)
-      const bucketRollback = bucketAllocations.length > 0
+      const bucketRollback = sponsoredFreeze(freeze.metadata) ? { restorableCny: 0, forfeitedCny: 0 } : bucketAllocations.length > 0
         ? await rollbackBucketAllocationsInTx(tx, freeze.userId, bucketAllocations, freezeAmount)
         : { restorableCny: freezeAmount, forfeitedCny: 0 }
 
@@ -796,7 +823,11 @@ export async function increasePendingFreezeAmount(freezeId: string, delta: numbe
         }
       }
 
-      if (!await reserveWithAutoFund(tx, {
+      const sponsored = sponsoredFreeze(freeze.metadata)
+      if (sponsored) {
+        if (!funding.sponsored) return false
+        await tx.userBalance.update({ where: { userId: freeze.userId }, data: { frozenAmount: { increment: normalizedDelta } } })
+      } else if (!await reserveWithAutoFund(tx, {
         userId: freeze.userId,
         amount: normalizedDelta,
         fundingUserId,
@@ -805,7 +836,7 @@ export async function increasePendingFreezeAmount(freezeId: string, delta: numbe
         return false
       }
 
-      const extraAllocations = await allocateBucketsForFreezeInTx(tx, freeze.userId, normalizedDelta)
+      const extraAllocations = sponsored ? null : await allocateBucketsForFreezeInTx(tx, freeze.userId, normalizedDelta)
       const mergedAllocations = extraAllocations && extraAllocations.length > 0
         ? mergeBucketAllocations(parseBucketAllocations(freeze.bucketAllocations), extraAllocations)
         : null

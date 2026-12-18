@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo, useState, type CSSProperties } from 'react'
+import { confirmAction, notify } from '@/lib/ui/feedback'
 import { useSession } from 'next-auth/react'
 import type { Connection } from '@xyflow/react'
 import { FosShell } from '@/components/frameos/FosShell'
@@ -86,9 +87,9 @@ export function StoryOverview({ workId }: { workId: string }) {
   }
   const deleteChapters = async (projectIds: string[]) => {
     for (const projectId of projectIds) {
-      if (data.chapters.length <= 1) { window.alert('影游至少需要保留一个章节。'); return }
+      if (data.chapters.length <= 1) { notify('影游至少需要保留一个章节。','warning'); return }
       const chapter = data.chapters.find((item) => item.projectId === projectId)
-      if (!chapter || !window.confirm(`确定删除章节「${chapter.name}」吗？该章节及其画布将移入回收站，相关章节连线也会移除。`)) continue
+      if (!chapter || !await confirmAction({title:'删除章节？',message:`「${chapter.name}」及其画布将移入回收站，相关章节连线也会移除。`,danger:true,confirmLabel:'删除章节'})) continue
       const deleted = await overview.deleteChapter(projectId)
       if (!deleted) return
       if (focusedId === projectId) setFocusedId(null)

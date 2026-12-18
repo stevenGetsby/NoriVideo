@@ -1,3 +1,5 @@
+import { inheritedCanvasNodes } from '@/lib/canvas/inherited-nodes'
+import { mountedPersonalScope, sharedCopyMetadata } from './inherit-scope'
 import { randomUUID } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
 import type { AuthSession } from '@/lib/api-auth'
@@ -11,6 +13,7 @@ import { supersededByMaterialId } from './material-supersede'
 export interface InheritAssetsRequest {
   sourceProjectId: string
   materialIds: string[]
+  personalIds?: string[]
 }
 
 export interface InheritedAssetsSummary {
@@ -55,18 +58,21 @@ export function readInheritAssetsRequest(rawBody: Record<string, unknown>): Inhe
   if (materialIds.length > MAX_INHERITED_MATERIALS) {
     invalid('INHERIT_MATERIALS_LIMIT', `一次最多继承 ${MAX_INHERITED_MATERIALS} 项资产。`)
   }
-  return { sourceProjectId, materialIds }
+  // Explicit opt-in prevents a shared selection that has since become private from leaking.
+  const personalIds = materialIds.filter(id => id.startsWith('personal:')).map(id => id.slice(9))
+  const allIds = materialIds.map(id => id.replace(/^personal:/, ''))
+  if (allIds.includes('') || new Set(allIds).size !== allIds.length) invalid('INHERIT_MATERIALS_INVALID', '继承的资产列表格式不正确。')
+  return { sourceProjectId, materialIds: allIds, ...(personalIds.length ? { personalIds } : {}) }
 }
 
 /**
- * Copies shared library rows of another readable 作品 into a freshly created
- * one. A copy is an independent row that shares the stored file, so deleting,
- * renaming or replacing it never touches the original. Every id is re-checked
- * against the source's shared, ready rows: the client only proposes ids.
+ * Copies ready shared rows and explicitly selected, mounted personal rows owned
+ * by the actor into a newly created 作品. A copy shares the stored file, so deleting,
+ * renaming or replacing it never touches the original. Recheck every id on creation.
  */
 export async function inheritMaterialsIntoProject(
   tx: Prisma.TransactionClient,
-  input: { session: AuthSession; request: InheritAssetsRequest; targetProjectId: string },
+  input: { session: AuthSession; request: InheritAssetsRequest; targetProjectId: string; targetCanvasId?: string },
 ): Promise<InheritedAssetsSummary> {
   const { session, request, targetProjectId } = input
   const actor = getWorkspaceActor(session)
@@ -81,12 +87,17 @@ export async function inheritMaterialsIntoProject(
     select: { id: true },
   })
   const workspaceUserIds = workspaceUsers.map((user) => user.id)
+  const personalIds = request.personalIds ?? []
+  const scope = { projectId: source.id, personalOwnerId: null }
+  const personal = personalIds.length ? await mountedPersonalScope(tx, source.id, actor.actorId) : null
   const rows = await tx.frameosMaterial.findMany({
     where: {
       id: { in: request.materialIds },
       userId: { in: workspaceUserIds },
-      projectId: source.id,
-      personalOwnerId: null,
+      ...(personal ? { OR: [
+        { ...scope, id: { notIn: personalIds } },
+        { AND: [personal, { id: { in: personalIds } }] },
+      ] } : scope),
       deletedAt: null,
       status: 'ready',
     },
@@ -99,6 +110,7 @@ export async function inheritMaterialsIntoProject(
 
   const copyIds = new Map(selected.map((row) => [row.id, randomUUID()]))
   const voiceIds = [...new Set(selected
+    .filter(row => !row.personalOwnerId)
     .map((row) => characterVoiceMaterialId(row.metadata))
     .filter((id): id is string => Boolean(id)))]
   // Only voices every member of the new 作品 can reach may stay bound: the
@@ -138,15 +150,14 @@ export async function inheritMaterialsIntoProject(
     return copyId
   }
 
-  const copies = selected.map((row) => ({ row, voiceMaterialId: voiceFor(row.metadata) }))
+  const copies = selected.map((row) => ({ row, voiceMaterialId: row.personalOwnerId ? null : voiceFor(row.metadata) }))
   const ordered = [...copies, ...carriedVoices.map((row) => ({ row, voiceMaterialId: null }))]
     .sort((left, right) => left.row.createdAt.getTime() - right.row.createdAt.getTime() || left.row.id.localeCompare(right.row.id))
 
   // Libraries list newest first; strictly increasing times keep the source's order.
   const base = Date.now()
   const ownerName = session.user.name?.replace(/\s+/g, ' ').trim() || null
-  await tx.frameosMaterial.createMany({
-    data: ordered.map(({ row, voiceMaterialId }, index) => ({
+  const records = ordered.map(({ row, voiceMaterialId }, index) => ({
       id: copyIds.get(row.id) as string,
       userId: actor.workspaceOwnerId,
       projectId: targetProjectId,
@@ -161,13 +172,19 @@ export async function inheritMaterialsIntoProject(
       isSuperresolved: row.isSuperresolved,
       isSubtitleErased: row.isSubtitleErased,
       createdAt: new Date(base + index),
-      metadata: toJson(inheritedMaterialMetadata(
-        row.metadata,
+      metadata: toJson({ ...inheritedMaterialMetadata(
+        row.personalOwnerId ? sharedCopyMetadata(row.metadata, actor.actorId) : row.metadata,
         { projectId: source.id, projectName: source.name, materialId: row.id },
         voiceMaterialId,
-      )),
-    })),
-  })
+      ), creatorId: actor.actorId }),
+    }))
+  await tx.frameosMaterial.createMany({ data: records })
+  if (input.targetCanvasId) {
+    // Voice dependencies are copied into the library but only selected media get nodes.
+    const requestedCopies = new Set<string | undefined>(selected.map(row => copyIds.get(row.id)))
+    const nodes = inheritedCanvasNodes(input.targetCanvasId, records.filter(record => requestedCopies.has(record.id)))
+    if (nodes.length) await tx.canvasNode.createMany({ data: nodes })
+  }
 
   return {
     sourceProjectId: source.id,

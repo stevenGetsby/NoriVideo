@@ -116,6 +116,7 @@ export type CanvasTextHighlight = 'yellow' | 'green' | 'pink' | 'blue'
 export type CanvasTextMark = { start: number; end: number; bold?: true; highlight?: CanvasTextHighlight }
 
 export type CanvasNodeData = {
+  inheritedOnCreate?: boolean
   /** Note 节点的纯文本内容（M0） */
   text?: string
   textMarks?: CanvasTextMark[]
@@ -294,6 +295,7 @@ export type CanvasGenerationConfig = {
   referenceMentionSelections?: CanvasGenerationMentionSelection[]
   pausedReferenceNodeIds?: string[]
   aspectRatio?: string
+  size?: string
   resolution?: string
   quality?: 'low' | 'medium' | 'high'
   duration?: number

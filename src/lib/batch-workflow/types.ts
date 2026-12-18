@@ -1161,6 +1161,7 @@ export interface BatchStageState {
   /** Cumulative CNY cost across every execution of this stage, including regenerations. */
   costCnyTotal?: number
   /** Lightweight segmented analysis progress summary for long videos (> 5 min). */
+  storyboardProgressAt?: string | null
   longVideoProgress?: LongVideoProgressSummary | null
 }
 
@@ -1214,7 +1215,16 @@ export interface BatchRunCostDTO {
 export type BatchItemStageState = BatchStageState
 
 export interface BatchItemStageOutputs {
+  assetScriptKey?: string
+  boardReview?: import('./board-direction').BoardReview
+  boardReviewHistory?: import('./board-direction').BoardReview[]
+  storyboardAssetKey?: string
+  rewriteReview?: import('./rewrite-review').RewriteReview
+  rewriteHistory?: import('./rewrite-revision').RewriteHistory[]
+  rewriteRevision?: import('./rewrite-revision').RevisionResult
   packageReports?: Partial<Record<WorkflowStage, import('./package-agent').PackageAudit>>
+  packageFailures?: Partial<Record<WorkflowStage, import('./package-agent').PackageAudit>>
+  packageFallback?: Partial<Record<WorkflowStage, { executionKey: string; state: BatchStageState }>>
   script_analysis?: OriginalScriptArtifact
   longVideoCheckpoint?: LongVideoAnalysisCheckpoint | null
   script_rewrite?: RewrittenScriptArtifact
@@ -2500,30 +2510,27 @@ export function formatOriginalScriptSegments(
  */
 export function formatRewrittenScriptSegments(
   artifact: Pick<RewrittenScriptArtifact, 'scenes' | 'fullScriptText'>,
-  originalBeats?: readonly OriginalScriptBeat[],
+  _originalBeats?: readonly OriginalScriptBeat[],
+  legacyClock = false,
 ): string {
   const scenes = Array.isArray(artifact.scenes) ? artifact.scenes : []
   if (scenes.length === 0) return (artifact.fullScriptText || '').trim()
 
-  const origByBeatId = new Map<string, OriginalScriptBeat>()
-  if (Array.isArray(originalBeats)) {
-    for (const beat of originalBeats) {
-      origByBeatId.set(String(beat.beatIndex), beat)
-    }
-  }
+  // Source timecodes describe the original edit. The rewrite has its own clock.
 
   let cursorSec = 0
   const blocks: string[] = []
   scenes.forEach((sc, idx) => {
     const dur = Math.max(2, Math.round(Number(sc.durationSec) || 10))
-    const alignedBeat = sc.sourceBeatId ? origByBeatId.get(String(sc.sourceBeatId).trim()) : undefined
     let startSec = cursorSec
     let endSec = cursorSec + dur
-    if (alignedBeat) {
-      const parsed = alignedBeat.timecode ? parseExplicitTimecodeRange(alignedBeat.timecode) : null
-      if (parsed && parsed.endSec > parsed.startSec && Math.abs((parsed.endSec - parsed.startSec) - dur) <= 2 && parsed.startSec >= cursorSec - 1) {
-        startSec = parsed.startSec
-        endSec = parsed.endSec
+    // Reproduce old headers only when validating a stored pre-upgrade revision.
+    if (legacyClock) {
+      const original = _originalBeats?.find(b=>String(b.beatIndex)===sc.sourceBeatId?.trim())
+      const tc = original?.timecode && parseExplicitTimecodeRange(original.timecode)
+      if (tc && tc.endSec > tc.startSec && Math.abs(tc.endSec-tc.startSec-dur)<=2 && tc.startSec>=cursorSec-1) {
+        startSec=tc.startSec
+        endSec=tc.endSec
       }
     }
     cursorSec = endSec
@@ -2542,6 +2549,12 @@ export function formatRewrittenScriptSegments(
   return blocks.join('\n\n').trim()
 }
 
+export function matchesSegmentedScript(script: RewrittenScriptArtifact, beats?: readonly OriginalScriptBeat[]) {
+  const text = script.fullScriptText.trim()
+  return formatRewrittenScriptSegments(script).trim() === text ||
+    (!!beats?.length && formatRewrittenScriptSegments(script,beats,true).trim() === text)
+}
+
 /**
  * Parses an edited segmented screenplay (`### **第N段 [MM:SS-MM:SS]**` / `【场景】：...` / `【台词】：...`)
  * back into `RewrittenScriptScene[]` while preserving alignment metadata from `existingScenes`.
@@ -2549,8 +2562,10 @@ export function formatRewrittenScriptSegments(
 export function parseSegmentedRewrittenScript(
   scriptText: string,
   existingScenes: readonly RewrittenScriptScene[] = [],
+  previousText = '',
 ): RewrittenScriptScene[] {
   const trimmed = (scriptText || '').trim()
+  if (existingScenes.length && previousText.trim() === trimmed) return [...existingScenes]
   if (!trimmed) return [...existingScenes]
 
   const segmentHeaderRe = /^(?:#{1,4}\s*\*{0,2}\s*第\s*\d+\s*[段场幕节].*|【(?:场|段|拍)\s*\d+[^】]*】|场景\s*\d+\s*[·:：].*)$/
@@ -2580,6 +2595,7 @@ export function parseSegmentedRewrittenScript(
     }
   }
 
+  const previousHeaders = previousText.split(/\r?\n/).map(line => line.trim()).filter(line => segmentHeaderRe.test(line))
   const parsedScenes: RewrittenScriptScene[] = []
   chunks.forEach((chunk, idx) => {
     const prev = existingScenes[idx]
@@ -2595,6 +2611,7 @@ export function parseSegmentedRewrittenScript(
       }
     }
 
+    if (prev && previousHeaders.length === chunks.length && previousHeaders[idx] === chunk.header) durationSec = prev.durationSec
     const visualParts: string[] = []
     const dialogueParts: string[] = []
     const voiceoverParts: string[] = []
@@ -2636,8 +2653,10 @@ export function parseSegmentedRewrittenScript(
     }
 
     const fullVisual = visualParts.join('；').trim()
+    const unchangedVisual = prev && fullVisual === mergeLocationAndVisual(prev.location, prev.visualAction)
+    const keepLocation = prev?.location && fullVisual.startsWith(`${prev.location}，`)
     let location = prev?.location || ''
-    if (fullVisual) {
+    if (fullVisual && !unchangedVisual && !keepLocation) {
       const firstSeg = fullVisual.split(/[，,；;。：:]/)[0]?.trim() || ''
       if (firstSeg && firstSeg.length >= 2 && firstSeg.length <= 28) {
         location = firstSeg
@@ -2648,8 +2667,11 @@ export function parseSegmentedRewrittenScript(
       location = `场景 ${idx + 1}`
     }
 
-    const dialogue = dialogueParts.join('\n').trim()
-    const voiceover = voiceoverParts.join('\n').trim()
+    const spoken = chunk.bodyLines.filter(line => /^【(?:台词|画外音|旁白)】/.test(line))
+    const sameSpeech = prev && spoken.length > 0 && spoken.length === dialogueParts.length + voiceoverParts.length &&
+      spoken.join('\n') === formatDialogueSpokenLinesForSegment(prev.dialogue, prev.voiceover).join('\n')
+    const dialogue = sameSpeech ? prev.dialogue : dialogueParts.join('\n').trim()
+    const voiceover = sameSpeech ? prev.voiceover : voiceoverParts.join('\n').trim()
     const onscreenText = onscreenParts.join('\n').trim()
 
     parsedScenes.push({
@@ -2657,7 +2679,7 @@ export function parseSegmentedRewrittenScript(
       ...(prev?.sourceBeatId ? { sourceBeatId: prev.sourceBeatId } : {}),
       location,
       beat: prev?.beat || `第${idx + 1}段`,
-      visualAction: fullVisual || prev?.visualAction || '',
+      visualAction: unchangedVisual ? prev.visualAction : keepLocation ? fullVisual.slice(location.length + 1) : fullVisual || prev?.visualAction || '',
       dialogue,
       ...(voiceover ? { voiceover } : {}),
       ...(onscreenText ? { onscreenText } : {}),

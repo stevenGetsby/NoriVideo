@@ -35,6 +35,12 @@ describe('bulk account credits route', () => {
     expect(response.status).toBe(403)
     expect(mocks.bulk).not.toHaveBeenCalled()
   })
+  it('accepts 150 direct students and rejects 201 without executing a partial transfer', async () => {
+    const ids = Array.from({ length: 201 }, (_, i) => `s-${i}`)
+    expect((await request({ points: 100, userIds: ids.slice(0,150), idempotencyKey: 'class' })).status).toBe(200)
+    expect((await request({ points: 100, userIds: ids, idempotencyKey: 'too-many' })).status).toBe(400)
+    expect(mocks.bulk).toHaveBeenCalledTimes(1)
+  })
   it('deduplicates member ids before allocating', async () => {
     const response = await request({ points: 10, userIds: ['member', 'member'], idempotencyKey: 'bulk' })
     expect(response.status).toBe(200)

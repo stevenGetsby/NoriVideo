@@ -288,8 +288,7 @@ export function MaterialPickerDialog({
         scope: activeScope,
         type: activeType,
         query,
-        creator: createdByMe ? currentUserName : creator,
-        creatorExact: true,
+        creatorId: createdByMe ? 'me' : creator,
         projectOnly: activeScope === 'project',
         createdFrom,
         createdTo,
@@ -334,7 +333,7 @@ export function MaterialPickerDialog({
         setLoadingMore(false)
       }
     }
-  }, [activeScope, activeType, browseAllProjects, categoryFilter, createdByMe, createdFrom, createdTo, creator, currentUserName, currentWorkId, pinnedIdsQuery, projectId, query, selectedProjectId, sort])
+  }, [activeScope, activeType, browseAllProjects, categoryFilter, createdByMe, createdFrom, createdTo, creator, session?.user?.id, currentWorkId, pinnedIdsQuery, projectId, query, selectedProjectId, sort])
   const loadRef = useRef(load)
   loadRef.current = load
 
@@ -623,7 +622,7 @@ export function MaterialPickerDialog({
               <button type="button" disabled={!currentUserName} title={currentUserName ? `仅显示由 ${currentUserName} 创建的素材` : '当前账号未设置显示名称'} className={`fos-btn fos-btn-sm ${createdByMe ? 'fos-btn-soft' : 'fos-btn-ghost'}`} onClick={() => { setCreatedByMe((value) => !value); setCreator('') }}><AppIcon name="user" className="h-3.5 w-3.5" />由我创建</button>
               <select className="fos-input" style={{ width: 142 }} aria-label="创建人" value={creator} disabled={createdByMe} onChange={(event) => setCreator(event.target.value)}>
                 <option value="">全部创建人</option>
-                {creatorOptions.map((option) => <option key={option.id} value={option.name}>{option.name}</option>)}
+                {creatorOptions.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
               </select>
               <select className="fos-input ml-auto" style={{ width: 128 }} aria-label="创建时间排序" value={sort} onChange={(event) => setSort(event.target.value as MaterialPickerSort)}><option value="newest">创建时间 ↓</option><option value="oldest">创建时间 ↑</option></select>
             </div>
@@ -678,7 +677,7 @@ export function MaterialPickerDialog({
                           {selected ? <span className="absolute right-2 top-2 rounded-md bg-[var(--fos-brand-solid)] px-2 py-1 text-[10px] font-bold text-on-brand">{multiple ? '已选择' : '已添加'}</span> : null}
                         </div>
                         <div className="truncate px-2.5 pt-2 text-[12px] font-bold text-[var(--fos-text-1)]" title={material.title || ''}>{material.title || '未命名素材'}</div>
-                        <div className="flex items-center justify-between gap-2 px-2.5 pt-1 text-[10px] text-[var(--fos-text-4)]"><span className="min-w-0 truncate">{material.projectName}</span>{isInheritedMaterial(material) ? <span className="nori-origin-inherited shrink-0 rounded px-1.5 py-0.5" title={materialSourceLabel(material)}>继承</span> : <span className="shrink-0 rounded bg-[var(--fos-fill-mid)] px-1.5 py-0.5">{MATERIAL_SOURCE_LABELS[material.source]}</span>}</div>
+                        <div className="flex items-center justify-between gap-2 px-2.5 pt-1 text-[10px] text-[var(--fos-text-4)]"><span className="min-w-0 truncate">{material.projectName}</span>{isInheritedMaterial(material) ? <span className="nori-origin-inherited shrink-0 rounded px-1.5 py-0.5" title={materialSourceLabel(material)}>继承</span> : <span className="shrink-0 rounded bg-[var(--fos-fill-mid)] px-1.5 py-0.5">{MATERIAL_SOURCE_LABELS[material.businessSource || material.source]}</span>}</div>
                         <div className="flex items-center justify-between gap-2 px-2.5 pb-2 pt-1.5 text-[9px] text-[var(--fos-text-4)]"><span className="min-w-0 truncate">{material.ownerName || '未记录创建者'}</span><span className="shrink-0">{formatDate(material.createdAt)}</span></div>
                       </button>
                       {browsingTrash ? (

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildMockRequest } from '../../helpers/request'
 
+vi.mock('@/lib/billing/enterprise-store',()=>({customerPrice: async()=>null}))
 const defaultsMock = vi.hoisted(() => vi.fn())
 const configMock = vi.hoisted(() => vi.fn())
 const audioAvailabilityMock = vi.hoisted(() => vi.fn())

@@ -56,6 +56,7 @@ function materialRow(id: string, createdAt: Date, metadata: unknown = {}, projec
 }
 
 const prismaMock = vi.hoisted(() => ({
+  $queryRaw: vi.fn(async () => [{ id: 'material-1', actorId: 'creator-1' }]),
   project: {
     findFirst: vi.fn(async () => ({ id: 'project-1' })),
     findMany: vi.fn(async () => [{ id: 'project-1', name: '短剧作品' }]),
@@ -207,15 +208,16 @@ describe('FrameOS material list filters', () => {
     expect(prismaMock.frameosMaterial.findMany).toHaveBeenCalledWith({
       where: { AND: [{
         userId: { in: ['user-1', 'creator-1', 'storyboard-child'] },
-        projectId: { in: ['project-1', 'global', 'global-asset-hub'] },
+        OR: [
+          { projectId: { in: ['project-1', 'global', 'global-asset-hub'] }, personalOwnerId: null },
+          { projectId: 'personal', personalOwnerId: 'user-1' },
+        ],
         deletedAt: null,
+      }, {
         type: 'image',
         source: 'upload',
         isFavorited: true,
-        OR: [
-          { ownerName: { contains: '资产师甲' } },
-          { userId: { in: ['creator-1'] } },
-        ],
+        id: { in: ['material-1'] },
         createdAt: {
           gte: new Date('2026-07-01T00:00:00.000Z'),
           lte: new Date('2026-07-18T00:00:00.000Z'),
@@ -235,9 +237,8 @@ describe('FrameOS material list filters', () => {
     expect(response.status).toBe(200)
     expect(prismaMock.frameosMaterial.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { AND: [expect.objectContaining({
-        projectId: { in: ['project-1'] },
-        OR: [{ ownerName: { equals: '资产师甲' } }, { userId: { in: ['creator-1'] }, OR: [{ ownerName: null }, { ownerName: '' }] }],
-      })] },
+        projectId: { in: ['project-1'] }, personalOwnerId: null,
+      }), { id: { in: ['material-1'] } }] },
     }))
     expect(await response.json()).toMatchObject({
       creators: [{ id: 'user-1', name: '管理员' }, { id: 'creator-1', name: '资产师甲' }, { id: 'storyboard-child', name: '分镜师' }],
@@ -277,9 +278,12 @@ describe('FrameOS material list filters', () => {
     expect(prismaMock.frameosMaterial.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { AND: [expect.objectContaining({
         userId: { in: ['user-1', 'creator-1', 'storyboard-child'] },
-        projectId: { in: ['project-1', 'global', 'global-asset-hub'] },
+        OR: [
+          { projectId: { in: ['project-1', 'global', 'global-asset-hub'] }, personalOwnerId: null },
+          { projectId: 'personal', personalOwnerId: 'storyboard-child' },
+        ],
         deletedAt: null,
-      })] },
+      }), {}] },
     }))
     expect(syncGeneratedImagesToMaterialLibrary).not.toHaveBeenCalled()
   })
@@ -290,7 +294,7 @@ describe('FrameOS material list filters', () => {
     }), { params: Promise.resolve({}) })
     expect(response.status).toBe(200)
     expect(prismaMock.frameosMaterial.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { AND: [expect.objectContaining({ projectId: { in: ['project-1'] }, userId: { in: ['user-1', 'creator-1', 'storyboard-child'] } })] },
+      where: { AND: [expect.objectContaining({ projectId: { in: ['project-1'] }, personalOwnerId: null, userId: { in: ['user-1', 'creator-1', 'storyboard-child'] } }), {}] },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], cursor: { id: 'material-older' }, skip: 1, take: 2,
     }))
     expect((await response.json()).pagination.nextCursor).toBeNull()
@@ -333,6 +337,27 @@ describe('FrameOS material list filters', () => {
       cursor = page.pagination.nextCursor ?? undefined
     } while (cursor)
     expect(visited).toEqual(ids)
+  })
+
+  it('resolves a renamed creator by ID without claiming a namesake or another workspace', async () => {
+    useSyntheticMaterials(['material-1', 'unlinked'].map(id => ({ ...materialRow(id, new Date()), ownerName: '旧名' })))
+    const selected = await materialPage({ creatorId: 'creator-1', creator: '管理员' })
+    expect(selected.materials).toMatchObject([{ id: 'material-1', ownerName: '资产师甲', creatorId: 'creator-1' }])
+    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(1)
+    const unknown = await materialPage({ creatorId: 'external' })
+    expect(unknown.materials).toEqual([])
+    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(1)
+    const all = await materialPage({})
+    expect(all.materials).toContainEqual(expect.objectContaining({ id: 'unlinked', ownerName: '旧名', creatorId: null }))
+  })
+
+  it('uses the authenticated actor for the me filter, even with a workspace owner session', async () => {
+    requireProjectAuthLightMock.mockResolvedValueOnce({ session: { user: {
+      id: 'user-1', actorId: 'creator-1', workspaceOwnerId: 'user-1', role: 'storyboard', permissions: ['assetRead'],
+    } }, project: { id: 'project-1', userId: 'user-1' } })
+    const page = await materialPage({ creatorId: 'me' })
+    expect(page.status).toBe(200)
+    expect(prismaMock.$queryRaw).toHaveBeenCalledWith(expect.objectContaining({ values: ['user-1', 'creator-1', 'storyboard-child', 'creator-1'] }))
   })
 
   it('reports the real deduplicated total after excluding superseded rows', async () => {

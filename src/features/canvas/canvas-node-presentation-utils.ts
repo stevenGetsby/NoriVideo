@@ -63,6 +63,7 @@ export function createHistoryItem(request: CanvasGenerateRequest, assetId?: stri
     parameters: {
       inputMode: request.inputMode,
       aspectRatio: request.aspectRatio,
+      ...(request.size ? { size: request.size } : {}),
       resolution: request.resolution,
       quality: request.quality,
       duration: request.duration,

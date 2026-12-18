@@ -1,3 +1,4 @@
+import { materialActorSql } from '@/lib/frameos/material-creator'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { cnyToPoints } from '@/lib/billing/credit-policy'
@@ -33,7 +34,7 @@ import {
  * 子账号的产出在数据里挂在「钱包所有者」（管理员）名下，真实操作者只能从：
  *  - Task.payload.meta.quotaUserId（仅当操作者 != 钱包所有者时写入）
  *  - BalanceTransaction.billingMeta.quotaUserId
- *  - FrameosMaterial.ownerName（上传时写入操作者用户名）
+ *  - 上传素材的创建账号或个人所有者 ID，只有历史姓名时不猜测归属
  * 还原。历史上有独立钱包的子账号则直接以 Task.userId / BalanceTransaction.userId 归属。
  */
 
@@ -120,7 +121,7 @@ type TaskAggRow = {
   lastAt: unknown
 }
 type UploadAggRow = {
-  ownerName: string | null
+  actorId: string | null
   type: string
   n: unknown
   uniqueN: unknown
@@ -157,7 +158,6 @@ async function collectRows(
 
   const wallets = walletIds(managerId, subjects)
   const subjectIds = subjects.map((subject) => subject.id)
-  const idByName = new Map(subjects.map((subject) => [subject.name, subject.id]))
   const lastOutput = new Map<string, Date | null>()
   const noteOutput = (userId: string, at: Date | null) =>
     lastOutput.set(userId, laterOf(lastOutput.get(userId) ?? null, at))
@@ -177,7 +177,7 @@ async function collectRows(
       GROUP BY ${ACTOR_SQL}, t.type, t.status
     `),
     prisma.$queryRaw<UploadAggRow[]>(Prisma.sql`
-      SELECT m.ownerName AS ownerName, m.type AS type, COUNT(*) AS n,
+      SELECT ${materialActorSql} AS actorId, m.type AS type, COUNT(*) AS n,
              COUNT(DISTINCT CASE
                WHEN JSON_EXTRACT(m.metadata, '$.originalName') IS NOT NULL
                 AND JSON_EXTRACT(m.metadata, '$.sizeBytes') IS NOT NULL
@@ -190,8 +190,8 @@ async function collectRows(
         AND m.source = 'upload'
         AND JSON_EXTRACT(m.metadata, '$.inheritedFrom') IS NULL
         AND m.createdAt >= ${window.from} AND m.createdAt < ${window.to}
-        AND m.ownerName IN (${Prisma.join(subjects.map((subject) => subject.name))})
-      GROUP BY m.ownerName, m.type
+        AND ${materialActorSql} IN (${Prisma.join(subjectIds)})
+      GROUP BY ${materialActorSql}, m.type
     `),
     prisma.$queryRaw<RetentionAggRow[]>(Prisma.sql`
       SELECT ${ACTOR_SQL} AS actorId, COUNT(*) AS produced,
@@ -241,7 +241,7 @@ async function collectRows(
   }
 
   for (const item of uploadRows) {
-    const userId = item.ownerName ? idByName.get(item.ownerName) : undefined
+    const userId = item.actorId
     const row = userId ? rows.get(userId) : undefined
     const kind = mediaKindForMaterialType(item.type)
     if (!row || !kind) continue
@@ -340,7 +340,7 @@ export async function getActivityDetail(
     m.userId IN (${Prisma.join(wallets)})
     AND m.source = 'upload'
     AND JSON_EXTRACT(m.metadata, '$.inheritedFrom') IS NULL
-    AND m.ownerName = ${subject.name}`
+    AND ${materialActorSql} = ${subject.id}`
 
   const [rows, bucketTasks, bucketUploads, todayTasks, todayUploads, recentTasks] = await Promise.all([
     collectRows(managerId, [subject], window),

@@ -54,7 +54,7 @@ export function useAccountBalance() {
   const [livePoints, setLivePoints] = useState<number | null>(null)
   const [generationAllowed, setGenerationAllowed] = useState<boolean | null>(null)
   const [dailyUsage, setDailyUsage] = useState<DailyBalanceUsage | null>(null)
-  const [credit, setCredit] = useState<{ isMember: boolean; pointMode: PointMode | null; creditAvailable: boolean } | null>(null)
+  const [credit, setCredit] = useState<{ sponsored: boolean; isMember: boolean; pointMode: PointMode | null; creditAvailable: boolean } | null>(null)
   const [liveInviteIssuerEnabled, setLiveInviteIssuerEnabled] = useState<boolean | null>(null)
   const requestSequenceRef = useRef(0)
   const appliedSequenceRef = useRef(0)
@@ -70,6 +70,7 @@ export function useAccountBalance() {
       const payload = await response.json() as {
         balancePoints?: unknown
         generationAllowed?: unknown
+        sponsored?: unknown
         isMember?: unknown
         pointMode?: unknown
         creditAvailable?: unknown
@@ -89,6 +90,7 @@ export function useAccountBalance() {
       if (Number.isFinite(value)) setLivePoints(value)
       if (typeof payload.generationAllowed === 'boolean') setGenerationAllowed(payload.generationAllowed)
       setCredit({
+        sponsored: payload.sponsored === true,
         isMember: payload.isMember === true,
         pointMode: payload.pointMode === 'allocated' ? 'allocated' : payload.pointMode === 'unlimited' ? 'unlimited' : null,
         creditAvailable: payload.creditAvailable === true,
@@ -141,6 +143,7 @@ export function useAccountBalance() {
     ? liveInviteIssuerEnabled
     : Boolean(session?.user?.inviteIssuerEnabled)
   return {
+    sponsored: ready && credit?.sponsored === true,
     points,
     isMember,
     pointMode,

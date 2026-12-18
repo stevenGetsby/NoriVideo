@@ -1,5 +1,6 @@
 'use client'
 
+import { Link } from '@/i18n/navigation'
 import { confirmAction } from '@/lib/ui/feedback'
 import { useMemo, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
@@ -20,6 +21,7 @@ interface FosWriterWorkspaceProps {
   setStatus: (status: ScriptStatus) => void
   onNotice: (message: string) => void
   loading?: boolean
+  saving?: boolean
   onScriptChange?: (script: WriterScript) => void
   onDeleteScript?: (scriptId: string) => void
 }
@@ -203,6 +205,7 @@ export function FosWriterWorkspace(props: FosWriterWorkspaceProps) {
               <div className="writer-detail-header-actions">
                 {activeScript.status === 'draft' ? <button type="button" className="wdh-btn wdh-btn--primary" onClick={() => moveTo('available')}>标记为可用</button> : null}
                 {activeScript.status === 'available' ? <button type="button" className="wdh-btn" onClick={() => moveTo('draft')}>回退至草稿</button> : null}
+                {activeScript.status === 'available' && (props.saving ? <span role="status">保存后可进入工作流</span> : <Link className="wdh-btn wdh-btn--primary" href={{pathname:'/batch-workflow',query:{script:activeScript.id,episode:(documentsLayout ? activeScript.episodes[0] : activeEpisode)?.id || ''}}}>进入视频工作流</Link>)}
                 <button type="button" className="wdh-btn" onClick={exportScript}><AppIcon name="download" className="h-3.5 w-3.5" />导出</button>
                 <div className="writer-more-wrap">
                   <button type="button" className="wdh-btn wdh-btn--icon" aria-label="更多" aria-expanded={moreOpen} onClick={() => setMoreOpen((open) => !open)}><AppIcon name="menu" className="h-4 w-4" /></button>

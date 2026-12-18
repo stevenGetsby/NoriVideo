@@ -7,11 +7,13 @@ import { normalizeAccountRole, isSubaccountRole } from '@/lib/account/permission
 import { isDirectSubaccountOf, managedAccountSelect, serializeManagedAccount } from '@/lib/account/management'
 import {
   CreditLedgerError,
+  adjustPlatformWallet,
   allocateAccountPoints,
   reclaimAccountPoints,
   rechargeAccountPoints,
   type CreditOperation,
 } from '@/lib/billing/credit-ledger'
+import { personalTarget } from '@/lib/billing/personal-adjustments'
 import { grantCreditBucketInTx } from '@/lib/billing/credit-buckets'
 import { prisma } from '@/lib/prisma'
 import { logInfo } from '@/lib/logging/core'
@@ -162,6 +164,17 @@ export const POST = apiHandler(async (
   const canManageTeam = canAccessTeamWorkspaceManagement(authResult.session.user)
   const { userId } = await context.params
   const body = await request.json().catch(() => ({})) as Record<string, unknown>
+  if (body.operation === 'setFunding') {
+    if (operatorRole !== 'super_admin' || typeof body.sponsored !== 'boolean') return forbidden('仅平台管理员可更改积分模式。')
+    try {
+      const result = await adjustPlatformWallet(operatorId, userId, { sponsored: body.sponsored })
+      logInfo('[AccountCredits] 调整管理账号积分模式', { operatorId, userId, sponsored: body.sponsored })
+      return NextResponse.json({ success: true, result })
+    } catch (error) {
+      if (error instanceof CreditLedgerError) return forbidden(error.message)
+      throw error
+    }
+  }
   const operation = readOperation(body.operation)
   const points = readPoints(body.points, operation)
   const note = readOptionalText(body.note, 200)
@@ -174,10 +187,19 @@ export const POST = apiHandler(async (
   })
   if (!target) throw new ApiError('NOT_FOUND', { message: '目标账号不存在。' })
   const targetRole = normalizeAccountRole(target.role)
+  if (operation === 'recharge' && operatorRole === 'super_admin' && targetRole === 'admin' && target.parentAccountId === null &&
+    await prisma.user.findFirst({ where: { id: target.id, ...personalTarget }, select: { id: true } })) {
+    throw new ApiError('INVALID_PARAMS', { message: '个人用户请从「个人用户 → 详情」发放积分并填写调账原因。' })
+  }
 
   try {
-    const result = operation === 'recharge'
+    const result = operation === 'reclaim' && operatorRole === 'super_admin'
+      ? adjustPlatformWallet(operatorId, target.id, { points, idempotencyKey, note })
+      : operation === 'recharge'
       ? (() => {
+          if (operatorRole === 'super_admin' && targetRole === 'super_admin' && operatorId === target.id) {
+            return rechargeAccountPoints(target.id, points, { operatorId, idempotencyKey, note })
+          }
           if (
             operatorRole !== 'super_admin'
             || targetRole !== 'admin'

@@ -29,7 +29,7 @@ export function FosVideoRepaintRail({ state, sourceReady = false, onBack }: FosV
   return (
     <aside className="rv2-rail">
       <div className="rv2-rail-header">
-        <button type="button" className="rv2-back-btn" onClick={onBack}><AppIcon name="chevronLeft" className="rv2-back-icon" />返回编剧工作台</button>
+        <button type="button" className="rv2-back-btn" onClick={onBack}><AppIcon name="chevronLeft" className="rv2-back-icon" />返回剧本库</button>
       </div>
       <div className="rvh-title">真实处理流程</div>
       <div className="rv2-rail-nodes">

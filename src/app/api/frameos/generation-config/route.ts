@@ -22,6 +22,9 @@ import {
   resolveVideoModelSurfaceFlags,
   videoSoundPolicy,
 } from '@/lib/canvas/generator-options'
+import { huimengiRatios } from '@/lib/providers/huimengi/image-ratios'
+import { openLuxSizeOptions } from '@/lib/providers/openlux/image-sizes'
+import { isOpenLuxImageModelKey } from '@/lib/canvas/generator-options'
 import { parseModelKeyStrict } from '@/lib/model-config-contract'
 import { getFrameos3DModelAvailability } from '@/lib/model3d/frameos-3d-provider'
 import { resolveCanvasGenerationInputSchema } from '@/lib/canvas/generation-input-schema'
@@ -32,6 +35,8 @@ import { getLatestServiceHealth } from '@/lib/platform-services/health'
 import { resolveConfiguredModelAvailability } from '@/lib/platform-services/model-availability'
 import { sanitizePublicError } from '@/lib/errors/sanitize-public-error'
 import { getArkVideoUnderstandingConfig } from '@/lib/volcengine/video-understanding'
+import { customerPrice } from '@/lib/billing/enterprise-store'
+import { enterpriseRates } from '@/lib/billing/enterprise-context'
 import { calcRetailImage } from '@/lib/billing/cost'
 import { resolveVideoReferenceSyntax } from '@/lib/novel-promotion/seedance-prompt-assets'
 import { VIDEO_UNDERSTANDING_MODEL_OPTIONS } from '@/lib/batch-workflow/types'
@@ -55,6 +60,7 @@ export const GET = apiHandler(async (request: NextRequest) => {
   ])
   const platformConfig = getPlatformServiceConfigResponse()
   const viewer = viewerContextFromSession(session)
+  const policy = await customerPrice(viewer.workspaceOwnerId||session.user.id)
   const internalViewer = isInternalModelViewer(platformConfig, viewer)
   const textModels = listSelectableModelsForViewer(platformConfig, 'llm', viewer)
   const imageModels = listSelectableModelsForViewer(platformConfig, 'image', viewer)
@@ -77,7 +83,7 @@ export const GET = apiHandler(async (request: NextRequest) => {
       const videoFlags = type === 'video'
         ? resolveVideoModelSurfaceFlags(resolvedModelKey)
         : null
-      const baseModelOptions = type === 'image' && isBopbopGptImageModelKey(resolvedModelKey)
+      const baseModelOptions = type === 'image' && (isBopbopGptImageModelKey(resolvedModelKey) || huimengiRatios(resolvedModelKey))
         ? {
             ...capabilityOptions,
             aspectRatio: [...canvasImageAspectRatioOptions(resolvedModelKey)],
@@ -103,7 +109,7 @@ export const GET = apiHandler(async (request: NextRequest) => {
       let unitPriceCny: number | null | undefined
       if (type === 'image') {
         try {
-          const price = calcRetailImage(model.modelKey, 1)
+          const price = enterpriseRates.run(policy?.plan??null,()=>calcRetailImage(model.modelKey, 1))
           unitPriceCny = Number.isFinite(price) && price > 0 ? Math.round(price * 10_000) / 10_000 : null
         } catch {
           unitPriceCny = null
@@ -119,7 +125,9 @@ export const GET = apiHandler(async (request: NextRequest) => {
         ...publicAvailability,
         ...(internalViewer ? { runtimeModelKey } : {}),
         ...(type === 'video' ? { mediaRules: mediaRules(resolvedModelKey), soundPolicy: videoSoundPolicy(resolvedModelKey), referenceSyntax: resolveVideoReferenceSyntax(resolvedModelKey) } : {}),
-        options: modelOptions,
+        ...(type === 'image' && isOpenLuxImageModelKey(resolvedModelKey)
+          ? { options: { ...modelOptions, resolution: [] }, imageSizeOptions: openLuxSizeOptions(resolvedModelKey) }
+          : { options: modelOptions }),
         inputSchema: type === 'llm' ? null : resolveCanvasGenerationInputSchema(type, capabilities),
         supportsInpaint: type === 'image' ? capabilities?.image?.supportsInpaint === true : false,
         firstLastFrame: type === 'video' ? capabilities?.video?.firstlastframe === true : false,

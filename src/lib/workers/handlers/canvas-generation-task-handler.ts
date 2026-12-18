@@ -137,7 +137,7 @@ export async function handleCanvasGenerationTask(job: Job<TaskJobData>) {
       maxTokens: payload.maxOutputTokens,
       meta: {
         stepId: 'canvas_storyboard_plan',
-        stepTitle: '连续故事版规划',
+        stepTitle: '连续故事板规划',
         stepIndex: 1,
         stepTotal: 1,
       },

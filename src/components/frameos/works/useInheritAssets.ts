@@ -32,11 +32,11 @@ function useInheritableMaterials(sourceProjectId: string) {
     if (!sourceProjectId) return
     const controller = new AbortController()
     setState({ sourceId: sourceProjectId, items: NO_ITEMS, error: null, done: false })
-    const params = new URLSearchParams({ projectId: sourceProjectId, scope: 'project', limit: '500', sync: '1' })
+    const params = new URLSearchParams({ projectId: sourceProjectId, scope: 'project', inherit: '1', limit: '500', sync: '1' })
     void fetchAllFrameosMaterials(params, controller.signal)
       .then((items) => {
         if (controller.signal.aborted) return
-        setState({ sourceId: sourceProjectId, items: items.filter(isInheritableMaterial), error: null, done: true })
+        setState({ sourceId: sourceProjectId, items: items.filter(item => isInheritableMaterial(item) || (item.personal && item.status === 'ready' && !item.deletedAt)), error: null, done: true })
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
@@ -78,7 +78,7 @@ export function useInheritAssets({
 
   const selectedIds = useMemo(() => {
     if (!sourceProjectId || library.loading || library.error) return []
-    if (touched?.sourceId !== sourceProjectId) return defaultInheritSelection(library.items)
+    if (touched?.sourceId !== sourceProjectId) return defaultInheritSelection(library.items.filter(isInheritableMaterial))
     const loaded = new Set(library.items.map((item) => item.id))
     return touched.ids.filter((id) => loaded.has(id))
   }, [library.error, library.items, library.loading, sourceProjectId, touched])
@@ -95,7 +95,8 @@ export function useInheritAssets({
     error: library.error,
     selectedCount: selectedIds.length,
   })
-  const request = mode !== 'none' && !issue ? { sourceProjectId, materialIds: selectedIds } : null
+  const personal = new Set(library.items.filter(item => item.personal).map(item => item.id))
+  const request = mode !== 'none' && !issue ? { sourceProjectId, materialIds: selectedIds.map(id => personal.has(id) ? `personal:${id}` : id) } : null
 
   return {
     mode,

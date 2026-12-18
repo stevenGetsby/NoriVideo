@@ -1,5 +1,7 @@
 'use client'
 
+import { ModelGrip } from '@/components/ui/ModelGrip'
+
 import {
   PROVIDER_DISPLAY_NAMES,
   computeRouteRetailPreview,
@@ -48,7 +50,7 @@ export function PlatformAdminCatalogRouteRow(props: {
   options: ModelDraft[]
   summary: RuntimeModelCapabilityAndPriceSummary | undefined
   readinessForTarget: (targetKey: string) => { ready: boolean; reason?: string }
-  onMove: (direction: -1 | 1) => void
+  onMove: (direction: number) => void
   onPatch: (patch: Partial<PlatformModelRouteEntry>) => void
   onSetDefault: () => void
   onDelete: () => void
@@ -67,9 +69,10 @@ export function PlatformAdminCatalogRouteRow(props: {
   const isCustom = route.key.startsWith('nori::m_')
 
   return (
-    <tr>
+    <tr data-sort-row={index}>
       <td>
         <div className="flex items-center gap-1">
+          <ModelGrip index={index} move={onMove} />
           <button type="button" className="fos-btn fos-btn-ghost fos-btn-sm px-1.5" title="上移" disabled={index === 0} onClick={() => onMove(-1)}>↑</button>
           <button type="button" className="fos-btn fos-btn-ghost fos-btn-sm px-1.5" title="下移" disabled={index === total - 1} onClick={() => onMove(1)}>↓</button>
         </div>

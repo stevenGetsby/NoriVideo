@@ -29,6 +29,7 @@ const prismaMock = vi.hoisted(() => ({
   userPreference: {
     upsert: vi.fn(),
   },
+  opsAuditLog: { findMany: vi.fn().mockResolvedValue([]) },
   creditGrantBucket: {
     groupBy: vi.fn(),
     findMany: vi.fn(),
@@ -647,7 +648,7 @@ describe('api contract - admin & team concurrency management routes', () => {
     })
     expect(listBody.users[0].balancePoints).toBe(1200)
 
-    prismaMock.user.findUnique.mockResolvedValueOnce({
+    prismaMock.user.findFirst.mockResolvedValueOnce({
       id: 'personal-1',
       name: 'Personal Alice',
       role: 'admin',

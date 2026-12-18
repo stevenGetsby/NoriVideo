@@ -137,6 +137,7 @@ export function buildBillingMeta(params: {
     ...(runtimeModelKey ? { runtimeModelKey } : {}),
     apiType: params.apiType,
   }
+  if (typeof params.metadata?.enterpriseRevision === 'string') meta.enterpriseRevision = params.metadata.enterpriseRevision
   if (typeof params.metadata?.quotaUserId === 'string') meta.quotaUserId = params.metadata.quotaUserId
   if (typeof params.metadata?.upstreamCost === 'number' && Number.isFinite(params.metadata.upstreamCost)) {
     meta.upstreamCost = params.metadata.upstreamCost
@@ -156,9 +157,11 @@ export function buildBillingMeta(params: {
   }
 
   // 从 pricingSelections 提取 capability 字段（图片分辨率、视频时长/分辨率等）
+  if (params.metadata?.workflowSource === 'batch_workflow' || params.metadata?.billingOrigin === 'batch-workflow') meta.workflowSource = 'batch_workflow'
   const selections = params.metadata?.pricingSelections
   if (selections && typeof selections === 'object') {
     const sel = selections as Record<string, unknown>
+    if (sel.workflowSource === 'batch_workflow' || sel.billingOrigin === 'batch-workflow') meta.workflowSource = 'batch_workflow'
     if (sel.resolution) meta.resolution = sel.resolution
     if (sel.duration) meta.duration = sel.duration
     if (sel.generateAudio !== undefined) meta.generateAudio = sel.generateAudio
@@ -268,6 +271,7 @@ export async function getProjectTotalCost(projectId: string): Promise<number> {
 }
 
 const INTERNAL_BILLING_META_KEYS = new Set([
+  'enterpriseRevision',
   'upstreamCost',
   'actualCost',
   'runtimeModelKey',

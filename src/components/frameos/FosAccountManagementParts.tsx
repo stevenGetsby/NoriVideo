@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { TEAM_BATCH_LIMIT, MAX_MANAGED_MEMBERS } from '@/lib/account/team-limits'
 import { AppIcon } from '@/components/ui/icons'
 import { PasswordInput } from '@/components/ui/PasswordInput'
 import { apiFetch } from '@/lib/api-fetch'
@@ -77,6 +78,10 @@ interface AccountDraft {
   pointCredits: string
   /** 每日用量上限（积分），unlimited 表示不限制，0 禁止生成。 */
   dailyPointLimit: string
+  initialPoints?: string
+  sponsored?: boolean
+  memberLimit?: string
+  teamRemark?: string
   /** 只有工作区账号弹窗提供该字段；平台后台的草稿没有它，因此不显示积分方式。 */
   pointMode?: PointMode
 }
@@ -222,6 +227,17 @@ export function AccountDialog({
             </div>
           ) : null}
 
+          {platformOperator && draft.accountType === 'manager' && draft.memberLimit !== undefined && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="block text-[12px]">团队备注（仅平台可见）
+                <input className="fos-input mt-2 w-full" value={draft.teamRemark ?? ''} maxLength={80} placeholder="例如 星河中学 · 影视社" onChange={e => onDraft({ ...draft, teamRemark: e.target.value })} />
+              </label>
+              <label className="block text-[12px]">子账号上限（不含管理员）
+                <input className="fos-input mt-2 w-full" type="number" required min={0} max={MAX_MANAGED_MEMBERS} step={1} value={draft.memberLimit} onChange={e => onDraft({ ...draft, memberLimit: e.target.value })} />
+                <small>停用的子账号仍占名额</small>
+              </label>
+            </div>
+          )}
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block">
               <span className="mb-2 block text-[11px] font-semibold text-[var(--fos-text-2)]">登录账号</span>
@@ -327,6 +343,15 @@ export function AccountDialog({
             </div>
           ) : null}
 
+          {platformOperator && creatingManager && draft.initialPoints !== undefined && <div className="mt-5 grid gap-3 sm:grid-cols-2">
+            <label className="text-xs">生成积分
+              <select className="fos-input mt-2 w-full" value={draft.sponsored ? 'unlimited' : 'fixed'} onChange={e => onDraft({ ...draft, sponsored: e.target.value === 'unlimited' })}>
+                <option value="fixed">分配固定积分</option><option value="unlimited">无限积分</option>
+              </select>
+            </label>
+            {!draft.sponsored && <label className="text-xs">首次分配（积分）<input className="fos-input mt-2 w-full" type="number" min={0} max={2000000000} step={1} value={draft.initialPoints} onChange={e => onDraft({ ...draft, initialPoints: e.target.value })} /></label>}
+            <p className="text-xs sm:col-span-2">{draft.sponsored ? '平台承担本账号及无限模式成员的生成费用。固定积分成员仍使用自己的余额。' : '一次性分配，余额用完后停止生成。可在账号列表追加或收回。'}</p>
+          </div>}
           <div className="mt-5 block">
             <label className="mb-3 block">
               <span className="mb-2 block text-[11px] font-semibold text-[var(--fos-text-2)]">每日用量模式</span>
@@ -360,7 +385,7 @@ export function AccountDialog({
             <div className="mt-5 rounded-[10px] border border-[var(--fos-border-mid)] bg-[var(--fos-fill-soft)] px-4 py-3">
               <p className="text-[11px] leading-5 text-[var(--fos-text-2)]">{draft.accountType === 'subaccount'
                 ? '新账号积分默认为 0，积分方式默认“无限积分”。之后可以随时分配或收回积分，所有变动都会记录到账本。'
-                : '新账号积分默认为 0。创建后请使用独立的充值、分配或收回操作，所有变动都会记录到账本。'}</p>
+                : '每日上限独立生效，不会每日补发积分。所有变动都会记录到账本。'}</p>
             </div>
           ) : null}
 
@@ -403,6 +428,8 @@ const CREDIT_OPERATION_COPY: Record<CreditOperationKind, { title: string; action
 }
 
 const CREDIT_TRANSACTION_LABELS: Record<string, string> = {
+  platform_reclaim: '平台收回积分',
+  platform_cover: '平台承担消耗',
   recharge: '平台充值',
   allocate_out: '分配给子账号',
   allocate_in: '管理账号分配',
@@ -518,7 +545,7 @@ export function BulkAllocateDialog({
   const valid = Number.isSafeInteger(parsedPoints) && parsedPoints > 0 && parsedPoints <= 2_000_000_000
   const total = valid ? parsedPoints * targets.length : 0
   const remaining = availablePoints - total
-  const canSubmit = valid && targets.length >= 1 && targets.length <= 100 && remaining >= 0 && !saving
+  const canSubmit = valid && targets.length >= 1 && targets.length <= TEAM_BATCH_LIMIT && remaining >= 0 && !saving
   useDialogDismiss(true, onClose, !saving)
   const submit = () => { if (canSubmit) onSubmit({ points: parsedPoints, note }) }
   return (
@@ -545,7 +572,8 @@ export function BulkAllocateDialog({
               <p>合计 {targets.length} 人 × {valid ? formatPointsValue(parsedPoints) : '—'} = {formatPointsValue(total)} 积分</p>
               <p className="mt-2 text-[var(--fos-text-2)]">你的可用积分 {formatPointsValue(availablePoints)} → 分配后剩余 <strong className={remaining < 0 ? 'text-[var(--fos-danger-text)]' : 'text-[var(--fos-text-1)]'}>{formatPointsValue(remaining)}</strong></p>
               {valid && remaining < 0 ? <p className="mt-2 text-[10px] text-[var(--fos-danger-text)]">可用积分不足：需要 {formatPointsValue(total)} 积分，当前可用 {formatPointsValue(availablePoints)} 积分。</p> : null}
-              {targets.length > 100 ? <p className="mt-2 text-[10px] text-[var(--fos-danger-text)]">一次最多给 100 人分配</p> : null}
+              {targets.some(t => t.pointMode !== 'allocated') && <p className="mt-2 text-[11px] text-[var(--fos-text-2)]">其中 {targets.filter(t => t.pointMode !== 'allocated').length} 人为无限积分，余额耗尽后仍由管理员补足。批量分配不会更改积分方式。</p>}
+              {targets.length > TEAM_BATCH_LIMIT ? <p className="mt-2 text-[10px] text-[var(--fos-danger-text)]">一次最多给 {TEAM_BATCH_LIMIT} 人分配</p> : null}
             </div>
             <label className="mt-4 block"><span className="mb-2 block text-[11px] font-semibold text-[var(--fos-text-2)]">备注（可选）</span><input data-credit-note="true" className="fos-input w-full" maxLength={200} value={note} onChange={(event) => setNote(event.target.value)} /></label>
             {error ? <p role="alert" className="mt-4 rounded-[8px] border border-[var(--fos-danger)]/25 bg-[var(--fos-danger-soft)] px-3 py-2 text-[11px] text-[var(--fos-danger-text)]">{error}</p> : null}
@@ -558,6 +586,7 @@ export function BulkAllocateDialog({
 }
 
 export function CreditOperationDialog({
+  platform,
   operation,
   target,
   sourceBalancePoints,
@@ -566,6 +595,7 @@ export function CreditOperationDialog({
   onClose,
   onSubmit,
 }: {
+  platform?: boolean
   operation: CreditOperationKind
   target: ManagedAccount
   sourceBalancePoints?: number | null
@@ -576,7 +606,9 @@ export function CreditOperationDialog({
 }) {
   const [points, setPoints] = useState('')
   const [note, setNote] = useState('')
-  const copy = CREDIT_OPERATION_COPY[operation]
+  const copy = platform && operation === 'reclaim'
+    ? { title: '收回固定积分', action: '确认收回', hint: '从该账号扣除并注销可用积分，不转入其他钱包。冻结中的积分不能收回。' }
+    : CREDIT_OPERATION_COPY[operation]
   const parsedPoints = Number(points)
   const precisionValid = operation === 'reclaim'
     ? Number.isFinite(parsedPoints) && Math.abs(parsedPoints * 10_000 - Math.round(parsedPoints * 10_000)) <= 0.00001

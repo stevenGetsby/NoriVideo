@@ -81,11 +81,15 @@ export function FosScreenwriter() {
     }
   }, [])
 
+  const [pending,setPending] = useState<Record<string,WriterScript>>({})
+  const saves = useRef(new Map<string, Promise<void>>())
   const persistScript = (script: WriterScript) => {
+    setPending(prev => ({...prev,[script.id]:script}))
     const currentTimer = saveTimers.current.get(script.id)
     if (currentTimer) window.clearTimeout(currentTimer)
-    const timer = window.setTimeout(async () => {
+    const timer = window.setTimeout(() => {
       saveTimers.current.delete(script.id)
+      const save = (saves.current.get(script.id) || Promise.resolve()).then(async () => {
       try {
         const response = await fetch(`/api/video-repaint/scripts/${encodeURIComponent(script.id)}`, {
           method: 'PATCH',
@@ -94,9 +98,15 @@ export function FosScreenwriter() {
         })
         const payload: unknown = await response.json().catch(() => ({}))
         if (!response.ok) throw new Error(readApiMessage(payload) || '剧本保存失败')
+        setPending(prev => {
+          if (prev[script.id] !== script) return prev
+          const next = {...prev}; delete next[script.id]; return next
+        })
       } catch (error) {
         setNotice(error instanceof Error ? error.message : '剧本保存失败')
       }
+      })
+      saves.current.set(script.id,save)
     }, 650)
     saveTimers.current.set(script.id, timer)
   }
@@ -126,6 +136,26 @@ export function FosScreenwriter() {
     setStatus(presented.status)
   }
 
+  const [creating,setCreating] = useState(false)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const createDraft = async (file?:File) => {
+    if (creating) return
+    setCreating(true)
+    try {
+      if (file && (file.size > 1600000 || !/\.(txt|md)$/i.test(file.name))) throw new Error('请选择不超过 1.6 MB 的 TXT 或 Markdown 文件')
+      const targetScript = file ? await file.text() : ''
+      if (file && (!targetScript.trim() || targetScript.includes('\uFFFD'))) throw new Error('请检查文件是否有内容，并以 UTF-8 保存')
+      const res = await fetch('/api/video-repaint/scripts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+        clientRequestId:crypto.randomUUID(),layout:'episodes',title:file?.name.replace(/\.[^.]+$/,'') || '未命名剧本',targetScript,
+      })})
+      const payload = await res.json()
+      if (!res.ok || !payload.script) throw new Error(readApiMessage(payload) || '创建草稿失败')
+      handleRepaintSaved(payload.script)
+      setNotice('已保存到个人草稿')
+    } catch(e) { setNotice(e instanceof Error ? e.message : '创建失败') }
+    finally { setCreating(false) }
+  }
+
   const openRepaint = () => {
     setNotice('')
     setRepaintOpen(true)
@@ -134,7 +164,10 @@ export function FosScreenwriter() {
   return (
     <div className="writer-page">
       <header className="writer-page-header">
-        <h1>编剧工作台</h1>
+        <h1>剧本库</h1>
+        <button type="button" className="wdh-btn wdh-btn--primary" disabled={loading || creating} onClick={()=>void createDraft()}>新建剧本</button>
+        <button type="button" className="wdh-btn" disabled={loading || creating} onClick={()=>fileInput.current?.click()}>导入 TXT / MD</button>
+        <input hidden ref={fileInput} type="file" accept=".txt,.md" onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file) void createDraft(file)}}/>
         <button type="button" className="writer-permission-btn" onClick={() => setNotice('剧本只归属于当前登录账号，不会显示其他账号的草稿。')}>
           <AppIcon name="badgeCheck" className="h-3.5 w-3.5" />创作权限
         </button>
@@ -165,6 +198,7 @@ export function FosScreenwriter() {
               setStatus={setStatus}
               onNotice={setNotice}
               loading={loading}
+              saving={Boolean(pending[activeId])}
               onScriptChange={persistScript}
               onDeleteScript={deleteScript}
             />

@@ -60,7 +60,7 @@ describe('BatchItem revision-checked store', () => {
     })).resolves.toMatchObject({ revision: 3, status: 'running' })
 
     expect(prismaMock.batchItem.updateMany).toHaveBeenCalledWith({
-      where: { id: 'item-1', revision: 2 },
+      where: { id: 'item-1', revision: 2, batchRun: { deletedAt:null } },
       data: {
         revision: { increment: 1 },
         status: 'running',
@@ -142,7 +142,7 @@ describe('BatchItem revision-checked store', () => {
       expectedRevision: 0,
       patch: { status: 'running' },
     })
-    expect(prismaMock.batchItem.updateMany.mock.calls[0][0].where).toEqual({ id: 'item-1', revision: 0 })
+    expect(prismaMock.batchItem.updateMany.mock.calls[0][0].where).toEqual({ id: 'item-1', revision: 0, batchRun: { deletedAt:null } })
   })
 
   it('allows only one of two concurrent writers with the same expected revision', async () => {
@@ -169,7 +169,7 @@ describe('BatchItem revision-checked store', () => {
     prismaMock.batchItem.findFirst.mockResolvedValue(row(1))
     await expect(readBatchItemRow('item-1', 'owner-1')).resolves.toMatchObject({ id: 'item-1' })
     expect(prismaMock.batchItem.findFirst).toHaveBeenCalledWith({
-      where: { id: 'item-1', batchRun: { userId: 'owner-1' } },
+      where: { id: 'item-1', batchRun: { userId: 'owner-1', deletedAt: null } },
     })
     expect(prismaMock.batchItem.findUnique).not.toHaveBeenCalled()
   })

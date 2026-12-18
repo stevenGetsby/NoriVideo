@@ -5,6 +5,7 @@ import { setAccountActorContext } from '@/lib/account/request-context'
 import { getWorkspaceActor, isProjectHiddenFromActor } from '@/lib/collaboration/access'
 import { prisma } from '@/lib/prisma'
 import { getBatchRunById } from '@/lib/batch-workflow/service'
+import { withCustomerPrice } from '@/lib/billing/enterprise-store'
 import { buildRunCostSummary } from '@/lib/batch-workflow/cost-estimate'
 
 export const GET = apiHandler(async (
@@ -65,6 +66,6 @@ export const GET = apiHandler(async (
     : []
 
   return NextResponse.json({
-    cost: buildRunCostSummary({ items, modelConfig: run.modelConfig, tasks }),
+    cost: await withCustomerPrice(actor.workspaceOwnerId,()=>buildRunCostSummary({ items, modelConfig: run.modelConfig, tasks })),
   })
 })

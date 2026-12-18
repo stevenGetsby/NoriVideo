@@ -1,4 +1,4 @@
-import { sanitizePublicError } from '@/lib/errors/sanitize-public-error'
+import { providerFailure as errorMessage } from '@/lib/errors/provider-failure'
 
 export const AILINK_DEFAULT_BASE_URL = 'https://ailink.jinghua.security'
 
@@ -31,10 +31,7 @@ export function buildAilinkUrl(baseUrl: string | undefined, path: string): strin
   return `${base}${normalizedPath}`
 }
 
-function errorMessage(payload: unknown, fallback: string): string {
-  const error = asRecord(asRecord(payload)?.error)
-  return sanitizePublicError(readString(error?.message) || fallback)
-}
+
 
 async function readJsonResponse(response: Response): Promise<unknown> {
   const text = await response.text().catch(() => '')
@@ -66,7 +63,7 @@ export async function requestAilink(input: {
   })
   const payload = await readJsonResponse(response)
   if (!response.ok) {
-    throw new Error(`AILINK_HTTP_ERROR(${response.status}): ${errorMessage(payload, response.statusText || 'request failed')}`)
+    throw new Error(`AILINK_HTTP_ERROR(${response.status}): ${errorMessage(payload, response.statusText || 'request failed', response.headers)}`)
   }
   return payload
 }

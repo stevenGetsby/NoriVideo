@@ -704,6 +704,7 @@ describe('S4 duration budget conservation and S1 beat duration resolution (no 10
     })
     const expectedMin = Math.round(chunk.targetSec * 0.85)
     const expectedMax = Math.round(chunk.targetSec * 1.15)
+    expect(parallelPrompts.systemPrompt).toContain('禁止生成字幕、花字')
     expect(parallelPrompts.systemPrompt).toContain('±15%')
     expect(parallelPrompts.systemPrompt).toContain('6–12 秒')
     expect(parallelPrompts.userPrompt).toContain('±15%')
@@ -725,6 +726,7 @@ describe('S4 duration budget conservation and S1 beat duration resolution (no 10
       assetContextJson: '{"assets":[]}',
       compactUpstreamJson: '{"beats":[]}',
     })
+    expect(singlePrompts.systemPrompt).toContain('禁止生成字幕、花字')
     expect(singlePrompts.systemPrompt).toContain('±15%')
     expect(singlePrompts.systemPrompt).toContain('51–69 秒')
     expect(singlePrompts.systemPrompt).toContain('6–12 秒')

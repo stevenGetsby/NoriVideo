@@ -28,6 +28,7 @@ import type { Locale } from '@/i18n/routing'
 import { attachTaskToRun, createRun, findReusableActiveRun } from '@/lib/run-runtime/service'
 import { isAiTaskType, workflowTypeFromTaskType } from '@/lib/run-runtime/workflow'
 import { invalidateDownstreamWorkflowStagesForTask } from '@/lib/workspace/workflow-stage-state-store'
+import { assertAdmission } from '@/lib/system/maintenance'
 import * as requestContext from '@/lib/account/request-context'
 
 function readOptionalContextFn<T>(key: string): T | undefined {
@@ -136,6 +137,7 @@ export async function submitTask(params: {
   billingInfo?: TaskBillingInfo | null
   requestId?: string | null
 }) {
+  await assertAdmission(params.billingInfo?.billable ? params.billingInfo.apiType : params.type)
   const logger = createScopedLogger({
     module: 'task.submitter',
     action: 'task.submit',

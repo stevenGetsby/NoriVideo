@@ -1,5 +1,8 @@
 'use client'
 
+import { UpgradeStatus } from '@/components/UpgradeStatus'
+import { PersonalNameDialog } from '@/components/PersonalNameDialog'
+import { StudioPickers } from '@/components/ui/StudioPickers'
 import { usePathname } from "next/navigation"
 import { SessionProvider } from "next-auth/react"
 import { ToastProvider } from "@/contexts/ToastContext"
@@ -36,11 +39,14 @@ export function Providers({
           {children}
           {!isAdminSurface ? (
             <>
+              {!isAuthPage && <UpgradeStatus />}
               <ReferralCaptureBootstrap />
+              {!isAuthPage && <PersonalNameDialog />}
               <PersonalAccessGateModal />
               <GlobalPaywallModal />
             </>
           ) : null}
+          <StudioPickers />
           <OldBrowserNotice />
         </ToastProvider>
       </QueryProvider>

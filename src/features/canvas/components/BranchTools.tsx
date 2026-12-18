@@ -4,6 +4,7 @@ import type { CanvasGenerateRequest as Request } from './CanvasGenerator'
 import { apiFetch } from '@/lib/api-fetch'
 import { useAccountBalance } from '@/hooks/common/useAccountBalance'
 import { fetchAllFrameosMaterials } from '@/components/frameos/materials/fetch-all-materials'
+import { isInheritedMaterial } from '@/lib/frameos/material-inherit'
 import { frameosAssetAliasesFromMetadata } from '@/lib/frameos/material-category'
 import { buildCanvasLibraryMentionAssets, type CanvasMentionAsset } from './canvas-mention-references'
 import { toCanvasDisplayImageUrl, toDisplayImageUrl } from '@/lib/media/image-url'
@@ -130,7 +131,17 @@ function ReferenceShelf({ shelfOpen:open, setShelfOpen:setOpen, projectId, canva
     [filter, search] = useState(''),
     [refresh, reload] = useState(0),
     [status, setStatus] = useState('')
-  const assets=useMemo(()=>library.filter(a=>scope==='all'||(scope==='here'?mounted.has(a.materialId||''):scope==='mine'?a.material?.personal:!a.material?.personal)).map(a=>({...a,name:mounted.get(a.materialId||'')||a.name})).sort((a,b)=>Number(mounted.has(b.materialId||''))-Number(mounted.has(a.materialId||''))),[library,scope,mounted])
+  const inherited = useMemo(() => library.filter(a => a.material?.projectId === projectId && isInheritedMaterial(a.material)), [library, projectId])
+  const assets = useMemo(() => {
+    const visible = scope === 'inherited' ? inherited : library.filter(asset => {
+      if (scope === 'here') return mounted.has(asset.materialId || '')
+      if (scope === 'mine') return asset.material?.personal
+      if (scope === 'shared') return !asset.material?.personal
+      return true
+    })
+    return visible.map(a => ({ ...a, name: mounted.get(a.materialId || '') || a.name }))
+      .sort((a,b) => Number(mounted.has(b.materialId || '')) - Number(mounted.has(a.materialId || '')))
+  }, [library, scope, mounted, inherited])
   const matches = useMemo(() => {
     const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
     const term = normalize(filter)
@@ -257,7 +268,20 @@ function ReferenceShelf({ shelfOpen:open, setShelfOpen:setOpen, projectId, canva
       </div>
       {open && (
         <>
-          <select aria-label="快捷引用来源" value={scope} onChange={e=>{setScope(e.target.value);more(20)}}><option value="all">全部可用资产</option><option value="here">本画布</option><option value="mine">个人素材库</option><option value="shared">当前项目共享</option></select>
+          <select aria-label="快捷引用来源" value={scope} onChange={event => {
+            setScope(event.target.value)
+            if (event.target.value === 'inherited') {
+              chooseCategory(inherited[0]?.category || 'other')
+              search('')
+            }
+            more(20)
+          }}>
+            <option value="all">全部可用资产</option>
+            <option value="here">本画布</option>
+            <option value="mine">个人素材库</option>
+            <option value="shared">当前项目共享</option>
+            {(inherited.length > 0 || scope === 'inherited') && <option value="inherited">本作品继承的图片（{inherited.length}）</option>}
+          </select>
           <div className="lm-category">
             {Object.keys(assetTypes).map((k) => (
               <button

@@ -90,7 +90,7 @@ async function writeRevisionCheckedPatch(
     where: {
       id: itemId,
       revision: expectedRevision,
-      ...(workspaceOwnerId ? { batchRun: { userId: workspaceOwnerId } } : {}),
+      batchRun: { deletedAt: null, ...(workspaceOwnerId ? {userId: workspaceOwnerId} : {}) },
     },
     data,
   })
@@ -105,10 +105,10 @@ export async function readBatchItemRow(
 ): Promise<BatchItemRow | null> {
   if (workspaceOwnerId) {
     return await prisma.batchItem.findFirst({
-      where: { id: itemId, batchRun: { userId: workspaceOwnerId } },
+      where: { id: itemId, batchRun: { userId: workspaceOwnerId, deletedAt: null } },
     })
   }
-  return await prisma.batchItem.findUnique({ where: { id: itemId } })
+  return await prisma.batchItem.findUnique({ where: { id: itemId, batchRun: { deletedAt: null } } })
 }
 
 /** Single-attempt user write; empty patches return the current row without writing. */

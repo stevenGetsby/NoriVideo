@@ -142,7 +142,7 @@ describe('OpenLux image adapter', () => {
     expect(fieldsWithStaleResolution).toEqual({
       prompt: 'portrait shot',
       n: 1,
-      size: '2160x3840',
+      size: '1152x2048',
       quality: 'high',
       response_format: 'url',
     })

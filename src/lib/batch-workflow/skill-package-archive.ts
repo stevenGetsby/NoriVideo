@@ -295,7 +295,7 @@ function readRawFrontmatterField(rawSkillMd: string, keyName: string): string | 
   if (!match) return null
   for (const line of match[1]!.split('\n')) {
     const trimmed = line.trim()
-    if (!trimmed || trimmed.startsWith('#')) continue
+    if (!trimmed || trimmed.startsWith('#') || /^\s/.test(line)) continue
     const colonIdx = line.indexOf(':')
     if (colonIdx <= 0) continue
     const key = line.slice(0, colonIdx).trim()
@@ -493,8 +493,8 @@ function finalizeDecodedSkillEntries(
   const normalizedFiles = normalizeSkillPackageFiles(rawFilesMap)
   const needsFrontmatterRewrite =
     !preliminaryParsed.hasFrontmatter
-    || Boolean(options.stage && validFmStage !== resolvedStage)
-    || !validFmStage
+    || Boolean(rawFmStage && !validFmStage)
+    || Boolean(validFmStage && options.stage && validFmStage !== resolvedStage)
     || Boolean(options.name?.trim() && options.name.trim() !== rawFmName)
     || Boolean(options.description?.trim())
     || Boolean(options.track?.trim() && options.track.trim() !== preliminaryParsed.frontmatter.track)
@@ -508,10 +508,29 @@ function finalizeDecodedSkillEntries(
       stage: resolvedStage,
       track: effectiveTrack,
     }
-    normalizedFiles[SKILL_MD_FILENAME] = serializeSkillMarkdown(
-      mergedFrontmatter,
-      preliminaryParsed.instructions,
-    )
+    const original = rawSkillMd.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
+    if (!original) {
+      normalizedFiles[SKILL_MD_FILENAME] = serializeSkillMarkdown(mergedFrontmatter, preliminaryParsed.instructions)
+    } else {
+      // Patch only the overridden platform fields. Preserve the package's own YAML,
+      // including extension keys, lists, comments and nested metadata.
+      const changes: Record<string, string> = { stage: resolvedStage, slug: effectiveSlug }
+      if (options.name?.trim()) changes.name = effectiveName
+      if (options.description?.trim()) changes.description = effectiveDescription
+      if (options.track?.trim()) changes.track = effectiveTrack
+      const lines = original[1].split(/\r?\n/)
+      for (const [key,value] of Object.entries(changes)) {
+        const start = lines.findIndex(line => line.startsWith(key + ':'))
+        const next = `${key}: ${JSON.stringify(value)}`
+        if (start < 0) lines.push(next)
+        else {
+          let end = start + 1
+          while (end < lines.length && /^\s/.test(lines[end])) end++
+          lines.splice(start, end - start, next)
+        }
+      }
+      normalizedFiles[SKILL_MD_FILENAME] = `---\n${lines.join('\n')}\n---\n${rawSkillMd.slice(original[0].length)}`
+    }
   }
 
   const normalizedPkg = normalizeSkillPackage(

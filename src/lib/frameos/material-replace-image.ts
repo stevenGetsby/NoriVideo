@@ -125,13 +125,13 @@ export async function replaceFrameosMaterialImage(
           isFavorited: previous.isFavorited,
           resultUrl: media.url,
           storageKey,
-          metadata: toJson(replacementMaterialMetadata(previous.metadata, previous.id, {
+          metadata: toJson({ ...replacementMaterialMetadata(previous.metadata, previous.id, {
             originalName: file.name,
             mimeType: image.contentType,
             sizeBytes: image.body.length,
             width: image.width,
             height: image.height,
-          }, voice.voiceId)),
+          }, voice.voiceId), creatorId: actor.actorId }),
         },
       })
 

@@ -1,6 +1,6 @@
 import { getProviderConfig } from '@/lib/api-config'
 import type { PollResult } from '@/lib/async-poll'
-import { sanitizePublicError } from '@/lib/errors/sanitize-public-error'
+import { providerFailure } from '@/lib/errors/provider-failure'
 import { pickVideoResultMetadata } from '@/lib/video-result'
 import { asRecord, readFiniteNumber, readString, requestAilink } from './client'
 import { decodeAilinkExternalToken } from './external-id'
@@ -23,10 +23,9 @@ export async function queryAilinkTaskStatus(input: {
     if (!record) throw new Error('AILINK_STATUS_RESPONSE_INVALID')
     const status = readString(record.status).toLowerCase()
     if (status === 'failed' || status === 'cancelled' || status === 'canceled' || status === 'expired') {
-      const error = asRecord(record.error)
       return {
         status: 'failed',
-        error: sanitizePublicError(readString(error?.message) || `AILink task ${status}`),
+        error: providerFailure(record, `AILink task ${status}`),
       }
     }
     if (status !== 'succeeded') return { status: 'pending' }

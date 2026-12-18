@@ -12,6 +12,8 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { ApiError } from '@/lib/api-errors'
 import { assertWorkspaceBatchSizeAllowed } from '@/lib/payments/entitlements'
+import { customerPrice } from '@/lib/billing/enterprise-store'
+import { enterpriseRates } from '@/lib/billing/enterprise-context'
 import { calcRetailImage } from '@/lib/billing/cost'
 import { clampVideoResolutionForModel } from './cost-estimate'
 import { workspaceUserWhere } from '@/lib/collaboration/access'
@@ -423,6 +425,7 @@ export function mapBatchItemRow(row: {
       ...(parseStageUsage(entry.usage) ? { usage: parseStageUsage(entry.usage) } : {}),
       ...(isFiniteNumber(entry.costCny) ? { costCny: entry.costCny } : {}),
       ...(isFiniteNumber(entry.costCnyTotal) ? { costCnyTotal: entry.costCnyTotal } : {}),
+      ...(stage === 'storyboard' && typeof entry.storyboardProgressAt === 'string' ? { storyboardProgressAt:entry.storyboardProgressAt } : {}),
       ...(parseLongVideoProgress(entry.longVideoProgress) ? { longVideoProgress: parseLongVideoProgress(entry.longVideoProgress) } : {}),
     }
   }
@@ -1297,7 +1300,7 @@ export async function promoteBatchRunSkillsToPlatformDefaults(params: {
   stages: PromotedPlatformSkillStageResult[]
 }> {
   const runRow = await prisma.batchRun.findFirst({
-    where: { id: params.runId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.runId, userId: params.workspaceOwnerId },
     include: { items: { orderBy: { index: 'asc' }, take: 1 } },
   })
   if (!runRow) {
@@ -2745,6 +2748,7 @@ async function resolveProjectDefaultModelConfig(params: {
     workspaceOwnerId: params.workspaceOwnerId,
   }
 
+  const pricePolicy = await customerPrice(params.workspaceOwnerId)
   const pickViewerDefault = (candidate: string | null | undefined, type: 'llm' | 'image' | 'video', fallback: string): string => {
     const explicit = cleanText(candidate)
     if (explicit) {
@@ -2759,7 +2763,7 @@ async function resolveProjectDefaultModelConfig(params: {
       const priced = selectable.map((model) => {
         let unitPriceCny: number | null = null
         try {
-          const val = calcRetailImage(model.modelKey, 1)
+          const val = enterpriseRates.run(pricePolicy?.plan??null,()=>calcRetailImage(model.modelKey, 1))
           if (Number.isFinite(val) && val > 0) unitPriceCny = val
         } catch {
           unitPriceCny = null
@@ -3031,12 +3035,15 @@ function isBatchItemStageActivelyBlockingModelPatch(
 ): boolean {
   const state = item.stageStates?.[stage]
   if (!state || state.status !== 'running') return false
+  // Only task synchronization can establish that the bound worker has expired.
+  if ((stage==='storyboard'||stage==='script_rewrite') && state.executionEngine==='package_agent' && state.executionKey && state.taskIds?.length) return true
   const isLongVideoS1 = stage === 'script_analysis' && (
     Boolean(state.longVideoProgress)
     || (typeof item.inputPayload.sourceVideoDurationSec === 'number' && item.inputPayload.sourceVideoDurationSec > 300)
   )
   const timeoutMs = isLongVideoS1 ? WORKFLOW_LONG_VIDEO_STAGE_TIMEOUT_MS : WORKFLOW_STAGE_TIMEOUT_MS
-  const heartbeatMs = state.longVideoProgress?.updatedAt ? Date.parse(state.longVideoProgress.updatedAt) : Number.NaN
+  const heartbeat = stage==='storyboard' ? state.storyboardProgressAt : state.longVideoProgress?.updatedAt
+  const heartbeatMs = heartbeat ? Date.parse(heartbeat) : Number.NaN
   const startedAtMs = state.startedAt ? Date.parse(state.startedAt) : Number.NaN
   const referenceMs = Number.isFinite(heartbeatMs) ? heartbeatMs : startedAtMs
   if (!Number.isFinite(referenceMs) || nowMs - referenceMs > timeoutMs) return false
@@ -3411,6 +3418,7 @@ export async function findActiveBatchProjectIds(
 
 export async function listBatchRuns(params: {
   workspaceOwnerId: string
+  createdById?: string
   projectId?: string
   track?: string
   status?: BatchRunStatus
@@ -3421,6 +3429,8 @@ export async function listBatchRuns(params: {
   // The detail GET (`getBatchRunById`) still returns full outputs.
   const rows = await prisma.batchRun.findMany({
     where: {
+      deletedAt: null,
+      ...(params.createdById ? { createdById: params.createdById } : {}),
       userId: params.workspaceOwnerId,
       ...(params.projectId ? { projectId: params.projectId } : {}),
       ...(params.track ? { track: params.track } : {}),
@@ -3470,6 +3480,7 @@ export async function getBatchRunById(params: {
 }): Promise<BatchRunDTO | null> {
   const row = await prisma.batchRun.findFirst({
     where: {
+      deletedAt: null,
       id: params.runId,
       userId: params.workspaceOwnerId,
     },
@@ -3795,7 +3806,7 @@ export async function updateBatchRunModelConfig(params: {
   modelConfig: Partial<WorkflowModelConfig>
 }): Promise<BatchRunDTO> {
   const existing = await prisma.batchRun.findFirst({
-    where: { id: params.runId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.runId, userId: params.workspaceOwnerId },
     include: { items: { orderBy: { index: 'asc' } } },
   })
   if (!existing) {
@@ -3857,7 +3868,7 @@ export async function updateBatchRunStageConfig(params: {
     throw new ApiError('INVALID_PARAMS', { message: `无效的阶段标识：${String(params.stage)}` })
   }
   const existing = await prisma.batchRun.findFirst({
-    where: { id: params.runId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.runId, userId: params.workspaceOwnerId },
     include: { items: { orderBy: { index: 'asc' } } },
   })
   if (!existing) {
@@ -3926,7 +3937,7 @@ export async function updateBatchRun(params: {
   input: UpdateBatchRunInput
 }): Promise<BatchRunDTO> {
   const existing = await prisma.batchRun.findFirst({
-    where: { id: params.runId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.runId, userId: params.workspaceOwnerId },
     include: { items: { orderBy: { index: 'asc' } } },
   })
   if (!existing) {
@@ -4040,7 +4051,7 @@ export async function addItemsToBatchRun(params: {
   items: BatchRunItemSeedInput[]
 }): Promise<{ run: BatchRunDTO; addedItems: BatchItemDTO[] }> {
   const existing = await prisma.batchRun.findFirst({
-    where: { id: params.runId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.runId, userId: params.workspaceOwnerId },
     include: { items: { orderBy: { index: 'asc' } } },
   })
   if (!existing) {
@@ -4109,7 +4120,7 @@ export async function removeBatchItem(params: {
   itemId: string
 }): Promise<{ deleted: true; id: string; run: BatchRunDTO }> {
   const run = await prisma.batchRun.findFirst({
-    where: { id: params.runId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.runId, userId: params.workspaceOwnerId },
     select: { id: true },
   })
   if (!run) {
@@ -4136,13 +4147,18 @@ export async function deleteBatchRun(params: {
   runId: string
 }): Promise<{ deleted: true; id: string }> {
   const existing = await prisma.batchRun.findFirst({
-    where: { id: params.runId, userId: params.workspaceOwnerId },
+    where: { deletedAt: null, id: params.runId, userId: params.workspaceOwnerId },
     select: { id: true },
   })
   if (!existing) {
     throw new ApiError('NOT_FOUND', { message: '工作流批次不存在或无权删除。' })
   }
-  await prisma.batchRun.delete({ where: { id: existing.id } })
+  const archived = await prisma.batchRun.updateMany({
+    where: { id: existing.id, userId: params.workspaceOwnerId, deletedAt: null, status: { not: 'running' },
+      items: { none: { OR: [{ status: 'running' }, { executionKey: { not: null } }] } } },
+    data: { deletedAt: new Date() },
+  })
+  if (!archived.count) throw new ApiError('CONFLICT', { message: '请刷新并等待生成结束后再移入回收站。' })
   return { deleted: true, id: existing.id }
 }
 

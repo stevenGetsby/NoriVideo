@@ -1,3 +1,4 @@
+import { TEAM_BATCH_LIMIT } from '@/lib/account/team-limits'
 import { randomInt } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import bcrypt from 'bcryptjs'
@@ -100,7 +101,10 @@ export async function createTeamInviteCode(input: CreateTeamInviteCodeInput) {
     })
   }
 
-  const maxUses = Math.max(1, Math.min(50, Math.floor(Number(input.maxUses ?? 5) || 5)))
+  const maxUses = input.maxUses ?? 5
+  if (!Number.isSafeInteger(maxUses) || maxUses < 1 || maxUses > TEAM_BATCH_LIMIT) {
+    throw new ApiError('INVALID_PARAMS', { message: `每个邀请码可用人数为 1–${TEAM_BATCH_LIMIT} 人。` })
+  }
   const expiresInDays = input.expiresInDays === null || input.expiresInDays === undefined
     ? 7
     : Math.max(1, Math.min(90, Math.floor(Number(input.expiresInDays) || 7)))

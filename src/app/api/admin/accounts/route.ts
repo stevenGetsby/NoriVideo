@@ -1,3 +1,5 @@
+import { readTeamPolicy, teamRemarkOf } from '@/lib/account/team-policy'
+import { cnyToPoints, pointsToCny } from '@/lib/billing/credit-policy'
 import { Prisma } from '@prisma/client'
 import bcrypt from 'bcryptjs'
 import { NextRequest, NextResponse } from 'next/server'
@@ -143,11 +145,15 @@ export const GET = apiHandler(async () => {
             ],
           }
         : { id: actorId, status: { not: DELETED_ACCOUNT_STATUS } },
-      select: managedAccountSelect,
+      select: { ...managedAccountSelect, ...(operatorRole === 'super_admin' ? { workspaceTeamProfile: { select: { settings: true, seatLimit: true, mode: true } } } : {}) },
     }),
     actorId,
   )
   const managerIds = managers.map((manager) => manager.id)
+  const recharges = operatorRole === 'super_admin' && managerIds.length ? await prisma.balanceTransaction.groupBy({
+    by: ['userId'], where: { userId: { in: managerIds }, type: 'recharge', amount: { gt: 0 } }, _sum: { amount: true },
+  }) : []
+  const rechargePoints = new Map(recharges.map(row => [row.userId, cnyToPoints(toMoneyNumber(row._sum.amount))]))
 
   const accounts = await prisma.user.findMany({
     where: {
@@ -258,9 +264,15 @@ export const GET = apiHandler(async () => {
     const modelUsage = mergeModelUsageSummaries(
       usageAccounts.map((account) => usageByAccount.get(account.id) || emptyModelUsageSummary()),
     )
+    const profile = (manager as ManagedAccountRecord & { workspaceTeamProfile?: { settings: unknown; seatLimit: number; mode: string } | null }).workspaceTeamProfile
     return {
       manager: {
         ...serializeManagedAccount(manager),
+        ...(operatorRole === 'super_admin' ? {
+          teamRemark: teamRemarkOf(profile?.settings),
+          memberLimit: !profile ? Math.max(9, subaccounts.length) : profile.mode === 'team' ? profile.seatLimit - 1 : null,
+          rechargePoints: rechargePoints.get(manager.id) ?? 0,
+        } : {}),
         usage: usageByAccount.get(manager.id) || emptyModelUsageSummary(),
         usageToday: dailyUsageFor(manager.id),
       },
@@ -276,8 +288,10 @@ export const GET = apiHandler(async () => {
 
   const totalModelUsage = mergeModelUsageSummaries(workspaces.map((workspace) => workspace.usage))
 
+  const platformAccount = operatorRole === 'super_admin' ? await prisma.user.findUnique({ where: { id: actorId }, select: managedAccountSelect }) : null
   return NextResponse.json({
     success: true,
+    platformAccount: platformAccount ? serializeManagedAccount(platformAccount) : null,
     currentUserId: actorId,
     currentRole: operatorRole,
     canCreateManagers: operatorRole === 'super_admin',
@@ -307,6 +321,8 @@ export const POST = apiHandler(async (request: NextRequest) => {
   }
   const body = await request.json().catch(() => ({})) as Record<string, unknown>
   const accountType = readAccountType(body)
+  const policy = readTeamPolicy(body)
+  if (policy && (operatorRole !== 'super_admin' || accountType !== 'manager')) return forbidden('仅平台管理员可设置管理账号的团队信息。')
   const username = readUsername(body.username ?? body.name)
   const password = readPassword(body.password)
 
@@ -331,6 +347,11 @@ export const POST = apiHandler(async (request: NextRequest) => {
   const projectLeader = body.projectLeader === true && accountType === 'subaccount'
   if (body.projectLeader !== undefined && typeof body.projectLeader !== 'boolean') {
     throw new ApiError('INVALID_PARAMS', { message: '项目组长身份必须是布尔值。' })
+  }
+  const initial = body.initialPoints === undefined ? 0 : body.initialPoints
+  if ((body.initialPoints !== undefined || body.sponsored !== undefined) && (operatorRole !== 'super_admin' || accountType !== 'manager')) return forbidden('仅平台管理员可设置初始积分。')
+  if (typeof initial !== 'number' || !Number.isSafeInteger(initial) || initial < 0 || initial > 2_000_000_000 || (body.sponsored !== undefined && typeof body.sponsored !== 'boolean') || (initial && body.sponsored)) {
+    throw new ApiError('INVALID_PARAMS', { message: '固定积分应为 0–20 亿的整数，不能同时开启无限积分。' })
   }
   const dailyPointLimit = readDailyPointLimit(body.dailyPointLimit)
   if (accountType === 'manager' && body.pointMode !== undefined) {
@@ -443,29 +464,34 @@ export const POST = apiHandler(async (request: NextRequest) => {
           parentAccountId: accountType === 'manager' ? actorId : managerId,
           coinCredits: 0,
           dailyPointLimit,
-          ...(accountType === 'subaccount' ? { pointMode } : {}),
+          pointMode: accountType === 'subaccount' ? pointMode : body.sponsored ? 'sponsored' : 'allocated',
         },
         select: managedAccountSelect,
       })
-      await tx.userBalance.create({
+      const wallet = await tx.userBalance.create({
         data: {
           userId: created.id,
-          balance: 0,
+          balance: pointsToCny(initial),
           frozenAmount: 0,
           totalSpent: 0,
         },
       })
+      if (initial) await tx.balanceTransaction.create({ data: {
+        userId: created.id, operatorId: actorId, type: 'recharge', amount: pointsToCny(initial), balanceAfter: wallet.balance,
+        idempotencyKey: `initial:${created.id}`, description: '创建管理账号时分配固定积分',
+      } })
       if (accountType === 'manager') {
         await tx.workspaceTeamProfile.create({
           data: {
             userId: created.id,
             mode: 'team',
             displayName: created.name || username,
-            seatLimit: 10,
+            seatLimit: policy?.seatLimit ?? 10,
+            ...(policy?.remark ? { settings: { platformTeamRemark: policy.remark } } : {}),
           },
         })
       }
-      return created
+      return initial ? { ...created, balance: { balance: wallet.balance } } : created
     })
 
     logInfo('[AccountAdmin] 账号已创建', {

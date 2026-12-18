@@ -30,7 +30,13 @@ vi.mock('@/lib/storage', () => ({
   getSignedUrl: (key: string) => `/api/storage/sign?key=${encodeURIComponent(key)}&expires=3600`,
 }))
 
+import { Prisma } from '@prisma/client'
 import { GET } from '@/app/api/frameos/toolbox/assets/route'
+
+const historyOnly = ['batchRunId','batchItemId','canvasId'].map(field => ({ OR: [
+  { params: { path: `$.${field}`, equals: Prisma.AnyNull } },
+  { params: { path: `$.${field}`, equals: '' } },
+] }))
 
 const childSession = {
   user: {
@@ -203,6 +209,7 @@ describe('FrameOS toolbox asset list access', () => {
         userId: sharedUsers,
         projectId: 'project-assigned',
         source: 'toolbox',
+        AND: historyOnly,
         bizType: { in: ['video_generation'] },
         type: 'video',
       },
@@ -222,6 +229,7 @@ describe('FrameOS toolbox asset list access', () => {
         userId: sharedUsers,
         projectId: 'project-assigned',
         source: 'toolbox',
+        AND: historyOnly,
         bizType: {
           in: [
             'image_generation',

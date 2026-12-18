@@ -8,6 +8,7 @@ const apiFetchMock = vi.hoisted(() => vi.fn())
 const fetchAllWorksMock = vi.hoisted(() => vi.fn())
 const routerMock = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
 
+vi.mock('next-auth/react', () => ({ SessionContext: undefined, useSession: () => ({ data: { user: { id: 'test-member' } }, status: 'authenticated' }) }))
 vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(''),
 }))

@@ -1,5 +1,7 @@
 'use client'
 
+import { ModelGrip } from '@/components/ui/ModelGrip'
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppIcon } from '@/components/ui/icons'
 import { statTileStyle } from '@/components/workspace/stat-tile-hue'
@@ -352,7 +354,7 @@ export function FosTeamModelMappingsClient() {
     setDirty(true)
   }, [availableModels])
 
-  const moveEntry = useCallback((aliasId: string, direction: -1 | 1) => {
+  const moveEntry = useCallback((aliasId: string, direction: number) => {
     setEntries((prev) => {
       const idx = prev.findIndex((item) => item.aliasId === aliasId)
       if (idx < 0) return prev
@@ -883,9 +885,11 @@ export function FosTeamModelMappingsClient() {
                               return (
                                 <div
                                   key={entry.aliasId}
+                                  data-sort-row={realIndex}
                                   className={`tmm-entry-row is-${entry.type}${entry.enabled ? '' : ' is-hidden'}`}
                                 >
                                   <div className="tmm-sort-btns">
+                                    <ModelGrip index={realIndex} move={offset => moveEntry(entry.aliasId, offset)} />
                                     <button
                                       type="button"
                                       className="tmm-icon-btn"

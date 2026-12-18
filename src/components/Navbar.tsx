@@ -1,14 +1,11 @@
 'use client'
 
 import type { ComponentProps } from 'react'
-import { useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { useTranslations } from 'next-intl'
 import LanguageSwitcher from './LanguageSwitcher'
 import { AppIcon } from '@/components/ui/icons'
 import type { AppIconName } from '@/components/ui/icons'
-import UpdateNoticeModal from './UpdateNoticeModal'
-import { useGithubReleaseUpdate } from '@/hooks/common/useGithubReleaseUpdate'
 import { Link } from '@/i18n/navigation'
 import { buildAuthenticatedHomeTarget } from '@/lib/home/default-route'
 import { NoriBrandMark } from '@/components/brand/NoriBrandMark'
@@ -24,25 +21,6 @@ const AUTH_NAV_LINKS: Array<{ href: ComponentProps<typeof Link>['href']; labelKe
 export default function Navbar() {
   const { data: session, status } = useSession()
   const t = useTranslations('nav')
-  const tc = useTranslations('common')
-  const { currentVersion, update, shouldPulse, showModal, openModal, dismissCurrentUpdate, checkNow } = useGithubReleaseUpdate()
-  const [checkMsg, setCheckMsg] = useState<string | null>(null)
-  const [checkMsgFading, setCheckMsgFading] = useState(false)
-  const [manualChecking, setManualChecking] = useState(false)
-
-  const handleCheckUpdate = async () => {
-    setCheckMsg(null)
-    setCheckMsgFading(false)
-    setManualChecking(true)
-    const minSpin = new Promise(r => setTimeout(r, 1000))
-    await Promise.all([checkNow(), minSpin])
-    setManualChecking(false)
-    setTimeout(() => {
-      setCheckMsg('upToDate')
-      setTimeout(() => setCheckMsgFading(true), 2000)
-      setTimeout(() => { setCheckMsg(null); setCheckMsgFading(false) }, 3000)
-    }, 100)
-  }
 
   const renderAuthNavLink = (item: (typeof AUTH_NAV_LINKS)[number], compact = false) => (
     <Link
@@ -72,47 +50,7 @@ export default function Navbar() {
                   <span className="block text-[11px] text-[var(--glass-text-tertiary)]">{t('console')}</span>
                 </span>
               </Link>
-              <button
-                type="button"
-                onClick={openModal}
-                disabled={!update}
-                className={`relative inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold tracking-[0.02em] transition-all ${update
-                  ? 'border-[var(--glass-tone-warning-fg)]/40 bg-[var(--glass-tone-warning-bg)] text-[var(--glass-tone-warning-fg)] shadow-[0_8px_24px_-16px_rgba(245,158,11,0.9)] hover:brightness-105'
-                  : 'border-[var(--glass-stroke-base)] bg-[var(--glass-bg-surface)] text-[var(--glass-text-secondary)] hover:border-[var(--glass-stroke-focus)] hover:text-[var(--glass-text-primary)] disabled:cursor-default'
-                  }`}
-                aria-label={tc('updateNotice.openDialog')}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <AppIcon name="sparkles" className="h-3.5 w-3.5" />
-                  {tc('betaVersion', { version: currentVersion })}
-                  {update ? (
-                    <span className="relative inline-flex items-center">
-                      {shouldPulse ? <span className="absolute -inset-1.5 animate-ping rounded-full bg-[var(--glass-tone-warning-fg)] opacity-20" /> : null}
-                      <span className="relative inline-flex items-center gap-1 rounded-full bg-[var(--glass-tone-warning-fg)]/16 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.04em]">
-                        <AppIcon name="upload" className="h-3 w-3" />
-                        {tc('updateNotice.updateTag')}
-                      </span>
-                    </span>
-                  ) : null}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleCheckUpdate()}
-                disabled={manualChecking}
-                className="hidden rounded-full p-1.5 text-[var(--glass-text-tertiary)] transition-colors hover:bg-[var(--glass-bg-muted)] hover:text-[var(--glass-text-secondary)] disabled:opacity-40 sm:inline-flex"
-                title={tc('updateNotice.checkUpdate')}
-              >
-                <AppIcon name="refresh" className={`h-3.5 w-3.5 ${manualChecking ? 'animate-spin' : ''}`} />
-              </button>
-              {checkMsg === 'upToDate' && !update && (
-                <span
-                  className="text-[11px] text-[var(--glass-tone-success-fg)] font-medium transition-opacity duration-1000"
-                  style={{ opacity: checkMsgFading ? 0 : 1 }}
-                >
-                  ✓ {tc('updateNotice.upToDate')}
-                </span>
-              )}
+              {session && <Link href={{pathname:'/updates'}} className="fos-btn fos-btn-ghost">更新日志</Link>}
             </div>
             <div className="hidden min-w-0 items-center gap-2 sm:flex">
               {status === 'loading' ? (
@@ -157,17 +95,6 @@ export default function Navbar() {
           ) : null}
         </div>
       </nav>
-      {update ? (
-        <UpdateNoticeModal
-          show={showModal}
-          currentVersion={currentVersion}
-          latestVersion={update.latestVersion}
-          releaseUrl={update.releaseUrl}
-          releaseName={update.releaseName}
-          publishedAt={update.publishedAt}
-          onDismiss={dismissCurrentUpdate}
-        />
-      ) : null}
     </>
   )
 }

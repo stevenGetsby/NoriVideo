@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { requireUserAuth, isErrorResponse } from '@/lib/api-auth'
+import { requireSuperAdminAuth, isErrorResponse } from '@/lib/api-auth'
 import { apiHandler } from '@/lib/api-errors'
 import { listBuiltinPricingCatalog, type PricingApiType } from '@/lib/model-pricing/catalog'
 import { BUILTIN_PRICING_VERSION } from '@/lib/model-pricing/version'
@@ -13,7 +13,7 @@ function pricingAmounts(entry: ReturnType<typeof listBuiltinPricingCatalog>[numb
 }
 
 export const GET = apiHandler(async () => {
-  const authResult = await requireUserAuth()
+  const authResult = await requireSuperAdminAuth()
   if (isErrorResponse(authResult)) return authResult
 
   const entries = listBuiltinPricingCatalog()

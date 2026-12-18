@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { apiHandler, ApiError } from '@/lib/api-errors'
 import { isErrorResponse, requireUserAuth } from '@/lib/api-auth'
+import { withCustomerPrice } from '@/lib/billing/enterprise-store'
 import { applyMembershipDiscount, calcImage, calcVideo, calcVoice } from '@/lib/billing/cost'
 import { resolveActiveMembershipDiscountRate } from '@/lib/billing/service'
 import { BillingOperationError } from '@/lib/billing/errors'
@@ -62,6 +63,7 @@ export const GET = apiHandler(async (request: NextRequest) => {
   }
   const model = isTeamModelKey(requestedModel) ? requestedModel : resolved.modelKey
 
+  return withCustomerPrice(viewer.workspaceOwnerId||authResult.session.user.id,async()=>{
   try {
     let costCny = 0
     if (type === 'image') {
@@ -123,4 +125,5 @@ export const GET = apiHandler(async (request: NextRequest) => {
     }
     throw error
   }
+  })
 })

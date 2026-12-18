@@ -1,24 +1,20 @@
-import { randomUUID } from 'node:crypto'
+import { adjustPersonal, describeCredits, personalTarget, adjustmentScope } from '@/lib/billing/personal-adjustments'
 import { NextRequest, NextResponse } from 'next/server'
 import { apiHandler, ApiError } from '@/lib/api-errors'
 import { isErrorResponse, requireSuperAdminAuth } from '@/lib/api-auth'
 import { prisma } from '@/lib/prisma'
 import { resolveAdminPhone } from '@/lib/auth/personal-signup'
-import { grantCreditBucketInTx } from '@/lib/billing/credit-buckets'
 import { cnyToPoints } from '@/lib/billing/credit-policy'
 import { toMoneyNumber } from '@/lib/billing/money'
 import { normalizeUserConcurrencyPolicy } from '@/lib/workflow-concurrency'
 
-export const GET = apiHandler(async (
-  _request: NextRequest,
-  context: { params: Promise<{ userId: string }> },
-) => {
+export const GET = apiHandler(async (_request: NextRequest, context: { params: Promise<{ userId: string }> }) => {
   const authResult = await requireSuperAdminAuth()
   if (isErrorResponse(authResult)) return authResult
 
   const { userId } = await context.params
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
+  const user = await prisma.user.findFirst({
+    where: { id: userId, ...personalTarget },
     select: {
       id: true,
       name: true,
@@ -53,11 +49,10 @@ export const GET = apiHandler(async (
     throw new ApiError('NOT_FOUND', { message: '个人用户不存在。' })
   }
 
-  const [buckets, orders, transactions] = await Promise.all([
+  const [buckets, orders, transactions, adjustments] = await Promise.all([
     prisma.creditGrantBucket.findMany({
       where: { userId },
       orderBy: { createdAt: 'desc' },
-      take: 30,
     }),
     prisma.paymentOrder.findMany({
       where: { workspaceOwnerId: userId },
@@ -88,6 +83,11 @@ export const GET = apiHandler(async (
         createdAt: true,
       },
     }),
+    prisma.opsAuditLog.findMany({
+      where: { scope: adjustmentScope, targetId: userId },
+      orderBy: { createdAt: 'desc' },
+      take: 30,
+    }),
   ])
 
   const { phoneEncrypted: _omitPhoneEncrypted, preferences, ...safeUser } = user
@@ -102,16 +102,14 @@ export const GET = apiHandler(async (
       totalSpentPoints: user.balance ? cnyToPoints(toMoneyNumber(user.balance.totalSpent)) : 0,
       concurrency: normalizeUserConcurrencyPolicy(preferences),
     },
-    buckets,
+    buckets: await describeCredits(prisma, userId, buckets),
+    adjustments,
     orders,
     transactions,
   })
 })
 
-export const PATCH = apiHandler(async (
-  request: NextRequest,
-  context: { params: Promise<{ userId: string }> },
-) => {
+export const PATCH = apiHandler(async (request: NextRequest, context: { params: Promise<{ userId: string }> }) => {
   const authResult = await requireSuperAdminAuth()
   if (isErrorResponse(authResult)) return authResult
 
@@ -119,11 +117,21 @@ export const PATCH = apiHandler(async (
   const { userId } = await context.params
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
 
-  const target = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { id: true, role: true, parentAccountId: true, status: true },
+  if (!body || typeof body !== 'object') throw new ApiError('INVALID_PARAMS')
+  if (body.grantPoints !== undefined || body.reclaimPoints !== undefined) {
+    const result = await adjustPersonal(operatorId, userId, body)
+    return NextResponse.json({ success: true, ...result })
+  }
+  const target = await prisma.user.findFirst({
+    where: { id: userId, ...personalTarget },
+    select: { id: true, role: true, accountLayer: true, parentAccountId: true, status: true },
   })
-  if (!target || target.role !== 'admin' || target.parentAccountId !== null) {
+  if (
+    !target ||
+    (target.role !== 'admin' && !(target.role === 'personal' && target.accountLayer === 'personal_user')) ||
+    target.parentAccountId !== null ||
+    target.status === 'deleted'
+  ) {
     throw new ApiError('NOT_FOUND', { message: '个人用户不存在或非 C2C 自助账号。' })
   }
 
@@ -140,36 +148,5 @@ export const PATCH = apiHandler(async (
     updatedStatus = res.status
   }
 
-  let rechargeResult: Record<string, unknown> | null = null
-  if (body.grantPoints !== undefined) {
-    const grantPoints = Number(body.grantPoints)
-    if (!Number.isSafeInteger(grantPoints) || grantPoints <= 0 || grantPoints > 10_000_000) {
-      throw new ApiError('INVALID_PARAMS', { message: '赠送积分必须是 1–10000000 的正整数。' })
-    }
-    const note = typeof body.note === 'string' && body.note.trim() ? body.note.trim().slice(0, 200) : '平台管理员手工调账赠送'
-    const idempotencyKey =
-      typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
-        ? body.idempotencyKey.trim().slice(0, 128)
-        : `admin_personal_grant:${operatorId}:${userId}:${randomUUID()}`
-
-    rechargeResult = await prisma.$transaction(async (tx) => {
-      return await grantCreditBucketInTx(tx, {
-        userId,
-        sourceType: 'admin_grant',
-        sourceId: operatorId,
-        points: grantPoints,
-        expiresAt: null,
-        refundable: false,
-        operatorId,
-        idempotencyKey,
-        description: note,
-      })
-    })
-  }
-
-  return NextResponse.json({
-    success: true,
-    status: updatedStatus,
-    rechargeResult,
-  })
+  return NextResponse.json({ success: true, status: updatedStatus })
 })

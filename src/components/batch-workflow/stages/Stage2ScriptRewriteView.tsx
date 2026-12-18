@@ -2,6 +2,8 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppIcon } from '@/components/ui/icons'
+import { applyRevision, type RevisionRequest } from '@/lib/batch-workflow/rewrite-revision'
+import { RewriteReviewPanel } from '../RewriteReviewPanel'
 import { confirmAction } from '@/lib/ui/feedback'
 import {
   SCRIPT_DIALOGUE_DELIVERY_LABELS,
@@ -10,6 +12,7 @@ import {
   WORKFLOW_TARGET_DURATION_MIN_SEC,
   formatOriginalScriptSegments,
   formatRewrittenScriptSegments,
+  matchesSegmentedScript,
   getBeatDialogueLines,
   parseSegmentedRewrittenScript,
   resolveStage2TargetDuration,
@@ -41,9 +44,10 @@ export interface Stage2ScriptRewriteViewProps {
   saving: boolean
   draftSyncNonce?: number
   canManageSkills: boolean
-  onRunStage: (paramsOverride: ScriptRewriteStageParams, forceRerun?: boolean) => Promise<void>
+  canReviewSaved?: boolean
+  onRunStage: (paramsOverride: ScriptRewriteStageParams & { reviewSavedRewrite?: string; reviseSavedRewrite?: RevisionRequest }, forceRerun?: boolean) => Promise<void>
   onSaveDraft: (edited: RewrittenScriptArtifact) => Promise<void>
-  onApproveAndNext: (edited: RewrittenScriptArtifact) => Promise<void>
+  onApproveAndNext: (edited: RewrittenScriptArtifact) => Promise<void | boolean>
   onRegisterGetDraft?: (getter: (() => RewrittenScriptArtifact | null) | null) => void
   onRegisterGetParams?: (getter: (() => ScriptRewriteStageParams | null) | null) => void
   onDirtyChange?: (dirty: boolean) => void
@@ -156,6 +160,7 @@ export const Stage2ScriptRewriteView = memo(function Stage2ScriptRewriteView({
   saving,
   draftSyncNonce = 0,
   canManageSkills,
+  canReviewSaved = false,
   onRunStage,
   onSaveDraft,
   onApproveAndNext,
@@ -175,6 +180,21 @@ export const Stage2ScriptRewriteView = memo(function Stage2ScriptRewriteView({
   const [draft, setDraft] = useState<RewrittenScriptArtifact | null>(artifact)
   const [editorMode, setEditorMode] = useState<'script' | 'cards'>('script')
   const [scriptText, setScriptText] = useState<string>(() => resolveInitialRewrittenScriptText(artifact, originalArtifact))
+  const [filing,setFiling] = useState(false)
+  const fileDraft = async () => {
+    if (!draft || filing || !scriptText.trim()) return
+    setFiling(true)
+    try {
+      const clientRequestId = `rewrite-${item.id}-${item.revision}`
+      const res = await fetch('/api/video-repaint/scripts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+        clientRequestId,layout:'episodes',title:draft.title || item.title,targetScript:scriptText,
+      })})
+      if (!res.ok) throw new Error('剧本库保存失败，请检查权限及剧本长度后重试。')
+      const data = await res.json()
+      onNotify?.(data.idempotent ? '此版本已存入个人剧本库。' : '已将当前版本另存为个人剧本库草稿。','success')
+    } catch(e) { onNotify?.(e instanceof Error ? e.message : '剧本库保存失败','error') }
+    finally { setFiling(false) }
+  }
   const [metaExpanded, setMetaExpanded] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -352,6 +372,17 @@ export const Stage2ScriptRewriteView = memo(function Stage2ScriptRewriteView({
   const originalArtifactRef = useRef(originalArtifact)
   originalArtifactRef.current = originalArtifact
   const draftVersionRef = useRef(0)
+  const pendingRevision = useRef<{draft:RewrittenScriptArtifact; count:number} | null>(null)
+  useEffect(() => {
+    const pending = pendingRevision.current
+    if (!pending) return
+    pendingRevision.current = null
+    if (dirty && draft === pending.draft && scriptText === pending.draft.fullScriptText) {
+      onNotify?.(`已将 ${pending.count} 条建议写入草稿，请检查后保存。`, 'success')
+    } else {
+      onNotify?.('草稿同步时内容发生变化，请核对当前版本后重新写入。', 'info')
+    }
+  }, [dirty, draft, scriptText, onNotify])
   const commitDirtySuccess = useCallback((version: number) => {
     if (draftVersionRef.current === version) setDirty(false)
   }, [])
@@ -365,7 +396,7 @@ export const Stage2ScriptRewriteView = memo(function Stage2ScriptRewriteView({
     if (mode === 'script') {
       const trimmedScript = currentScriptText.trim()
       const syncedScenes = trimmedScript
-        ? parseSegmentedRewrittenScript(trimmedScript, current.scenes)
+        ? parseSegmentedRewrittenScript(trimmedScript, current.scenes, current.fullScriptText)
         : current.scenes
       const estDur = syncedScenes.reduce((acc, sc) => acc + (Number(sc.durationSec) || 0), 0)
       return {
@@ -461,7 +492,9 @@ export const Stage2ScriptRewriteView = memo(function Stage2ScriptRewriteView({
         const synced = materializeDraftArtifact(current, 'script', scriptTextRef.current, originalArtifactRef.current)
         if (synced) setDraft(synced)
       } else if (editorMode === 'cards' && nextMode === 'script') {
-        setScriptText(rebuildRewrittenFullText(current, originalArtifactRef.current))
+        const text = rebuildRewrittenFullText(current, originalArtifactRef.current)
+        setDraft({ ...current, fullScriptText: text })
+        setScriptText(text)
       }
     }
     setEditorMode(nextMode)
@@ -483,7 +516,8 @@ export const Stage2ScriptRewriteView = memo(function Stage2ScriptRewriteView({
       const trimmed = scriptText.trim()
       const headerMatches = trimmed.match(/^(?:#{1,4}\s*\*{0,2}\s*第\s*\d+\s*[段场幕节]|【(?:场|段|拍)\s*\d+)/gm)
       const segmentCount = headerMatches ? headerMatches.length : draft.scenes.length
-      const durationSec = draft.scenes.reduce((acc, sc) => acc + (Number(sc.durationSec) || 0), 0) || draft.estimatedDurationSec
+      const parsed = trimmed === draft.fullScriptText.trim() ? draft.scenes : parseSegmentedRewrittenScript(trimmed,draft.scenes,draft.fullScriptText)
+      const durationSec = parsed.reduce((acc, sc) => acc + (Number(sc.durationSec) || 0), 0) || draft.estimatedDurationSec
       return { segmentCount, durationSec, charCount: trimmed.length }
     }
     const durationSec = draft.scenes.reduce((acc, sc) => acc + (Number(sc.durationSec) || 0), 0) || draft.estimatedDurationSec
@@ -603,7 +637,9 @@ export const Stage2ScriptRewriteView = memo(function Stage2ScriptRewriteView({
     const payload = buildPayload()
     if (!payload) return
     const version = draftVersionRef.current
-    const res = await trySave(onApproveAndNext, payload)
+    let cancelled = false
+    const res = await trySave(async edited => { cancelled = await onApproveAndNext(edited) === false }, payload)
+    if (cancelled) return
     if (res.ok) {
       commitDirtySuccess(version)
       setSaveError(null)
@@ -687,6 +723,29 @@ export const Stage2ScriptRewriteView = memo(function Stage2ScriptRewriteView({
             ) : null}
           </div>
         </div>
+      ) : null}
+
+      {artifact?.scenes?.length && !isTrialView && item.stageStates.script_rewrite?.executionEngine === 'package_agent' ? (
+        <RewriteReviewPanel key={`${item.id}:${item.stageOutputs.rewriteReview?.createdAt || ''}`} item={item} saved={artifact}
+          disabled={dirty || running || saving} canReview={canReviewSaved && item.stageStates.script_rewrite.status === 'waiting_review' && !item.stageStates.script_rewrite.stale}
+          onReview={key => onRunStage({ reviewSavedRewrite: key }, true)}
+          onRevise={(key,request) => onRunStage({reviewSavedRewrite:key,reviseSavedRewrite:request},true)}
+          onApply={edits => {
+            if (!draft || dirty || running || saving || !edits.length) return
+            const next = applyRevision(draft,edits)
+            if (!next || scriptText.trim() !== draft.fullScriptText.trim() || !matchesSegmentedScript(draft,originalArtifact?.beats)) {
+              onNotify?.('当前文本与分场内容不完全一致，请手动核对修改。', 'info')
+              return
+            }
+            next.fullScriptText = rebuildRewrittenFullText(next, originalArtifact)
+            pendingRevision.current = {draft:next,count:edits.length}
+            dirtyRef.current = true
+            setDraft(next)
+            setScriptText(next.fullScriptText)
+            setEditorMode('cards')
+            setDirty(true)
+            draftVersionRef.current += 1
+          }} />
       ) : null}
 
       <LlmStageProgress
@@ -1251,6 +1310,7 @@ export const Stage2ScriptRewriteView = memo(function Stage2ScriptRewriteView({
                       >
                         <span>概要</span>
                       </button>
+                      {!isTrialView && <button type="button" className="wf-btn wf-btn-ghost wf-btn-xs" disabled={dirty || saving || running || filing || !scriptText.trim()} title="请先保存剧本，再将此版本复制到个人剧本库" onClick={()=>void fileDraft()}>另存到剧本库</button>}
                       <button
                         type="button"
                         className="wf-btn wf-btn-ghost wf-btn-icon wf-btn-xs"
@@ -1482,7 +1542,7 @@ export const Stage2ScriptRewriteView = memo(function Stage2ScriptRewriteView({
                             <span className="wf-s2-diff-chip is-unaligned" data-expert-only title="该场景缺少 sourceBeatId，无法与原拍对齐">未对齐</span>
                           ) : null}
                           {origBeat ? (
-                            <span className="wf-s2-diff-chip is-aligned" data-expert-only title={`对齐原拍 #${origBeat.beatIndex}`}>原拍 #{origBeat.beatIndex}</span>
+                            <span className="wf-s2-diff-chip is-aligned" data-expert-only title={`对齐原拍 #${scene.sourceBeatId}`}>原拍 #{scene.sourceBeatId}</span>
                           ) : null}
                           {showDiff && dialogueChanged && !isUnaligned ? (
                             <span className="wf-s2-diff-chip is-changed" data-expert-only>已改写</span>

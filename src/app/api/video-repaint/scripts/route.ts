@@ -63,7 +63,8 @@ export const POST = apiHandler(async (request: NextRequest) => {
   if (!title) {
     throw new ApiError('INVALID_PARAMS', { message: '任务名称不能为空' })
   }
-  if (!outline && !targetScript && !storyboard) {
+  const manuscript = payload.layout === 'episodes'
+  if (!manuscript && !outline && !targetScript && !storyboard) {
     throw new ApiError('INVALID_PARAMS', { message: '目标剧本、目标设定总纲和分镜都是空的，没有可保存的内容' })
   }
   if ([outline, targetScript, storyboard, sourceScript].some((text) => text.length > MAX_DOCUMENT_CHARS)) {
@@ -95,7 +96,9 @@ export const POST = apiHandler(async (request: NextRequest) => {
     return NextResponse.json({ success: true, script: toWriterScript(existing), idempotent: true })
   }
 
-  const sections = buildVideoRepaintSections({
+  const sections = manuscript ? {
+    layout: 'episodes', episodes:[{ id:`${id}-ep-1`,title:'第 1 集',body:targetScript }],
+  } : buildVideoRepaintSections({
     scriptId: id,
     outline,
     targetScript,

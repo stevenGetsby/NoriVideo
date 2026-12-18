@@ -26,8 +26,9 @@ export async function resolveGenerationExportMetadata(projectId: string, source:
   const matched = tasks.find((task) => contains(task.result, identity))
   if (!matched) return { creatorName: material?.ownerName || '未记录创建者', generationIndex: null }
   const payload = record(matched.payload)
-  const actorId = text(record(payload.meta).quotaUserId) || matched.userId
-  const actor = await prisma.user.findUnique({ where: { id: actorId }, select: { name: true } })
+  const actorId = text(record(payload.meta).quotaUserId)
+  const actor = await prisma.user.findUnique({ where: { id: actorId || matched.userId }, select: { name: true, accountLayer: true } })
+  const currentName = actorId || actor?.accountLayer === 'personal_user' ? actor?.name : null
   const generationIndex = tasks.filter((task) => task.targetId === matched.targetId && task.type === matched.type && task.createdAt <= matched.createdAt).length
-  return { creatorName: material?.ownerName || text(payload.ownerName) || actor?.name || '未记录创建者', generationIndex: Math.max(1, generationIndex) }
+  return { creatorName: currentName || material?.ownerName || text(payload.ownerName) || '未记录创建者', generationIndex: Math.max(1, generationIndex) }
 }

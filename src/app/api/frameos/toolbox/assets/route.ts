@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import type { Prisma } from '@prisma/client'
+import { Prisma } from '@prisma/client'
+import { generationSource } from '@/lib/frameos/generation-source'
 import { apiHandler, ApiError } from '@/lib/api-errors'
 import { isErrorResponse, requireUserAuth } from '@/lib/api-auth'
 import { getWorkspaceActor, projectReadScopeWhere, projectReadWhere, workspaceUserWhere } from '@/lib/collaboration/access'
@@ -7,6 +8,7 @@ import { resolveProjectAssetScope } from '@/lib/frameos/project-asset-scope'
 import { cnyToPoints } from '@/lib/billing'
 import { prisma } from '@/lib/prisma'
 import { extractStorageKey, getSignedUrl } from '@/lib/storage'
+import { specificFailure } from '@/lib/errors/generation-failure'
 import { publicGenerationTaskId, publicTaskError } from '@/lib/task/public-presentation'
 import { publicHistoryModelId } from '@/lib/task/public-model-presentation'
 
@@ -104,11 +106,16 @@ export const GET = apiHandler(async (request: NextRequest) => {
     select: { id: true },
   })
   const workspaceUserIds = workspaceUsers.map((user) => user.id)
+  const isHistoryListing = assetIdsParam === null && taskIdsParam === null
   const listWhere: Prisma.FrameosToolboxAssetWhereInput = {
     userId: { in: workspaceUserIds },
     ...projectScope,
-    ...(source ? {
+    ...(source && isHistoryListing ? {
       source,
+      AND: ['batchRunId','batchItemId','canvasId'].map(field => ({ OR: [
+        { params: { path: `$.${field}`, equals: Prisma.AnyNull } },
+        { params: { path: `$.${field}`, equals: '' } },
+      ] })),
       // Character audition/voice-binding tasks also use the same durable
       // asset table. A source-only filter is therefore not strong enough
       // for the Toolbox history surface, especially for legacy rows.
@@ -117,7 +124,6 @@ export const GET = apiHandler(async (request: NextRequest) => {
     ...(assetIds.length > 0 ? { id: { in: assetIds } } : {}),
     ...(type === 'image' || type === 'video' || type === 'audio' || type === 'model3d' ? { type } : {}),
   }
-  const isHistoryListing = assetIdsParam === null && taskIdsParam === null
   const [assets, total] = await Promise.all([
     prisma.frameosToolboxAsset.findMany({
       where: listWhere,
@@ -175,12 +181,13 @@ export const GET = apiHandler(async (request: NextRequest) => {
       const storageKey = extractStorageKey(asset.resultUrl)
       return {
         ...asset,
+        businessSource: generationSource(asset),
         modelId: publicHistoryModelId(asset.modelId),
         params: asset.params && typeof asset.params === 'object' && !Array.isArray(asset.params)
           ? Object.fromEntries(Object.entries(asset.params).filter(([key]) => key !== 'externalTaskId'))
           : asset.params,
         url: storageKey ? await getSignedUrl(storageKey, 3600) : asset.resultUrl,
-        errorMessage: asset.errorMessage ? publicTaskError(null, asset.errorMessage)?.message || null : null,
+        errorMessage: asset.errorMessage ? publicTaskError(null, specificFailure(asset.errorMessage, task?.errorMessage))?.message || null : null,
         materialMetadata: asset.materialId ? materialMetadata.get(asset.materialId) || null : null,
         task: task ? {
           id: task.id,

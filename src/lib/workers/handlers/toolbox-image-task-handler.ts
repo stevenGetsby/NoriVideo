@@ -1,3 +1,4 @@
+import { generationPrefix, generationSource } from '@/lib/frameos/generation-source'
 import { type Job } from 'bullmq'
 import { prisma } from '@/lib/prisma'
 import { type TaskJobData } from '@/lib/task/types'
@@ -24,6 +25,8 @@ export async function handleToolboxImageTask(job: Job<TaskJobData>) {
     where: { id: job.data.targetId, userId: job.data.userId, type: 'image' },
   })
   if (!asset) throw new Error('Toolbox image asset not found')
+  const businessSource = generationSource(asset)
+  const prefix = generationPrefix(businessSource, 'image')
   const prompt = readString(payload.prompt)
   const modelId = readString(payload.imageModel) || readString(payload.modelId)
   if (!prompt || !modelId) throw new Error('Toolbox image prompt/model missing')
@@ -48,10 +51,11 @@ export async function handleToolboxImageTask(job: Job<TaskJobData>) {
       modelId,
       prompt,
       targetId: asset.id,
-      keyPrefix: 'toolbox-image',
+      keyPrefix: prefix,
       options: {
         referenceImages,
         ...(imageEdit ? { editMode: imageEdit.editMode, maskImage: imageEdit.maskImage } : {}),
+        ...(readString(payload.size) ? { size: readString(payload.size) } : {}),
         ...(readString(payload.aspectRatio) ? { aspectRatio: readString(payload.aspectRatio) } : {}),
         ...(readString(payload.resolution) ? { resolution: readString(payload.resolution) } : {}),
         ...(readString(payload.quality) ? { quality: readString(payload.quality) as 'low' | 'medium' | 'high' } : {}),
@@ -61,7 +65,8 @@ export async function handleToolboxImageTask(job: Job<TaskJobData>) {
       materialPersonalOwnerId: readString(payload.personalOwnerId) || null,
       materialSource: 'toolbox',
       materialMetadata: {
-        originType: 'toolbox-image',
+        originType: prefix,
+        businessSource,
         originId: asset.id,
         assetCategory: normalizeFrameosAssetCategory(payload.assetCategory),
         ...(imageEdit ? {

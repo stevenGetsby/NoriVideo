@@ -1,5 +1,6 @@
 'use client'
 
+import { boardKey, boardWarnings, dialogueWarnings, patchedShots, readyEdits } from '@/lib/batch-workflow/board-direction'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppIcon, Maximize2 } from '@/components/ui/icons'
 import { ViewportPopover } from '@/components/ui/viewport-popover'
@@ -830,6 +831,9 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
     }
   }, [commitDirtySuccess, currentStageParams, dirty, draft, normalizeForSave, onFlushBeforeRun, onNotify, onRunStage, onSaveDraft])
 
+  const check = item.stageOutputs.boardReview
+  const diagnostics = useMemo(()=>draft ? [...dialogueWarnings(draft.shots,item),...boardWarnings(draft.shots)] : [],[draft,item])
+  const currentReview = draft && check && !isTrialView && check.key===boardKey(item,draft.shots) ? check : null
   return (
     <div className="wf-stage-root" data-stage="storyboard">
       {draft ? (
@@ -1171,6 +1175,24 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
         )
       })()}
 
+      {draft && diagnostics.length>0 && <details className="wf-card">
+        <summary>分镜连续性 · {diagnostics.length} 条免费提示</summary>
+        <p>按当前草稿检查。动作时间按每个动作约 1.4 秒、每秒约 5 字粗估，表演可能与对白重叠。跳切、换人、反打请结合画面判断。</p>
+        {diagnostics.map((line,i)=><p className="break-words" key={i}>{line}</p>)}
+      </details>}
+      {draft && currentReview?.edits?.length ? <details className="wf-card" open>
+        <summary>局部修订 · {currentReview.edits.length} 处，尚未写入草稿</summary>
+        {currentReview.edits.map(e=><p key={e.shot} className="break-words">第 {e.shot} 镜　<del>{e.before}</del> → {e.after}</p>)}
+        {readyEdits(currentReview) ? <button type="button" className="wf-btn wf-btn-subtle wf-btn-xs" disabled={running||saving||dirty||item.stageStates.storyboard.stale} onClick={()=>{
+          if (!draftRef.current || currentReview.key!==boardKey(item,draftRef.current.shots)) return
+          const next={...draftRef.current,shots:patchedShots(draftRef.current.shots,currentReview.edits!)}
+          draftRef.current=next
+          dirtyRef.current=true
+          draftVersionRef.current++
+          setDraft(next)
+          setDirty(true)
+        }}>写入草稿，稍后手动保存</button> : <p>复查未通过或证据不足，保留原镜。请在安装包执行记录中查看。</p>}
+      </details> : null}
       {/* Empty State */}
       {!draft ? (
         <div className="wf-card">

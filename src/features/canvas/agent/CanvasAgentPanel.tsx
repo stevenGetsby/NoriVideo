@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import type { UIMessage } from 'ai'
+import { confirmAction } from '@/lib/ui/feedback'
 import { apiFetch } from '@/lib/api-fetch'
 import { nodeAlias } from './alias'
 import type { CanvasAgentBridge } from './bridge-types'
@@ -268,7 +269,7 @@ export default function CanvasAgentPanel({ bridge, title, open, feedback, onClos
     } catch { setError('无法打开此对话。') } finally { setChanging(false) }
   }
   const deleteThread = async (id: string) => {
-    if (busy || changing || !window.confirm('删除这段对话？画布内容不受影响。')) return
+    if (busy || changing || !await confirmAction({title:'删除这段对话？',message:'画布内容不受影响。',danger:true,confirmLabel:'删除对话'})) return
     setChanging(true)
     try {
       const response = await apiFetch(`${endpoint}/threads/${encodeURIComponent(id)}`, { method: 'DELETE' })

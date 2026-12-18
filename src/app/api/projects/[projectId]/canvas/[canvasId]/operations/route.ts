@@ -157,6 +157,7 @@ async function sourceMediaBuffer({
 async function persistTiles({
   tiles,
   userId,
+  creatorId,
   ownerName,
   projectId,
   sourceNodeId,
@@ -164,6 +165,7 @@ async function persistTiles({
   operation,
 }: {
   tiles: CanvasImageTile[]
+  creatorId: string
   userId: string
   ownerName: string | null | undefined
   projectId: string
@@ -188,6 +190,7 @@ async function persistTiles({
       storageKey,
       metadata: {
         originType: 'canvas-operation',
+        creatorId,
         sourceNodeId,
         operation,
         row: tile.row,
@@ -353,6 +356,7 @@ export const POST = apiHandler(async (
   const results = await persistTiles({
     tiles,
     userId: authResult.session.user.id,
+    creatorId: actor.actorId,
     ownerName: authResult.session.user.name,
     projectId,
     sourceNodeId,

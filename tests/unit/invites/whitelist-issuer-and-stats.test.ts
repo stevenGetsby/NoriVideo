@@ -51,7 +51,6 @@ interface MockCode {
 interface MockRedemption {
   id: string
   codeId: string
-  batchId?: number | null
   code: string
   issuerType: string
   issuerUserId: string | null
@@ -59,15 +58,6 @@ interface MockRedemption {
   bonusPoints: number
   expiresAt?: Date | null
   redeemedAt: Date
-}
-
-interface MockInviteBatch {
-  id: number
-  codeId: string
-  label: string | null
-  expiresAt: Date | null
-  trialDurationHours: number | null
-  createdAt: Date
 }
 
 interface MockTx {
@@ -96,7 +86,6 @@ const state = vi.hoisted(() => ({
   users: new Map<string, MockUser>(),
   codes: new Map<string, MockCode>(),
   redemptions: new Map<string, MockRedemption>(),
-  batches: [] as MockInviteBatch[],
   balances: new Map<string, { userId: string; balance: number; totalSpent: number }>(),
   transactions: [] as MockTx[],
   usages: [] as MockUsage[],
@@ -104,9 +93,9 @@ const state = vi.hoisted(() => ({
   auditLogs: [] as Record<string, unknown>[],
   buckets: [] as Record<string, unknown>[],
   phoneLedgers: new Map<string, Record<string, unknown>>(),
+  batches: [] as Array<{id: number; codeId: string; createdAt: Date}>,
   codeSeq: 1,
   redSeq: 1,
-  batchSeq: 1,
 }))
 
 const prismaMock = vi.hoisted(() => {
@@ -297,31 +286,21 @@ const prismaMock = vi.hoisted(() => {
       ),
     },
     inviteBatch: {
-      findFirst: vi.fn(async ({ where }: { where?: { codeId?: string } } = {}) => {
-        const list = state.batches
-          .filter((b) => !where?.codeId || b.codeId === where.codeId)
-          .sort((a, b) => b.id - a.id)
-        return list[0] ?? null
-      }),
-      findMany: vi.fn(async ({ where }: { where?: { codeId?: string } } = {}) => {
-        return state.batches
-          .filter((b) => !where?.codeId || b.codeId === where.codeId)
-          .sort((a, b) => b.id - a.id)
-      }),
-      create: vi.fn(async ({ data }: { data: { codeId: string; label?: string | null; expiresAt?: Date | null; trialDurationHours?: number | null } }) => {
-        const rec: MockInviteBatch = {
-          id: state.batchSeq++,
-          codeId: data.codeId,
-          label: data.label ?? null,
-          expiresAt: data.expiresAt ?? null,
-          trialDurationHours: data.trialDurationHours ?? null,
-          createdAt: new Date(),
-        }
-        state.batches.push(rec)
-        return rec
-      }),
+      create: async ({data}: {data: {codeId: string}}) => {
+        const batch = {...data, createdAt: new Date(), id: state.batches.length + 1}
+        state.batches.unshift(batch)
+        return batch
+      },
+      findFirst: async ({where}: {where: {codeId: string}}) => state.batches.find(b => b.codeId === where.codeId),
+      findMany: async ({where}: {where: {codeId: string}}) => state.batches.filter(b => b.codeId === where.codeId),
     },
     platformAccessInviteRedemption: {
+      updateMany: async ({where, data}: {where: Partial<MockRedemption>; data: {studentNote: string | null}}) => {
+        const row = state.redemptions.get(where.id!)
+        if (!row || Object.entries(where).some(([k,v]) => row[k as keyof MockRedemption] !== v)) return {count: 0}
+        Object.assign(row, data)
+        return {count: 1}
+      },
       findUnique: vi.fn(async ({ where }: { where: { id?: string; redeemedByUserId?: string } }) => {
         for (const r of state.redemptions.values()) {
           if (where.id && r.id === where.id) return r
@@ -329,7 +308,7 @@ const prismaMock = vi.hoisted(() => {
         }
         return null
       }),
-      findMany: vi.fn(async ({ where, include }: { where?: { issuerUserId?: string | { in?: string[] }; redeemedByUserId?: { in?: string[] }; codeId?: { in?: string[] } }; include?: { batch?: boolean } } = {}) => {
+      findMany: vi.fn(async ({ where }: { where?: { issuerUserId?: string | { in?: string[] }; redeemedByUserId?: { in?: string[] }; codeId?: { in?: string[] } } } = {}) => {
         let list = Array.from(state.redemptions.values())
         if (typeof where?.issuerUserId === 'string') {
           list = list.filter((r) => r.issuerUserId === where.issuerUserId)
@@ -345,9 +324,7 @@ const prismaMock = vi.hoisted(() => {
           const set = new Set(where.codeId.in)
           list = list.filter((r) => set.has(r.codeId))
         }
-        return list
-          .sort((a, b) => b.redeemedAt.getTime() - a.redeemedAt.getTime())
-          .map((r) => (include?.batch ? { ...r, batch: r.batchId ? state.batches.find((b) => b.id === r.batchId) ?? null : null } : r))
+        return list.sort((a, b) => b.redeemedAt.getTime() - a.redeemedAt.getTime())
       }),
       create: vi.fn(async ({ data }: { data: Omit<MockRedemption, 'id'> }) => {
         for (const existing of state.redemptions.values()) {
@@ -359,6 +336,7 @@ const prismaMock = vi.hoisted(() => {
           id: `red_${state.redSeq++}`,
           ...data,
         }
+        Object.assign(row, {batch: state.batches.find(b => b.id === (data as {batchId?: number}).batchId)})
         state.redemptions.set(row.id, row)
         return row
       }),
@@ -440,7 +418,6 @@ const prismaMock = vi.hoisted(() => {
       const snapUsers = new Map(Array.from(state.users.entries()).map(([k, v]) => [k, { ...v }]))
       const snapCodes = new Map(Array.from(state.codes.entries()).map(([k, v]) => [k, { ...v }]))
       const snapRedemptions = new Map(Array.from(state.redemptions.entries()).map(([k, v]) => [k, { ...v }]))
-      const snapBatchesLen = state.batches.length
       const snapBucketsLen = state.buckets.length
       const snapBalances = new Map(Array.from(state.balances.entries()).map(([k, v]) => [k, { ...v }]))
       const snapLedgers = new Map(Array.from(state.phoneLedgers.entries()).map(([k, v]) => [k, { ...v }]))
@@ -450,7 +427,6 @@ const prismaMock = vi.hoisted(() => {
         state.users = snapUsers
         state.codes = snapCodes
         state.redemptions = snapRedemptions
-        state.batches.length = snapBatchesLen
         state.buckets.length = snapBucketsLen
         state.balances = snapBalances
         state.phoneLedgers = snapLedgers
@@ -555,8 +531,8 @@ describe('Admin whitelist invite issuer, unique one-code-per-account CAS & consu
     state.currentRole = 'personal'
     state.users.clear()
     state.codes.clear()
+    state.batches.length = 0
     state.redemptions.clear()
-    state.batches = []
     state.balances.clear()
     state.transactions = []
     state.usages = []
@@ -566,7 +542,6 @@ describe('Admin whitelist invite issuer, unique one-code-per-account CAS & consu
     state.phoneLedgers.clear()
     state.codeSeq = 1
     state.redSeq = 1
-    state.batchSeq = 1
     vi.clearAllMocks()
 
     seedUser({
@@ -599,6 +574,36 @@ describe('Admin whitelist invite issuer, unique one-code-per-account CAS & consu
       phoneMasked: '138****2222',
       accessUnlockedAt: null,
     })
+  })
+
+  it('keeps invitation batches separate after changing a blank label and trial', async () => {
+    state.users.get('issuer_1')!.inviteIssuerEnabled = true
+    state.currentUserId = 'issuer_1'
+    for (const days of [3, 7]) {
+      const res = await patchInvitesCodes(new NextRequest('http://localhost/api/invites/codes', {
+        method: 'PATCH', body: JSON.stringify({label: days === 3 ? null : '第二期', expiresInDays: days, trialDurationDays: days}),
+      }), routeCtx)
+      const {fixedCode} = await res.json()
+      seedUser({id: `student_${days}`, name: `学员${days}`, accessUnlockedAt: null})
+      await redeemPersonalAccessInviteCode({userId: `student_${days}`, rawCode: fixedCode.code})
+    }
+    const list = async (query = '') => (await getInvitesCodes(new NextRequest(`http://localhost/api/invites/codes?${query}`), routeCtx)).json()
+    const {items, batches} = await list()
+    expect(items.find((r: {redeemedByUserId:string}) => r.redeemedByUserId === 'student_3').label).toBeNull()
+    expect(batches).toMatchObject([{label:'第二期',trialDurationHours:168,count:1},{label:null,trialDurationHours:72,count:1}])
+    expect((await list(`batchId=${batches[1].id}`)).items).toMatchObject([{redeemedByUserId:'student_3'}])
+    const first = items.find((r: {redeemedByUserId:string}) => r.redeemedByUserId === 'student_3')
+    const note = (studentNote: string, studentUserId = 'student_3') => patchInviteCode(
+      new NextRequest(`http://localhost/api/invites/codes/${first.codeId}`, {
+        method:'PATCH', body:JSON.stringify({action:'student-note',studentNote,studentUserId,redemptionId:first.redemptionId}),
+      }), {params: Promise.resolve({id:first.codeId})},
+    )
+    expect((await note('单独标记')).status).toBe(200)
+    expect((await list('q=单独标记')).items).toMatchObject([{redeemedByUserId:'student_3',studentNote:'单独标记',label:null}])
+    expect((await note('不可跨人', 'student_7')).status).toBe(404)
+    expect((await note('')).status).toBe(200)
+    expect((await list('q=单独标记')).total).toBe(0)
+    expect((await list()).batches).toHaveLength(2)
   })
 
   it('blocks non-whitelisted ordinary users with 403 on all /api/invites/* endpoints', async () => {

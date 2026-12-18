@@ -1,5 +1,5 @@
 import type { WorkflowSkillDTO, WorkflowStage, SkillSourceMode } from './types'
-import { hasProgressiveSkillResources } from './skill-package'
+import { collectRequirements, collectSkillLinks } from './skill-references'
 
 export type StageEngine = 'package_agent' | 'system_prompt' | 'legacy'
 export const ENGINE_LABELS = { package_agent: '安装包 Agent', system_prompt: 'System Prompt', legacy: '旧版兼容模式' }
@@ -10,20 +10,42 @@ export function stageEngine(skill: WorkflowSkillDTO | null | undefined, stage: W
   if (source === 'system_prompt') return 'system_prompt'
   if (manual && skill?.stage === stage && skill.persistedPackage && skill.skillPackage &&
       skill.packageOrigin !== 'generated' && skill.packageOrigin !== 'builtin' &&
-      ['script_rewrite', 'asset_extraction', 'storyboard'].includes(stage) && hasProgressiveSkillResources(skill.skillPackage)) return 'package_agent'
+      ['script_rewrite', 'asset_extraction', 'storyboard'].includes(stage) && skill.skillPackage.files['SKILL.md']?.trim()) return 'package_agent'
   return 'legacy'
 }
 
-export function inspectRequiredReferences(instructions: string, files?: Record<string, string>) {
+export function inspectRequiredReferences(instructions: string, files?: Record<string, string>, stage?: WorkflowStage) {
   const declared = new Set<string>()
+  const route = new Set<string>()
+  const collect = (text: string, output: Set<string>) => collectSkillLinks(text,'SKILL.md',files,output)
+  // Preserve the order of the named route, including conditional references. The
+  // package decides which conditions apply; loading a file does not certify use.
+  const lines = instructions.split(/\r?\n/)
+  if (stage === 'script_rewrite') {
+    let continuing = false
+    for (const line of lines) {
+      const active = /^\s*(?:[-*+]\s*)?(?:\*\*)?(?:洗稿|剧本洗稿|script_rewrite)(?:\*\*)?\s*[:：]/i.test(line)
+      if (active || (continuing && /^\s*(?:→|->|`?(?:references|templates)\/)/.test(line))) {
+        collect(line, route)
+        continuing = /(?:→|->)\s*$/.test(line)
+      } else continuing = false
+    }
+    for (const path of route) declared.add(path)
+  }
+  collectRequirements(instructions,'SKILL.md',files,declared)
   for (const sentence of instructions.split(/[。；;\n]/)) {
-    if (!/必读|必须(?:先)?读取|强制(?:先)?读取|must read|required reading/i.test(sentence)) continue
-    for (const match of sentence.matchAll(/references\/[\p{L}\p{N}._/-]+\.(?:md|txt|json|ya?ml|csv)\b/giu)) {
-      declared.add(match[0])
+    const common = stage === 'script_rewrite' && /所有(?:完整)?剧情任务.{0,10}读取|洗稿(?:\/参考视频)?任务追加|重点场景读取|跨场移动.{0,50}追加|先用\s*`?templates\/|模板见\s*`?templates\/|使用\s*`?templates\//.test(sentence)
+    if (common) collect(sentence, declared)
+  }
+  // Set iteration visits new dependencies once, even with cycles. Only scan prose.
+  if (files) for (const path of declared) {
+    if (/\.(md|mdx|txt)$/i.test(path) && Object.hasOwn(files,path) && typeof files[path] === 'string') {
+      collectRequirements(files[path],path,files,declared)
     }
   }
   const all = [...declared]
-  if (!files) return { required: all, missing: [] as string[], declared: all }
+  const routed = [...route]
+  if (!files) return { required: all, missing: [] as string[], declared: all, routed }
   const required: string[] = []
   const missing: string[] = []
   for (const refPath of all) {
@@ -33,9 +55,9 @@ export function inspectRequiredReferences(instructions: string, files?: Record<s
       missing.push(refPath)
     }
   }
-  return { required, missing, declared: all }
+  return { required, missing, declared: all, routed }
 }
 
-export function requiredReferences(instructions: string, files?: Record<string, string>) {
-  return inspectRequiredReferences(instructions, files).required
+export function requiredReferences(instructions: string, files?: Record<string, string>, stage?: WorkflowStage) {
+  return inspectRequiredReferences(instructions, files, stage).required
 }

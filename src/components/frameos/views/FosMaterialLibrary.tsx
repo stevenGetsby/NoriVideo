@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
-import { Link } from '@/i18n/navigation'
+import { MaterialPickerDialog } from '../materials/MaterialPickerDialog'
 import { AppIcon } from '@/components/ui/icons'
 import { MediaImage } from '@/components/media/MediaImage'
 import { apiFetch } from '@/lib/api-fetch'
@@ -38,7 +38,7 @@ import {
 
 type FilterTab = 'all' | MaterialType
 type MaterialScope = 'personal' | 'project' | 'account' | 'all'
-type SourceFilter = 'all' | FrameosMaterialItem['source']
+type SourceFilter = 'all' | keyof typeof MATERIAL_SOURCE_LABELS
 type TimeFilter = 'all' | 'today' | '7d' | '30d'
 
 export interface MaterialUploadProjectItem {
@@ -62,6 +62,8 @@ const FILTER_TABS: Array<{ key: FilterTab; label: string }> = [
 
 const SOURCE_FILTERS: Array<{ key: SourceFilter; label: string }> = [
   { key: 'all', label: '全部来源' },
+  { key: 'batch_workflow', label: MATERIAL_SOURCE_LABELS.batch_workflow },
+  { key: 'canvas', label: MATERIAL_SOURCE_LABELS.canvas },
   { key: 'toolbox', label: MATERIAL_SOURCE_LABELS.toolbox },
   { key: 'creative', label: MATERIAL_SOURCE_LABELS.creative },
   { key: 'production', label: MATERIAL_SOURCE_LABELS.production },
@@ -148,7 +150,7 @@ function MaterialCard({
         <div className="truncate px-3 pt-2.5 text-[13px] font-bold text-white" title={item.title || ''}>{item.title || '未命名素材'}</div>
         <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1 text-[11px] text-[var(--fos-text-4)]">
           <span className="min-w-0 truncate">{item.projectName} · {FRAMEOS_ASSET_CATEGORY_LABELS[assetCategory]}{characterBinding ? ` · @${characterBinding.characterName || '已绑定角色'}` : ''}</span>
-          <span className={`shrink-0 rounded px-1.5 py-0.5 ${inherited ? 'nori-origin-inherited' : 'bg-[var(--fos-fill-mid)]'}`} title={inherited ? materialSourceLabel(item) : undefined}>{inherited ? '继承' : MATERIAL_SOURCE_LABELS[item.source]}</span>
+          <span className={`shrink-0 rounded px-1.5 py-0.5 ${inherited ? 'nori-origin-inherited' : 'bg-[var(--fos-fill-mid)]'}`} title={inherited ? materialSourceLabel(item) : undefined}>{inherited ? '继承' : materialSourceLabel(item)}</span>
         </div>
       </button>
       <div className="flex min-h-[38px] items-center justify-between gap-2 border-t border-[var(--fos-border-soft)] px-3 py-2">
@@ -387,7 +389,7 @@ function MaterialPreviewDialog({ item, canEdit, canMove, onCharacterBind, onVoic
     ['素材类型', item.type === 'image' ? '图片' : item.type === 'video' ? '视频' : item.type === 'audio' ? '音频' : '3D 模型'],
     ['来源', materialSourceLabel(item)],
     ...(inheritedMaterialSource(item.metadata) ? [['原始来源', MATERIAL_SOURCE_LABELS[item.source]] as [string, string]] : []),
-    ['创建者', item.ownerName || '-'],
+    ['创建者', item.creatorId === null && item.ownerName ? `${item.ownerName}（历史署名）` : item.ownerName || '-'],
     ['创建时间', formatDate(item.createdAt)],
   ]
   return (
@@ -481,10 +483,11 @@ export function FosMaterialLibrary({
   const [categoryFilter, setCategoryFilter] = useState<'all' | FrameosAssetCategory>('all')
   const [timeFilter, setTimeFilter] = useState<TimeFilter>('all')
   const [creator, setCreator] = useState('')
-  const [creatorOptions, setCreatorOptions] = useState<string[]>([])
+  const [creatorOptions, setCreatorOptions] = useState<FrameosMaterialCreatorOption[]>([])
   const [query, setQuery] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [voiceTarget, setVoiceTarget] = useState<FrameosMaterialItem | 'pick' | null>(null)
   const [detail, setDetail] = useState<FrameosMaterialItem | null>(null)
   const [uploadOpen, setUploadOpen] = useState(false)
   const uploaded = useRef<FrameosMaterialItem[]>([])
@@ -517,6 +520,7 @@ export function FosMaterialLibrary({
     setProjectScopeError(null)
     setSelectedIds([])
     setDetail(null)
+    setVoiceTarget(null)
     setRenameTarget(null)
     setMoveTarget(null)
     initialSyncRef.current = false
@@ -548,17 +552,17 @@ export function FosMaterialLibrary({
     if (materialScope !== 'personal' && projectId) params.set('projectId', projectId)
     if (materialScope === 'project') params.set('available', '0')
     if (filter === 'image' || filter === 'video' || filter === 'audio' || filter === 'model3d') params.set('type', filter)
+    if (categoryFilter !== 'all') params.set('category', categoryFilter)
     if (sourceFilter !== 'all') params.set('source', sourceFilter)
     if (creator.trim()) {
-      params.set('creator', creator.trim())
-      params.set('creatorExact', '1')
+      params.set('creatorId', creator.trim())
     }
     const createdFrom = createdFromForFilter(timeFilter)
     if (createdFrom) params.set('createdFrom', createdFrom)
     if (query.trim()) params.set('query', query.trim())
     if (sync) params.set('sync', '1')
     return params
-  }, [creator, filter, materialScope, projectId, query, sourceFilter, timeFilter])
+  }, [categoryFilter, creator, filter, materialScope, projectId, query, sourceFilter, timeFilter])
 
   const load = useCallback(async (sync = false) => {
     const sequence = ++loadSequence.current
@@ -582,11 +586,8 @@ export function FosMaterialLibrary({
       const items = payload.materials || []
       setMaterials(items)
       setNextCursor(payload.pagination?.nextCursor || null)
-      const creatorNames = (payload.creators || []).map((option) => option.name?.trim()).filter(Boolean)
-      setCreatorOptions((current) => Array.from(new Set([
-        ...creatorNames,
-        ...items.map((item) => item.ownerName?.trim() || '').filter(Boolean),
-      ])).sort((left, right) => left.localeCompare(right, 'zh-CN')))
+      setCreatorOptions((payload.creators || []).filter(option => option.id && option.name?.trim())
+        .sort((left, right) => left.name.localeCompare(right.name, 'zh-CN')))
     } catch (loadError) {
       if (sequence !== loadSequence.current || controller.signal.aborted) return
       setMaterials([])
@@ -735,6 +736,7 @@ export function FosMaterialLibrary({
     const next = {
       ...item,
       ...payload.material,
+      ownerName: item.ownerName,
       url: payload.material.resultUrl || payload.material.storageKey || item.url,
     }
     setMaterials((current) => current.map((material) => material.id === item.id ? next : material))
@@ -783,8 +785,8 @@ export function FosMaterialLibrary({
         : await updateFrameosMaterial(renameTarget.id, { title: titleChanged ? title : undefined, projectId })
       cancelMaterialReads()
       setLoading(false)
-      setMaterials((current) => current.map((item) => item.id === updated.id ? { ...item, ...updated } : item))
-      setDetail((current) => current?.id === updated.id ? { ...current, ...updated } : current)
+      setMaterials((current) => current.map((item) => item.id === updated.id ? { ...item, ...updated, ownerName: item.ownerName } : item))
+      setDetail((current) => current?.id === updated.id ? { ...current, ...updated, ownerName: current.ownerName } : current)
       setRenameTarget(null)
       const notices = [
         'notice' in updated && typeof updated.notice === 'string' ? updated.notice : null,
@@ -811,8 +813,8 @@ export function FosMaterialLibrary({
       const updated = await updateFrameosMaterial(moveTarget.id, { projectId })
       cancelMaterialReads()
       setLoading(false)
-      setMaterials((current) => current.map((item) => item.id === updated.id ? { ...item, ...updated } : item))
-      setDetail((current) => current?.id === updated.id ? { ...current, ...updated } : current)
+      setMaterials((current) => current.map((item) => item.id === updated.id ? { ...item, ...updated, ownerName: item.ownerName } : item))
+      setDetail((current) => current?.id === updated.id ? { ...current, ...updated, ownerName: current.ownerName } : current)
       setMoveTarget(null)
       setNotice([`已将「${updated.title || '未命名素材'}」移到「${updated.projectName}」。`, updated.notice, describeCanvasSync(updated.canvasSync)].filter(Boolean).join(' '))
       notifyCanvasRevisions(session?.user?.id || '', updated.canvasSync?.canvases)
@@ -876,7 +878,10 @@ export function FosMaterialLibrary({
       <main className="fml-main flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="fml-header flex flex-wrap items-center gap-3 border-b border-[var(--fos-border-soft)] px-5 py-3">
           <button className="fos-btn sg-directory" type="button" aria-expanded={directoryOpen} onClick={()=>setDirectoryOpen(!directoryOpen)}><AppIcon name="folderOpen"/>目录</button>
-          <div className="fml-heading"><div className="text-[15px] font-bold text-white">{activeProjectName}</div><div className="mt-0.5 text-[11px] text-[var(--fos-text-4)]">{materialScope === 'personal' ? '仅自己可见，团队成员和管理员看不到你的个人素材。' : materialScope === 'account' ? '账号内共享，项目画布不可用。' : materialScope === 'project' ? '仅显示有权限访问的作品共享素材。' : '包含本人个人素材、可访问的项目共享素材和账号素材。'}<Link href={projectId && projectId !== 'global' ? `/workflow/${projectId}/workbench-premium2/assets/timbre` : '/workspace/asset-hub?view=assets'} className="ml-1 font-bold text-[var(--fos-primary-text)] hover:underline">设置角色音色</Link></div></div>
+          <div className="fml-heading"><div className="text-[15px] font-bold text-white">{activeProjectName}</div><div className="mt-0.5 text-[11px] text-[var(--fos-text-4)]">{materialScope === 'personal' ? '仅自己可见，团队成员和管理员看不到你的个人素材。' : materialScope === 'account' ? '账号内共享，项目画布不可用。' : materialScope === 'project' ? '仅显示有权限访问的作品共享素材。' : '包含本人个人素材、可访问的项目共享素材和账号素材。'}<button type="button" className="ml-1 font-bold text-[var(--fos-primary-text)] hover:underline" onClick={() => {
+            if (!canEditAssets) { setError('当前账号没有资产编辑权限，无法设置角色音色。'); return }
+            setVoiceTarget('pick')
+          }}>设置角色音色</button></div></div>
           <div className="fml-header-actions ml-auto flex items-center gap-2">
             <label className="fos-material-search"><AppIcon name="search" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索素材名称" /></label>
             <button type="button" className="fos-btn fos-btn-ghost" disabled={loading} onClick={() => void load(true)}><AppIcon name="refresh" className="h-3.5 w-3.5" />刷新</button>
@@ -894,8 +899,8 @@ export function FosMaterialLibrary({
           <select className="fos-input w-[130px]" aria-label="创建时间" value={timeFilter} onChange={(event) => setTimeFilter(event.target.value as TimeFilter)}><option value="all">全部时间</option><option value="today">今天</option><option value="7d">近 7 天</option><option value="30d">近 30 天</option></select>
           <select className="fos-input w-[160px]" aria-label="创建人" value={creator} onChange={(event) => setCreator(event.target.value)}>
             <option value="">全部创建人</option>
-            {creator && !creatorOptions.includes(creator) ? <option value={creator}>{creator}</option> : null}
-            {creatorOptions.map((name) => <option key={name} value={name}>{name}</option>)}
+            {creator && !creatorOptions.some(option => option.id === creator) ? <option value={creator}>账号已不可用</option> : null}
+            {creatorOptions.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
           </select>
           {(sourceFilter !== 'all' || categoryFilter !== 'all' || timeFilter !== 'all' || creator.trim()) ? <button type="button" className="fos-btn fos-btn-ghost" onClick={() => { setSourceFilter('all'); setCategoryFilter('all'); setTimeFilter('all'); setCreator('') }}>清除筛选</button> : null}
           <div className="ml-auto flex items-center gap-2">
@@ -936,6 +941,23 @@ export function FosMaterialLibrary({
       {uploadOpen && canEditAssets ? <MaterialUploadDialog projects={projects} initialProjectId={projectId} onCreated={(material) => {
         uploaded.current.push(material)
       }} onClose={finishUpload} /> : null}
+      {voiceTarget === 'pick' ? <MaterialPickerDialog
+        title="选择要设置音色的角色" type="image" assetCategory="character"
+        projectId={materialScope === 'project' ? projectId : null}
+        onClose={() => setVoiceTarget(null)}
+        onSelect={item => {
+          if (item.canEdit === false || item.type !== 'image' || frameosAssetCategoryFromMetadata(item.metadata) !== 'character' || item.deletedAt) {
+            setVoiceTarget(null)
+            setError('请选择有编辑权限、未删除的角色图片。')
+            return
+          }
+          setVoiceTarget(item)
+        }}
+      /> : voiceTarget ? <CharacterMaterialVoiceDialog
+        material={{ id: voiceTarget.id, name: voiceTarget.title || '角色', projectId: voiceTarget.projectId, voiceUrl: voiceTarget.voice?.url }}
+        onSaved={voice => { updateCharacterVoice(voiceTarget, voice); setNotice(`已${voice ? '设置' : '解除'}「${voiceTarget.title || '角色'}」的音色`) }}
+        onClose={() => setVoiceTarget(null)}
+      /> : null}
       {detail ? <MaterialPreviewDialog item={detail} canEdit={canEditAssets && detail.canEdit !== false} canMove={canMoveMaterial(detail)} onCharacterBind={(characterId) => void updateCharacterBinding(detail, characterId)} onVoiceChange={(voice) => updateCharacterVoice(detail, voice)} onRename={() => openMaterialEditor(detail)} onMove={() => openMaterialMover(detail)} onClose={() => { if (!renameTarget && !moveTarget) setDetail(null) }} onDownload={async () => {
         await downloadFrameosMaterial(session?.user?.id || '', detail.projectId, detail.id)
       }} /> : null}

@@ -1,3 +1,4 @@
+import { chargeOrigins } from '@/lib/billing/business-totals'
 import { prisma } from '@/lib/prisma'
 import type { Prisma } from '@prisma/client'
 import type { AuthSession } from '@/lib/api-auth'
@@ -535,10 +536,15 @@ function resolveWorkflowOperation(
   meta: Record<string, unknown> | null,
   workflowTaskIds: Set<string>,
   fallbackOperation?: string | null,
+  canvasTaskIds?: Set<string>,
 ): string {
   const normalized = (nonEmptyString(action) || nonEmptyString(fallbackOperation) || '').toLowerCase()
   const taskId = nonEmptyString(meta?.taskId) || nonEmptyString(meta?.billingKey)
   const isWorkflow = isBatchWorkflowMetadata(meta) || Boolean(taskId && workflowTaskIds.has(taskId))
+  if (!isWorkflow && (nonEmptyString(meta?.canvasId) || (taskId && canvasTaskIds?.has(taskId)))) {
+    const matched = /^toolbox_(image|video|audio|model_3d)(?:$|:)/.exec(normalized)
+    if (matched) return `canvas_${matched[1]}`
+  }
   if (isWorkflow) {
     if (normalized === 'toolbox_video' || normalized.startsWith('toolbox_video:')) return 'workflow_video'
     if (normalized === 'toolbox_image' || normalized.startsWith('toolbox_image:')) return 'workflow_image'
@@ -809,6 +815,7 @@ async function buildFilterableReport(scope: RecordScope, session?: AuthSession) 
   // Historical batch-workflow S3/S5 tasks reused toolbox_image/toolbox_video without
   // stamping workflowSource in UsageCost.metadata. Detect them via Task -> FrameosToolboxAsset.params.
   const workflowTaskIds = new Set<string>()
+  const canvasTaskIds = new Set<string>()
   const toolboxTaskIdsToInspect = Array.from(new Set([
     ...costEntries
       .filter((entry) => (
@@ -845,17 +852,18 @@ async function buildFilterableReport(scope: RecordScope, session?: AuthSession) 
           where: { id: { in: assetIds } },
           select: { id: true, params: true },
         })
+        const canvasAssetIds = new Set<string>()
         const workflowAssetIds = new Set<string>()
         for (const asset of linkedAssets) {
           const params = asRecord(asset.params)
           if (nonEmptyString(params?.batchRunId) || nonEmptyString(params?.batchItemId)) {
             workflowAssetIds.add(asset.id)
-          }
+          } else if (nonEmptyString(params?.canvasId)) canvasAssetIds.add(asset.id)
         }
         for (const task of linkedTasks) {
           if (task.targetId && workflowAssetIds.has(task.targetId)) {
             workflowTaskIds.add(task.id)
-          }
+          } else if (task.targetId && canvasAssetIds.has(task.targetId)) canvasTaskIds.add(task.id)
         }
       }
     } catch {
@@ -1071,7 +1079,7 @@ async function buildFilterableReport(scope: RecordScope, session?: AuthSession) 
       accountName: account?.name || (primaryRaw ? '系统任务' : '管理账号'),
       accountRole: account?.roleLabel || account?.role || '',
       serviceType: costEntry.serviceType,
-      operation: resolveWorkflowOperation(row.action, meta, workflowTaskIds, primaryRaw?.row.operation),
+      operation: resolveWorkflowOperation(row.action, meta, workflowTaskIds, primaryRaw?.row.operation, canvasTaskIds),
       modelKey,
       modelName: resolveFriendlyModelLabel(modelKey, meta, {
         cacheToken: records,
@@ -1110,7 +1118,7 @@ async function buildFilterableReport(scope: RecordScope, session?: AuthSession) 
       accountName: account?.name || '系统任务',
       accountRole: account?.roleLabel || account?.role || '',
       serviceType: rawEntry.serviceType,
-      operation: resolveWorkflowOperation(row.operation, meta, workflowTaskIds),
+      operation: resolveWorkflowOperation(row.operation, meta, workflowTaskIds, undefined, canvasTaskIds),
       modelKey,
       modelName: resolveFriendlyModelLabel(modelKey, meta, {
         cacheToken: records,
@@ -1447,13 +1455,15 @@ async function buildTransactions(scope: RecordScope, session?: AuthSession) {
   const episodeMap = new Map(episodes.map((episode) => [episode.id, { episodeNumber: episode.episodeNumber, name: episode.name }]))
 
   const isInternalViewer = isInternalBillingViewer(session)
-  return visibleTransactions.map((item) => {
+  const origins = await chargeOrigins(visibleTransactions)
+  return visibleTransactions.map((item,index) => {
     const rawMeta = parseJsonRecord(item.billingMeta ?? null)
     const billingMeta = stripInternalBillingMetadata(rawMeta, isInternalViewer)
     const managerPaid = isManagerPaid(item, scope)
     const rawAction = item.taskType ?? extractActionFromDescription(item.description)
+    const prefix = origins[index] === 'batch_workflow' ? 'workflow_' : origins[index] === 'canvas' ? 'canvas_' : null
     const resolvedAction = rawAction
-      ? resolveWorkflowOperation(rawAction, rawMeta, new Set())
+      ? resolveWorkflowOperation(prefix ? rawAction.replace(/^toolbox_/,prefix) : rawAction, rawMeta, new Set())
       : null
 
     return {

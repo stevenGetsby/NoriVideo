@@ -32,7 +32,7 @@ export async function boundSources(
       WHERE c.projectId=a.projectId AND c.id=a.params->>'$.canvasId' AND n.id=a.params->>'$.nodeId'
       AND n.type=m.type AND n.data->>'$.materialId'=m.id)
     OR EXISTS (SELECT 1 FROM batch_runs r JOIN batch_items i ON i.batchRunId=r.id JOIN ${stage} s
-      WHERE r.projectId=a.projectId AND r.workId=${p.workId} AND r.userId=a.userId
+      WHERE r.deletedAt IS NULL AND r.projectId=a.projectId AND r.workId=${p.workId} AND r.userId=a.userId
       AND r.id=a.params->>'$.batchRunId' AND i.id=a.params->>'$.batchItemId'
       AND BINARY s.mid=BINARY m.id AND BINARY s.aid=BINARY a.id AND s.state='ready' AND BINARY s.storage=BINARY m.storageKey))
     ORDER BY a.createdAt DESC,a.id ASC LIMIT 6`)

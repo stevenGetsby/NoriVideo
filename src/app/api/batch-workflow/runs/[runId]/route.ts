@@ -306,7 +306,7 @@ export const PATCH = apiHandler(async (
   // A card rename must never write a stale run status or generation configuration.
   if (typeof rawTitle === 'string' && Object.keys(body).length === 1) {
     const result = await prisma.batchRun.updateMany({
-      where: { id: trimmedId, userId: actor.workspaceOwnerId, projectId: existing.projectId, createdById: existing.createdById },
+      where: { id: trimmedId, deletedAt: null, userId: actor.workspaceOwnerId, projectId: existing.projectId, createdById: existing.createdById },
       data: { title: rawTitle.trim() },
     })
     if (!result.count) throw new ApiError('CONFLICT', { message: '工作流已变化，请刷新后重试。' })
@@ -393,7 +393,7 @@ export const DELETE = apiHandler(async (
   const existing = await getBatchRunById({
     workspaceOwnerId: actor.workspaceOwnerId,
     runId: trimmedId,
-    includeItems: false,
+    includeItems: true,
   })
   if (!existing) {
     throw new ApiError('NOT_FOUND', { message: '工作流批次不存在或无权删除。' })
@@ -406,6 +406,7 @@ export const DELETE = apiHandler(async (
   if (!entryPermissions(actor, existing.createdById).canDelete) {
     throw new ApiError('FORBIDDEN', { message: '只有批次创建者或管理员可以删除批次。' })
   }
+  if (existing.hasPendingAsyncTasks) throw new ApiError('CONFLICT', { message: '批次仍有生成任务，请同步任务状态后再移入回收站。' })
   const active = await prisma.task.findFirst({
     where: { projectId: existing.projectId, status: { in: ['queued', 'processing', 'running'] }, payload: { path: '$.batchRunId', equals: trimmedId } },
     select: { id: true },

@@ -17,6 +17,19 @@ export function inspect(files) {
 export function calls({ content }) {
   const text = content?.trim() ?? ''
   if (!text) throw Error('模型没有返回内容')
+  const bare = /^([a-z][a-z0-9_]*)[ \t]*\r?\n([\s\S]+)$/.exec(text)
+  if (bare) {
+    const [, tool, payload] = bare
+    if (!['read_skill_file', 'list_skill_files', 'search_skill_files', 'ask_user'].includes(tool))
+      throw Error('工具未授权：' + tool)
+    const args = JSON.parse(payload)
+    if (!args || typeof args !== 'object' || Array.isArray(args)) throw Error('工具参数必须是单个 JSON 对象')
+    const expected = { read_skill_file: 'path', search_skill_files: 'query', ask_user: 'question' }[tool]
+    if (Object.keys(args).length !== (expected ? 1 : 0) ||
+      (expected && (typeof args[expected] !== 'string' || !args[expected].trim()))) throw Error('工具参数无效')
+    if (tool === 'read_skill_file' && /(?:^|\/)\.{1,2}(?:\/|$)|^\/|[\\\x00-\x1f]/.test(args.path)) throw Error('资料路径无效')
+    return [{ tool, args }]
+  }
   if (/^<[｜|]{2}DSML/.test(text)) {
     const xml = text
       .replaceAll('｜', '|')

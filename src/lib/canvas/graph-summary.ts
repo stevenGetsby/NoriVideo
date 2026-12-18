@@ -17,7 +17,7 @@ const SUMMARY_MAX_REFERENCES = 16
 const SUMMARY_MAX_PLAYLIST_ITEMS = 80
 const SUMMARY_MAX_VIDEO_KEYFRAMES = 400
 const CARD_SCALAR_DATA_KEYS = [
-  'mediaType', 'origin', 'processType', 'materialId', 'contentUrl', 'posterUrl', 'audioUrl', 'modelUrl',
+  'inheritedOnCreate', 'mediaType', 'origin', 'processType', 'materialId', 'contentUrl', 'posterUrl', 'audioUrl', 'modelUrl',
   'imageUrl', 'videoUrl', 'isFavorited', 'globalStylePrompt', 'videoPrefixPrompt', 'voiceDetached',
   'progress', 'cgtid', 'errorMessage', 'pollErrorMessage', 'memberIds', 'groupColor', 'sourceType',
   'sourceId', 'subtitle', 'description', 'statusLabel', 'episodeNumber', 'panelIndex', 'hasImage',

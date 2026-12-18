@@ -1,7 +1,16 @@
 const clean = (s) => s.replace(/[^\p{L}\p{N}]/gu, '')
-const time = /\[(\d\d):(\d\d)\s*[-–]\s*(\d\d):(\d\d)\]/g
+const time = /(?:\[|(?<![\d:]))(\d\d):(\d\d)\s*[-–—]\s*(\d\d):(\d\d)(?:\]|(?!\d))/g
 const quotes = (s) => [...s.matchAll(/“([^”]*)”|"([^"\n]+)"/g)].map((m) => m[1] ?? m[2])
-const speech = (s) => clean(quotes(s).join('').replace(time, ''))
+const speech = (s) => {
+  // A reaction can repeat a short fragment of the previous spoken line in quotes.
+  let spoken = ''
+  for (const match of s.matchAll(/“([^”]*)”|"([^"\n]+)"/g)) {
+    const text = clean((match[1] ?? match[2]).replace(time, ''))
+    if (text && spoken.includes(text) && /(?:听到|听见|听完|听他提到|听她提到)\s*$/.test(s.slice(Math.max(0,match.index-10),match.index))) continue
+    spoken += text
+  }
+  return spoken
+}
 const unquotedSpeech = (s) =>
   clean(
     String(s ?? '')
@@ -160,7 +169,8 @@ export function convert(stage, raw, project = {}) {
         if (!actual.includes(quotedExpected)) flag(at, '对白与确认稿不一致，请核查原文')
       } else {
         const plainExpected = unquotedSpeech(text)
-        if (plainExpected && actual && !actual.includes(plainExpected)) {
+        if (plainExpected && !actual) flag(at, '没有可定位的逐字引语，请人工确认对白是否完整')
+        else if (plainExpected && !actual.includes(plainExpected)) {
           flag(at, '对白与确认稿不一致，请核查原文')
         }
       }

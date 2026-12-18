@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>蓝喵 · 服务恢复中</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font:
+          16px/1.7 system-ui,
+          sans-serif;
+        color: #17233b;
+        background: #f6f9ff;
+      }
+      body {
+        margin: 0;
+        display: grid;
+        place-items: center;
+        min-height: 100dvh;
+        text-align: center;
+      }
+      main {
+        padding: 24px;
+      }
+      header {
+        font-size: 18px;
+        font-weight: 650;
+        letter-spacing: 2px;
+      }
+      i {
+        display: block;
+        margin: 46px auto 30px;
+        width: 132px;
+        height: 72px;
+        background: radial-gradient(circle, #568afb 2px, transparent 3px) 0 0/12px 12px;
+        animation: pulse 1.7s ease-in-out alternate infinite;
+      }
+      h1 {
+        font-size: clamp(22px, 4vw, 31px);
+        letter-spacing: -0.03em;
+      }
+      p {
+        opacity: 0.8;
+      }
+      button {
+        background: #2660d9;
+        color: white;
+        border: 0;
+        border-radius: 12px;
+        padding: 12px 24px;
+        font: inherit;
+        cursor: pointer;
+      }
+      button:focus-visible {
+        outline: 3px solid #679aff;
+        outline-offset: 4px;
+      }
+      button:hover {
+        background: #194daf;
+      }
+      @keyframes pulse {
+        from {
+          opacity: 0.32;
+        }
+        to {
+          filter: drop-shadow(0 0 6px #3671e6);
+        }
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          background: #0b111d;
+          color: #edf3ff;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        i {
+          animation: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>蓝喵 AI</header>
+      <i></i>
+      <h1>服务正在恢复，请稍候</h1>
+      <p role="status">正在检查服务状态，恢复后自动返回原页面。</p>
+      <button>检查服务状态</button>
+    </main>
+    <script>
+      const began = Date.now(),
+        button = document.querySelector('button')
+      let timer
+      async function check() {
+        if (button.disabled) return
+        clearTimeout(timer)
+        button.disabled = true
+        try {
+          const r = await fetch('/api/system/availability', { cache: 'no-store', signal: AbortSignal.timeout(6000) })
+          if (r.ok && ['normal', 'notice', 'drain'].includes((await r.json()).phase)) {
+            const doc = await fetch(location.href, {
+              headers: { Accept: 'text/html' },
+              redirect: 'error',
+              cache: 'no-store',
+              signal: AbortSignal.timeout(6000),
+            })
+            if (doc.ok && doc.headers.get('content-type')?.includes('text/html')) {
+              location.reload()
+              return
+            }
+          }
+        } catch {
+        } finally {
+          if (Date.now() - began > 90000)
+            document.querySelector('p').textContent = '本次恢复时间较长，请保留此页面，我们将继续自动检查。'
+          button.disabled = false
+          timer = setTimeout(check, 6000)
+        }
+      }
+      button.onclick = check
+      timer = setTimeout(check, 4000)
+    </script>
+  </body>
+</html>

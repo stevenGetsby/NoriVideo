@@ -32,7 +32,7 @@ export const GET = apiHandler(async () => {
         getDailyUsageSnapshot(actorUserId),
     ])
     const balance = spendable.own
-    const creditAvailable = canStartGeneration(spendable.spendableCny)
+    const creditAvailable = !!spendable.sponsored || canStartGeneration(spendable.spendableCny)
 
     return NextResponse.json({
         success: true,
@@ -40,6 +40,7 @@ export const GET = apiHandler(async () => {
         walletUserId,
         quotaUserId: actorUserId,
         isMember: spendable.isMember,
+        sponsored: !!spendable.sponsored,
         pointMode: spendable.pointMode,
         creditAvailable,
         balance: balance.balance,

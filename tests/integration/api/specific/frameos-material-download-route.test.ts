@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildMockRequest } from '../../../helpers/request'
 const mock = vi.hoisted(() => ({
+  $queryRaw: vi.fn(async () => []),
   user: { findMany: vi.fn(), findUnique: vi.fn() },
   project: { findFirst: vi.fn(), findUnique: vi.fn() },
   novelPromotionProject: { findUnique: vi.fn() },
@@ -42,6 +43,11 @@ describe('named video downloads', () => {
     expect(response.headers.get('content-disposition')).toContain("filename*=UTF-8''")
     expect(await response.text()).toBe('test-video')
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+  it('names a legacy workflow shot without moving its stored object', async () => {
+    mock.frameosToolboxAsset.findFirst.mockResolvedValueOnce({source:'toolbox',params:{batchRunId:'run',title:'旧作品 · 镜3 · Take 2',shotIndex:3,takeIndex:2}})
+    const response = await GET(buildMockRequest({ path: '/api/frameos/materials/video-material/download', method:'GET',query:{mode:'url'} }),context)
+    expect(await response.json()).toMatchObject({filename:'旧作品_第003镜_V02.mp4',url:'https://tos.example/video/test.mp4'})
   })
   it('returns a signed direct url in mode=url without proxying bytes', async () => {
     const response = await GET(buildMockRequest({ path: '/api/frameos/materials/video-material/download', method: 'GET', query: { mode: 'url' } }), context)

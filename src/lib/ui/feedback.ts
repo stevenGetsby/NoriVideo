@@ -6,9 +6,12 @@ export interface ConfirmOptions {
   confirmLabel?: string
   cancelLabel?: string
   danger?: boolean
+  details?: ReadonlyArray<readonly [string, string]>
+  focusCancel?: boolean
 }
 
 export interface ConfirmRequest extends ConfirmOptions {
+  input?: { initial: string; label: string; accept: (value: string) => void }
   resolve: (confirmed: boolean) => void
 }
 
@@ -29,10 +32,9 @@ export function registerConfirmHandler(handler: typeof confirmHandler) {
   }
 }
 
-// Without a mounted host (isolated tests, error boundaries) fall back to the native dialogs.
+// Never open browser UI or implicitly approve an action when the host is unavailable.
 export function notify(message: string, tone: NoticeTone = 'error') {
-  if (noticeHandler) noticeHandler(message, tone)
-  else if (typeof window !== 'undefined') window.alert(message)
+  noticeHandler?.(message, tone)
 }
 
 export function confirmAction(options: ConfirmOptions | string): Promise<boolean> {
@@ -41,5 +43,25 @@ export function confirmAction(options: ConfirmOptions | string): Promise<boolean
     const handler = confirmHandler
     return new Promise((resolve) => handler({ ...request, resolve }))
   }
-  return Promise.resolve(typeof window !== 'undefined' && window.confirm(request.message))
+  return Promise.resolve(false)
+}
+
+export function promptText(options: ConfirmOptions & { initial: string; label: string }): Promise<string | null> {
+  const handler = confirmHandler
+  if (!handler) return Promise.resolve(null)
+  const { initial, label, ...request } = options
+  return new Promise((resolve) => {
+    let value = initial
+    handler({
+      ...request,
+      input: {
+        initial,
+        label,
+        accept: (text) => {
+          value = text
+        },
+      },
+      resolve: (ok) => resolve(ok ? value : null),
+    })
+  })
 }

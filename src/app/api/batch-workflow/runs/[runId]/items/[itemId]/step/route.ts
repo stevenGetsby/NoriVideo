@@ -56,6 +56,8 @@ export const POST = apiHandler(async (
       message: '请指定有效的执行阶段（stage：script_analysis / script_rewrite / asset_extraction / storyboard / video_gen）。',
     })
   }
+  const { assertAdmission } = await import('@/lib/system/maintenance')
+  await assertAdmission(body.stage === 'video_gen' ? 'video' : body.stage === 'asset_extraction' ? 'workflow' : 'text')
   if (body.skillIdOverride !== undefined && body.skillIdOverride !== null && typeof body.skillIdOverride !== 'string') {
     throw new ApiError('INVALID_PARAMS', { message: 'skillIdOverride 必须为字符串或 null。' })
   }

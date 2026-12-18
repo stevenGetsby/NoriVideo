@@ -60,6 +60,8 @@ import {
 } from '@/lib/canvas/panorama-contract'
 import { prepareCanvasToolboxImageOutputs } from '@/lib/canvas/toolbox-output-nodes'
 import { frameosAssetAliasesFromMetadata, isFrameosAssetCategory, normalizeFrameosAssetCategory } from '@/lib/frameos/material-category'
+import { checkImagePreset } from '@/lib/providers/openlux/image-sizes'
+import { isOpenLuxImageModelKey } from '@/lib/canvas/generator-options'
 import { canvasMaterialWhere } from '@/lib/frameos/canvas-material-scope'
 import { requireCanvasInProject } from '@/lib/canvas/access'
 import { characterVoiceMaterialId } from '@/lib/frameos/character-voice-reference'
@@ -443,6 +445,8 @@ async function executeToolboxGeneration(
 
   const authResult = await requireProjectAuthLight(projectId)
   if (isErrorResponse(authResult)) return authResult
+  const { assertAdmission } = await import('@/lib/system/maintenance')
+  await assertAdmission(type)
   const { session } = authResult
   const routeParams = context?.params ? await context.params : null
   const workId = cleanText(body.workId)
@@ -573,7 +577,7 @@ async function executeToolboxGeneration(
       userId: session.user.id,
       projectId,
       type: 'model3d',
-      source: 'toolbox',
+      source: canvasId ? 'canvas' : 'toolbox',
       bizType: 'model3d_generation',
       modelId: modelKey,
       status: 'pending',
@@ -789,7 +793,7 @@ async function executeToolboxGeneration(
       return [`第 ${i + 1} 项${title ? `「${title}」` : ''}`]
     })
     throw new ApiError('INVALID_PARAMS', {
-      message: `画布引用不可用：${unavailable.join('、')}。请在「管理引用」中暂停或移除这些引用，再从本人个人库或当前项目共享素材中选择。其他项目或公共库的素材需先由有权限的用户共享到当前项目。`,
+      message: `画布引用不可用：${unavailable.join('、')}。如果是其他成员的个人素材，请让本人在素材库共享到当前项目，再重新选择。请在「管理引用」中暂停或移除不可用的引用，或换成本人个人库或当前项目共享素材。`,
     })
   }
 
@@ -854,6 +858,13 @@ async function executeToolboxGeneration(
     rawOptions.omniReferenceTaskType = omniReferenceTaskType
   }
   const options = cleanOptions(type, rawOptions, capabilityFields)
+  if (type === 'image' && canvasId && isOpenLuxImageModelKey(actualModelKey) && rawOptions.size != null) {
+    try {
+      options.size = checkImagePreset(cleanText(options.aspectRatio), rawOptions.size)
+    } catch {
+      throw new ApiError('INVALID_PARAMS', { message: '图片尺寸与比例不匹配，请重新选择生成参数。' })
+    }
+  }
   // Remove unsupported output switches before resolving bound voices. Explicit
   // per-shot exclusions still apply through voiceDetachedMaterialIds below.
   if (canvasId && type === 'video' && videoSoundPolicy(actualModelKey) === 'default-on') delete options.generateAudio
@@ -1026,7 +1037,7 @@ async function executeToolboxGeneration(
       userId: session.user.id,
       projectId,
       type: 'audio',
-      source: 'toolbox',
+      source: canvasId ? 'canvas' : 'toolbox',
       bizType: 'audio_generation',
       modelId: availability.runtimeModelKey,
       status: 'pending',
@@ -1339,7 +1350,7 @@ async function executeToolboxGeneration(
         userId: session.user.id,
         projectId,
         type,
-        source: 'toolbox',
+        source: canvasId ? 'canvas' : 'toolbox',
         bizType: type === 'image' ? 'image_generation' : 'video_generation',
         modelId: actualModelKey,
         status: 'pending',

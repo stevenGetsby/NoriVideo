@@ -46,6 +46,7 @@ import {
     type BillingOrigin,
     type OpsScope,
 } from '@/lib/account/hierarchy'
+import { generatedUsername } from '@/lib/auth/personal-username'
 import { isPersonalAccessUnlocked } from '@/lib/auth/personal-access-gate'
 
 // ============================================================
@@ -361,7 +362,10 @@ async function validateSessionUser(
 
     // Hard server-side enforcement for the ¥980 / invite-code personal access gate:
     // locked self-serve personal accounts cannot create/mutate/generate anything until unlocked.
-    if (!accessUnlocked && !isReadMethod && !isAuthRoute) {
+    // The first-login dialog precedes invitation activation. Profile PATCH only renames the actor.
+    const initialRename = requestMethod === 'PATCH' && requestPath === '/api/user/profile'
+        && session.user.accountLayer === 'personal_user' && generatedUsername.test(user.name ?? '')
+    if (!accessUnlocked && !isReadMethod && !isAuthRoute && !initialRename) {
         const expMs = rawAccessExpiresAt instanceof Date
             ? rawAccessExpiresAt.getTime()
             : (typeof rawAccessExpiresAt === 'string' ? Date.parse(rawAccessExpiresAt) : NaN)

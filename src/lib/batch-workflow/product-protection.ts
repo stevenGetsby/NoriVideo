@@ -28,6 +28,31 @@ export function originalProducts(source: string) {
   return [...names].filter(n => ![...names].some(other => other !== n && other.includes(n)))
 }
 
+
+// Only blocking can touch a product. Preserve the product label and quantity shown
+// with it. A separate handoff (e.g. "又递过一袋") may be removed to fix continuity.
+export function safeRewriteChange(field: string, before: string, after: string, products: string[]) {
+  const text = `${before}\n${after}`.normalize('NFKC')
+  if (/下单|包邮|运费|购物车|小黄车|库存|功效|优惠|特价|限量|零失败|保证|赠送|买一送|免费|直播间|价格|[售价标]价|净含量|规格|保质期|配料|无添加|治疗|治愈|疗效|降价|原价|买赠|翻倍|[¥￥$%]|[0-9零一二三四五六七八九十百千万两]+(?:元|块钱|折|斤|公斤|克|毫升|升|g\b|kg\b|ml\b)|\d+块/i.test(text)) return false
+  if (field !== 'visualAction') return !/[0-9零一二三四五六七八九十百千万两]+(?:块|袋|包|盒|件|份)/.test(text) && !products.some(name => text.includes(name))
+  const measures = (v: string): string[] => (v.normalize('NFKC').match(/\d+(?:\.\d+)?[\p{L}]?|[零一二三四五六七八九十百千万两]+(?:袋|包|盒|瓶|罐|件|份|箱|支)/gu) || [])
+  const original = measures(before)
+  for (const q of measures(after)) {
+    const i = original.indexOf(q)
+    if (i === -1) return false
+    original.splice(i, 1)
+  }
+  // A redundant handoff is not a sales quantity. Only permit its removal if
+  // another identical unit is still visibly present in the same action.
+  if (original.length && (original.length !== 1 || !/^一[袋包盒瓶罐件份箱支]$/.test(original[0]) ||
+      !before.match(/又(?:递|交|送)(?:给|过|来)?一[袋包盒瓶罐件份箱支]/)?.[0].endsWith(original[0]) || !after.includes(original[0]))) return false
+  return products.every(name => {
+    if (!name) return false
+    const signature = (v: string) => v.split(name).slice(0, -1).map(p => p.match(/[\d零一二三四五六七八九十百千万两]+(?:袋|包|盒|瓶|罐|件|份|箱|支)$/)?.[0] || '')
+    return JSON.stringify(signature(before)) === JSON.stringify(signature(after))
+  })
+}
+
 export class ProductProtectionError extends Error {}
 
 export function preservationPrompt(names: string[]) {

@@ -8,82 +8,151 @@ import { registerConfirmHandler, type ConfirmRequest } from '@/lib/ui/feedback'
 
 export function ConfirmHost() {
   const t = useTranslations('common')
-  const [queue, setQueue] = useState<ConfirmRequest[]>([])
-  const current = queue[0]
+  const pending = useRef<ConfirmRequest[]>([])
+  const [current, show] = useState<ConfirmRequest>()
+  const dialog = useRef<HTMLDialogElement>(null)
   const confirmRef = useRef<HTMLButtonElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
+  const input = useRef<HTMLInputElement>(null)
   const titleId = useId()
   const messageId = useId()
 
-  useEffect(() => registerConfirmHandler((request) => setQueue((items) => [...items, request])), [])
+  useEffect(() => {
+    const unregister = registerConfirmHandler((request) => {
+      pending.current.push(request)
+      if (pending.current.length === 1) show(request)
+    })
+    return () => {
+      unregister()
+      for (const request of pending.current.splice(0)) request.resolve(false)
+    }
+  }, [])
 
-  const settle = useCallback((confirmed: boolean) => {
-    if (!current) return
-    current.resolve(confirmed)
-    setQueue((items) => items.slice(1))
-  }, [current])
+  const settle = useCallback(
+    (ok: boolean) => {
+      if (!current || pending.current[0] !== current) return
+      if (ok && current.input) {
+        const value = input.current?.value.trim()
+        if (!value) {
+          input.current?.focus()
+          return
+        }
+        current.input.accept(value)
+      }
+      pending.current.shift()
+      dialog.current?.close()
+      show(pending.current[0])
+      current.resolve(ok)
+    },
+    [current],
+  )
 
   useEffect(() => {
-    if (!current) return
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    // Destructive prompts start on 取消 so a stray Enter cannot delete anything.
-    ;(current.danger ? cancelRef : confirmRef).current?.focus()
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
+    const el = dialog.current
+    if (!current || !el) return
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    el.showModal()
+    if (current.input && input.current) {
+      input.current.value = current.input.initial
+      input.current.focus()
+      input.current.select()
+    } else {
+      ;(current.danger || current.focusCancel ? cancelRef : confirmRef).current?.focus()
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing) return
       event.preventDefault()
       event.stopPropagation()
       settle(false)
     }
-    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('keydown', escape, true)
     return () => {
-      window.removeEventListener('keydown', onKeyDown, true)
-      previousFocus?.focus()
+      window.removeEventListener('keydown', escape, true)
+      el.close()
+      if (previous?.isConnected) previous.focus({ preventScroll: true })
     }
   }, [current, settle])
 
   if (!current || typeof document === 'undefined') return null
-
   return createPortal(
-    <div className="fos-viewport-theme">
-      <div
-        className="fos-overlay nori-confirm-overlay"
-        role="presentation"
-        onMouseDown={(event) => {
-          if (event.target === event.currentTarget) settle(false)
-        }}
-      >
-        <section
-          className="fos-dialog nori-confirm"
-          role="alertdialog"
-          aria-modal="true"
-          aria-labelledby={current.title ? titleId : undefined}
-          aria-describedby={messageId}
-        >
-          <div className="nori-confirm-body">
-            <span className={`nori-confirm-icon${current.danger ? ' is-danger' : ''}`}>
-              <AppIcon name={current.danger ? 'alert' : 'infoCircle'} />
-            </span>
-            <div className="nori-confirm-copy">
-              {current.title ? <h2 id={titleId} className="fos-dialog-title">{current.title}</h2> : null}
-              <p id={messageId}>{current.message}</p>
-            </div>
-          </div>
-          <footer className="fos-dialog-foot">
-            <button ref={cancelRef} type="button" className="fos-btn fos-btn-ghost" onClick={() => settle(false)}>
-              {current.cancelLabel || t('cancel')}
-            </button>
-            <button
-              ref={confirmRef}
-              type="button"
-              className={`fos-btn ${current.danger ? 'works-danger-btn' : 'fos-btn-primary'}`}
-              onClick={() => settle(true)}
-            >
-              {current.confirmLabel || t('confirm')}
-            </button>
-          </footer>
-        </section>
+    <dialog
+      ref={dialog}
+      className="fos-viewport-theme nori-confirm"
+      role={current.input ? 'dialog' : 'alertdialog'}
+      aria-modal="true"
+      aria-labelledby={current.title ? titleId : messageId}
+      aria-describedby={current.title ? messageId : undefined}
+      onCancel={(event) => {
+        event.preventDefault()
+        settle(false)
+      }}
+      onClick={(event) => {
+        if (event.target !== event.currentTarget) return
+        const box = event.currentTarget.getBoundingClientRect()
+        if (
+          event.clientX < box.left ||
+          event.clientX > box.right ||
+          event.clientY < box.top ||
+          event.clientY > box.bottom
+        )
+          settle(false)
+      }}
+    >
+      <div className="nori-confirm-body">
+        <span aria-hidden="true" className={`nori-confirm-icon${current.danger ? ' is-danger' : ''}`}>
+          <AppIcon name={current.danger ? 'alert' : 'infoCircle'} />
+        </span>
+        <div className="nori-confirm-copy">
+          {current.title && (
+            <h2 id={titleId} className="fos-dialog-title">
+              {current.title}
+            </h2>
+          )}
+          <p id={messageId}>{current.message}</p>
+        </div>
+        {current.details?.length ? (
+          <dl>
+            {current.details.map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+        {current.input && (
+          <label>
+            {current.input.label}
+            <input
+              ref={input}
+              className="fos-input"
+              autoComplete="off"
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  event.preventDefault()
+                  settle(true)
+                }
+              }}
+            />
+          </label>
+        )}
       </div>
-    </div>,
+      <footer className="fos-dialog-foot">
+        <button ref={cancelRef} type="button" className="fos-btn fos-btn-ghost" onClick={() => settle(false)}>
+          {current.cancelLabel || t('cancel')}
+        </button>
+        <button
+          ref={confirmRef}
+          type="button"
+          className={`fos-btn ${current.danger ? 'works-danger-btn' : 'fos-btn-primary'}`}
+          onClick={(event) => {
+            if (event.detail < 2) settle(true)
+          }}
+        >
+          {current.confirmLabel || t('confirm')}
+        </button>
+      </footer>
+    </dialog>,
     document.body,
   )
 }

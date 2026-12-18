@@ -519,7 +519,7 @@ export async function replaceCanvasDocumentInTransaction(
   }
   if (nodes.length > MAX_CANVAS_NODES || edges.length > MAX_CANVAS_EDGES) {
     throw new ApiError('INVALID_PARAMS', {
-      message: '合并后台故事版结果后，画布节点或连线数量超过安全限制。',
+      message: '合并后台故事板结果后，画布节点或连线数量超过安全限制。',
     })
   }
 

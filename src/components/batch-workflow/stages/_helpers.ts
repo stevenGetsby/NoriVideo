@@ -127,13 +127,30 @@ export interface S2Alignment {
   aligned: boolean
   added: boolean
 }
+function sourceBeats(id: string | undefined, beats: OriginalScriptBeat[]) {
+  if (!id?.trim()) return []
+  const result = new Set<OriginalScriptBeat>()
+  for (const token of id.trim().split(/[,，、]/)) {
+    const range = /^(\d+)\s*(?:[-–—~至]\s*(\d+))?$/.exec(token.trim())
+    if (!range) return []
+    const start = Number(range[1]), end = Number(range[2] || range[1])
+    if (!Number.isSafeInteger(end) || start < 1 || end < start || end - start >= beats.length) return []
+    for (let i = start; i <= end; i++) {
+      const beat = beats.find(b => b.beatIndex === i)
+      if (!beat) return []
+      result.add(beat)
+    }
+  }
+  return [...result]
+}
 export function alignSceneToBeat(
   scene: RewrittenScriptScene,
   originalBeats: OriginalScriptBeat[],
 ): S2Alignment {
   const id = scene.sourceBeatId?.trim()
   if (!id) return { origBeat: null, aligned: false, added: false }
-  const found = originalBeats.find((b) => String(b.beatIndex) === id)
+  const matches = sourceBeats(id, originalBeats)
+  const found = matches.length <= 1 ? matches[0] : { ...matches[0], dialogue: matches.map(b => b.dialogue).filter(Boolean).join('\n') }
   if (found) return { origBeat: found, aligned: true, added: false }
   return { origBeat: null, aligned: false, added: false }
 }
@@ -142,15 +159,10 @@ export function diffS2Scenes(
   scenes: RewrittenScriptScene[],
   originalBeats: OriginalScriptBeat[],
 ): { added: number; removed: number; unaligned: number; aligned: number } {
-  const sourceIds = new Set(scenes.map((scene) => scene.sourceBeatId?.trim()).filter(Boolean))
-  const originalIds = new Set(originalBeats.map((beat) => String(beat.beatIndex)))
+  const sourceIds = new Set(scenes.flatMap(scene => sourceBeats(scene.sourceBeatId, originalBeats)))
   return {
     ...countS2Diffs(scenes, originalBeats),
-    added: scenes.filter((scene) => {
-      const id = scene.sourceBeatId?.trim()
-      return Boolean(id && !originalIds.has(id!))
-    }).length,
-    removed: originalBeats.filter((beat) => !sourceIds.has(String(beat.beatIndex))).length,
+    removed: originalBeats.filter(beat => !sourceIds.has(beat)).length,
   }
 }
 

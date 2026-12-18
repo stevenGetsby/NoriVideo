@@ -18,6 +18,7 @@ import {
   tryEncryptPhone,
   tryNormalizeChinesePhone,
 } from '@/lib/auth/personal-signup'
+import { businessTotals } from '@/lib/billing/business-totals'
 import { roundMoney, toMoneyNumber } from '@/lib/billing/money'
 import {
   isInternalBalanceTransactionRecord,
@@ -1655,6 +1656,7 @@ export async function listAdminInviteIssuers(
             AND: [
               {
                 OR: [
+                  { id: { equals: q } },
                   { name: { contains: q } },
                   ...buildAdminPhoneSearchClauses(q),
                 ],
@@ -1729,6 +1731,7 @@ export async function listAdminInviteIssuers(
     }
   >()
   const legacyCountByIssuer = new Map<string, number>()
+  const usedLegacy = new Map<string, number>()
   const nowMs = Date.now()
   for (const code of codes) {
     if (!code.issuerUserId) continue
@@ -1745,6 +1748,7 @@ export async function listAdminInviteIssuers(
         bonusPoints: code.bonusPoints ?? 0,
       })
     } else {
+      if (!code.fixedOwnerUserId && code.redeemedByUserId) usedLegacy.set(code.issuerUserId, (usedLegacy.get(code.issuerUserId) || 0) + 1)
       legacyCountByIssuer.set(code.issuerUserId, (legacyCountByIssuer.get(code.issuerUserId) || 0) + 1)
     }
   }
@@ -1828,6 +1832,7 @@ export async function listAdminInviteIssuers(
       bonusPoints: issuer.inviteIssuerBonusPoints ?? 0,
       grantedAt: issuer.inviteIssuerGrantedAt ? issuer.inviteIssuerGrantedAt.toISOString() : null,
       fixedCode,
+      quotaUsed: (usedLegacy.get(issuer.id) || 0) + (fixedCode?.usedCount || 0),
       issuedCount: Math.max(agg.redeemed, legacyTotal),
       redeemedCount: agg.redeemed,
       ownRemainingPoints: own?.remainingPoints ?? 0,
@@ -1994,6 +1999,7 @@ export async function listAdminUserConsumptionLedger(params?: {
     prisma.balanceTransaction.findMany({
       where: { userId: { in: userIds }, type: 'consume' },
       select: {
+        freezeId: true,
         userId: true,
         amount: true,
         taskType: true,
@@ -2082,6 +2088,7 @@ export async function listAdminUserConsumptionLedger(params?: {
 
   const startMs = range.startAt ? range.startAt.getTime() : null
   const endMs = range.endAt ? range.endAt.getTime() : null
+  const periodCharges: Parameters<typeof businessTotals>[0] = []
   const consumeByUser = new Map<
     string,
     { totalCny: number; periodCny: number; txCount: number; lastConsumedAt: Date | null }
@@ -2096,6 +2103,7 @@ export async function listAdminUserConsumptionLedger(params?: {
     const ts = row.createdAt.getTime()
     if ((startMs === null || ts >= startMs) && (endMs === null || ts <= endMs)) {
       acc.periodCny += absCny
+      periodCharges.push({row,amount:absCny})
     }
     if (!acc.lastConsumedAt || ts > acc.lastConsumedAt.getTime()) {
       acc.lastConsumedAt = row.createdAt
@@ -2183,6 +2191,7 @@ export async function listAdminUserConsumptionLedger(params?: {
     if (!q) return true
     const phoneHash = phoneHashByUserId.get(row.userId)
     if (qPhoneHash && phoneHash && phoneHash === qPhoneHash) return true
+    if (row.userId.toLowerCase() === qLower || row.invitedByUserId?.toLowerCase() === qLower) return true
     if (row.name.toLowerCase().includes(qLower)) return true
     if (row.phoneMasked && row.phoneMasked.toLowerCase().includes(qLower)) return true
     if (row.accessInviteCode && row.accessInviteCode.toUpperCase().includes(qUpper)) return true
@@ -2433,6 +2442,7 @@ export async function listAdminUserConsumptionLedger(params?: {
       totalPaidCny: roundMoney(filteredPaidRaw, 2),
     },
     reconciliation: {
+      business: await businessTotals(periodCharges),
       all: {
         totalUsers: users.length,
         activeUsers: allActiveCount,
@@ -2494,6 +2504,7 @@ export async function listAdminUserConsumptionLedger(params?: {
 export { paginateItems as paginateAdminLedgerItems }
 
 export async function upsertAdminInviteIssuer(input: {
+  byId?: boolean
   identifier: string
   enabled: boolean
   quota?: number | null
@@ -2524,14 +2535,14 @@ export async function upsertAdminInviteIssuer(input: {
     }
   }
 
-  const normalizedPhone = tryNormalizeChinesePhone(cleanIdentifier)
+  const normalizedPhone = input.byId ? null : tryNormalizeChinesePhone(cleanIdentifier)
   const targetUser = normalizedPhone
     ? await prisma.user.findUnique({
         where: { phoneHash: hashPhone(normalizedPhone) },
         select: { id: true, name: true, role: true, accountLayer: true, phoneMasked: true, phoneEncrypted: true, status: true, inviteIssuerEnabled: true, inviteIssuerQuota: true, inviteIssuerBonusPoints: true, inviteIssuerGrantedAt: true },
       })
     : await prisma.user.findFirst({
-        where: { OR: [{ id: cleanIdentifier }, { name: cleanIdentifier }] },
+        where: input.byId ? { id: cleanIdentifier } : { OR: [{ id: cleanIdentifier }, { name: cleanIdentifier }] },
         select: { id: true, name: true, role: true, accountLayer: true, phoneMasked: true, phoneEncrypted: true, status: true, inviteIssuerEnabled: true, inviteIssuerQuota: true, inviteIssuerBonusPoints: true, inviteIssuerGrantedAt: true },
       })
 
