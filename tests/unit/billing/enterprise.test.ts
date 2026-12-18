@@ -127,7 +127,13 @@ describe('enterprise pricing', () => {
       provider: 'sample',
       modelId: 'seedance',
       apiType: 'video' as const,
-      pricing: { mode: 'flat' as const, unit: 'token' as const, flatAmount: 10 },
+      pricing: {
+        mode: 'capability' as const,
+        tiers: [
+          { when: { containsVideoInput: false }, amount: 10 },
+          { when: { containsVideoInput: true }, amount: 8 },
+        ],
+      },
     }
     expect(rateKey(model, tokenVideo, { resolution: '720p', containsVideoInput: true })).not.toBe(
       rateKey(model, tokenVideo, { resolution: '720p', containsVideoInput: false }),

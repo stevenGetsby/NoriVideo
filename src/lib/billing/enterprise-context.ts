@@ -15,7 +15,7 @@ export function rateKey(
       k === 'resolution' ? String(v).toLowerCase() === String(selection[k]).toLowerCase() : v === selection[k],
     ),
   )
-  const tokenVideo = entry.apiType === 'video' && entry.pricing.unit === 'token'
+  const tokenVideo = entry.apiType === 'video' && Boolean(entry.pricing.tiers?.some((t) => 'containsVideoInput' in t.when))
   const tierFields: Record<string, CapabilityValue> = tier?.when ? { ...tier.when } : {}
   if (entry.apiType === 'video' && typeof tierFields.resolution === 'string') {
     tierFields.resolution = tierFields.resolution.toLowerCase()
