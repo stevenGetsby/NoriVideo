@@ -1,7 +1,7 @@
 'use client'
 import { useMemo, useState } from 'react'
 import { activeRewrite } from '@/lib/batch-workflow/stage-integrity'
-import { boardSource, fitTime, modeFor, modes } from '@/lib/batch-workflow/board-source'
+import { boardSource, fitTime, groupedConflict, modeFor, modes } from '@/lib/batch-workflow/board-source'
 import type { BatchItemDTO, StoryboardMode } from '@/lib/batch-workflow/types'
 
 export function BoardModeControl({
@@ -10,6 +10,8 @@ export function BoardModeControl({
   options,
   min,
   max,
+  modelMax,
+  setCap,
   disabled,
   save,
   reviewed,
@@ -21,6 +23,8 @@ export function BoardModeControl({
   options?: number[]
   min: number
   max: number
+  modelMax?: number
+  setCap?: (cap: number) => Promise<void>
   disabled: boolean
   save?: (mode: StoryboardMode) => Promise<void>
   reviewed: boolean
@@ -39,11 +43,21 @@ export function BoardModeControl({
   const allowed = options?.length
     ? options.filter((x) => x >= min && x <= max)
     : Array.from({ length: Math.max(0, Math.floor(max) - Math.ceil(min) + 1) }, (_, i) => i + Math.ceil(min))
+  const groups = !rewrite && src?.beats?.some((b) => b.cuts?.length) ? src.beats : []
+  const conflict = !rewrite && groupedConflict(src, Math.max(0, ...allowed))
+  const required = Math.ceil(Math.max(0, ...lengths))
+  const proposal = options?.length
+    ? options.filter((x) => x >= required && x <= (modelMax ?? max)).sort((a, b) => a - b)[0]
+    : required <= (modelMax ?? max)
+      ? required
+      : undefined
   const tooLong = lengths.findIndex((d) => d > max)
   const changes: string[] = []
   const total = lengths.reduce((n, d, i) => {
     if (!Number.isFinite(d) || d <= 0 || !allowed.length) return n
-    const picked = fitTime(d, allowed)
+    const valid = groups.length ? allowed.filter((x) => x >= d) : allowed
+    if (!valid.length) return n
+    const picked = fitTime(d, valid)
     if (picked !== d) changes.push(`第 ${i + 1} 镜 ${d} → ${picked} 秒`)
     return n + picked
   }, 0)
@@ -85,7 +99,56 @@ export function BoardModeControl({
             : '保留剧情与对白，允许重组、拆分和合并镜头。'}
         {timed ? ` 原稿 ${lengths.length} 镜 · ${src?.estimatedDurationSec} 秒。` : ''}
       </p>
-      {current === 'strict' && (tooLong >= 0 || !allowed.length) ? (
+      {groups.length > 0 && (
+        <details className="wf-group-preview">
+          <summary>
+            免费预览 · {groups.length} 个镜组 · {groups.reduce((n, b) => n + (b.cuts?.length || 0), 0)} 个小镜头 ·{' '}
+            {src?.estimatedDurationSec} 秒
+          </summary>
+          <p>以下为原稿，时间码按全片计算。跨镜续音只播放一次。</p>
+          {groups.map((b) => (
+            <details key={b.beatIndex}>
+              <summary>
+                {b.sceneHeading} · {Number(b.endSec) - Number(b.startSec)} 秒 · {b.cuts?.length} 镜
+              </summary>
+              {b.cuts?.map((c) => (
+                <p key={c.id}>
+                  <strong>
+                    {c.id}　{c.start}–{c.end} 秒　{c.carry ? '承接上镜原声' : c.line || '无台词'}
+                  </strong>
+                  <br />
+                  {c.action}
+                </p>
+              ))}
+            </details>
+          ))}
+        </details>
+      )}
+      {conflict ? (
+        <div className="wf-board-warning">
+          <p>{conflict}</p>
+          {groups.length > 0 && proposal && setCap && (
+            <button
+              className="wf-btn wf-btn-subtle wf-btn-xs"
+              type="button"
+              disabled={disabled || pending}
+              onClick={async () => {
+                setPending(true)
+                setError(false)
+                try {
+                  await setCap(proposal)
+                } catch {
+                  setError(true)
+                } finally {
+                  setPending(false)
+                }
+              }}
+            >
+              将单镜上限设为 {proposal} 秒（仅保存设置）
+            </button>
+          )}
+        </div>
+      ) : current === 'strict' && (tooLong >= 0 || !allowed.length) ? (
         <p className="wf-board-warning">
           {tooLong >= 0 ? `第 ${tooLong + 1} 条超过 ${max} 秒上限` : '没有可用时长'}
           ，请调整单镜上限、模型或改用导演优化。
@@ -100,7 +163,7 @@ export function BoardModeControl({
           </p>
         )
       )}
-      {error && <p role="alert">模式未保存，请重试。</p>}
+      {error && <p role="alert">设置未保存，请重试。</p>}
       {hasDraft && (
         <p>
           当前稿 · {lengths.length ? '已载入 ' + lengths.length + ' 条来源' : '缺少来源，未核对覆盖'} ·{' '}

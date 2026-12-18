@@ -475,7 +475,8 @@ export function auditStage(
 ) {
   const upstream = item.stageOutputs
   const { selected } = resolveReuse(item,session.audit.reuse)
-  const project = { scenes: stage==='storyboard' ? boardScenes(item) : upstream.script_rewrite?.scenes, items: selected }
+  const project = { scenes: stage==='storyboard' ? boardScenes(item) : upstream.script_rewrite?.scenes, items: selected,
+    maxShotDuration: stage==='storyboard' ? (output as import('./types').StoryboardArtifact).allowedDurationRange?.max : undefined }
   if (stage === 'storyboard') {
     const warning = stageConflict(item,stage)
     if (warning) session.audit.issues.push(warning)
