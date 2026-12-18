@@ -5,6 +5,7 @@ import { resolveReuse, shotWarnings, stageConflict, type AssetReuse } from './st
 import { calls, digest, inspect } from '../skill-agent/runtime.mjs'
 import { convert } from '../skill-agent/artifacts.mjs'
 import { inspectRequiredReferences } from './stage-engine'
+import { repairCandidates } from './board-repair'
 import { artifactBody, parseArtifact } from './skill-artifact'
 import type { WorkflowSkillDTO, BatchItemDTO, WorkflowStage } from './types'
 
@@ -158,7 +159,8 @@ export function preparePackageSession(
     options.instruction.length > 4000
   )
     throw Error('安装包执行参数无效')
-  if (options.assembleOnly!==undefined && (options.assembleOnly!==true || stage!=='storyboard' || !options.resume || !previous?.segmentPlanKey || !previous.segmentCount || previous.segments?.length!==previous.segmentCount || options.limit!==previous.requests)) throw new PackageResumeError('免费合并需要同一份完整分段记录。')
+  const repairs = options.assembleOnly && stage==='storyboard' ? repairCandidates(previous) : undefined
+  if (options.assembleOnly!==undefined && (options.assembleOnly!==true || stage!=='storyboard' || !options.resume || !previous?.segmentPlanKey || !previous.segmentCount || (!repairs && previous.segments?.length!==previous.segmentCount) || options.limit!==previous.requests)) throw new PackageResumeError('免费合并需要同一份完整分段记录。')
   if (options.resume !== undefined && (options.resume !== true || options.replyTo || !previous || previous.question)) throw Error('没有可续跑的失败记录。')
   const files = pkg.files
   const stagedReview = options.replyTo ? !!previous?.stagedReview : options.stagedReview === true
@@ -215,9 +217,11 @@ export function preparePackageSession(
   if (options.resume && previous) {
     const completeBoard = stage === 'storyboard' && !!previous.contextKey && !!previous.segmentCount &&
       previous.segments?.length === previous.segmentCount && new Set(previous.segments.map(s=>s.index)).size === previous.segmentCount
+    for (const turn of repairs || []) cache.set(turn.inputHash,turn)
+    if (repairs) audit.events.push(`免费重解析 ${repairs.length} 段原始返回，禁止新增请求。`)
     if (previous.hash !== audit.hash || previous.skillId !== skill.id || previous.version !== skill.version ||
         options.instruction !== previous.instruction || !!previous.stagedReview !== stagedReview ||
-        (options.limit <= previous.requests && !(completeBoard && options.limit===previous.requests)) || !previous.turns.length || required.some(p => !preloaded.includes(p)) ||
+        (options.limit <= previous.requests && !((completeBoard || repairs) && options.limit===previous.requests)) || !previous.turns.length || required.some(p => !preloaded.includes(p)) ||
         digest(preloaded) !== digest([...new Set(['SKILL.md', ...options.paths])])) {
       throw new PackageResumeError('安装包、审核模式或输入资料变化，或剩余预算不足，无法续跑。')
     }
