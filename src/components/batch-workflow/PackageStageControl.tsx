@@ -1,4 +1,5 @@
 'use client'
+import { suggestReferences } from '@/lib/batch-workflow/reference-plan'
 import { repairPlan } from '@/lib/batch-workflow/board-repair'
 import { boardKey, currentBoardWarnings } from '@/lib/batch-workflow/board-direction'
 import { discoverSteps } from '@/lib/batch-workflow/skill-steps'
@@ -73,6 +74,13 @@ export function PackageStageControl({
     const script=skill.stage==='storyboard' && open ? activeRewrite(item) : undefined
     return script?.scenes?.length ? currentWarnings(item,script).scenes : []
   },[open,skill.stage,item])
+  const suggestions = useMemo(() => {
+    if (!open || !files) return []
+    const rewrite = skill.stage !== 'script_rewrite' && activeRewrite(item)
+    const source = rewrite && Array.isArray(rewrite.scenes) && rewrite.scenes.length ? rewrite.scenes.map(s=>[s.beat,s.visualAction,s.dialogue].join(' ')).join('\n') :
+      item.stageOutputs.script_analysis?.fullScriptText || item.inputPayload?.pastedScript || ''
+    return suggestReferences(instructions,files,required,source)
+  },[open,files,instructions,required,skill.stage,item])
   if (!pkg || stageEngine(skill,skill.stage,skill.executionSource,manual) !== 'package_agent') return null
   const existing = item.stageOutputs.packageReports?.[skill.stage]
   const report = existing?.skillId === skill.id && existing.version === skill.version ? existing : null
@@ -248,7 +256,13 @@ export function PackageStageControl({
                       {report.guide ? <details>
                         <summary>资料记录 · 预载 {report.preloaded.length} 份 · 按需送达 {new Set(report.guide.deliveries.flatMap(row=>row.paths)).size} 份</summary>
                         <p>仅记录已加入模型请求并收到返回的文件，不代表模型采纳了其中的规则。</p>
-                        <p>预载文件 · {report.preloaded.join('、')}</p>
+                        {report.guide.responses && <>
+                          <p>累计收到模型返回 {report.guide.responses.length} 次，覆盖 {new Set(report.guide.responses).size} 个执行环节。缓存复用不重复计数，收到返回不代表已采纳资料。</p>
+                          <p className="break-all">自动预载 · {report.guide.required?.join('、') || '仅主文件'}</p>
+                          {!!report.guide.missing?.length && <p className="break-all">声明缺失 · {report.guide.missing.join('、')}</p>}
+                          <p className="break-all">返回记录 · {report.guide.responses.join('、') || '暂无'}</p>
+                        </>}
+                        <p className="break-all">预载文件 · {report.preloaded.join('、')}</p>
                         {report.guide.deliveries.map((row,i)=><p key={i}>{row.action} · {row.paths.join('、')}</p>)}
                         {report.guide.linked.filter(path=>!report.guide?.deliveries.some(row=>row.paths.includes(path))).map(path=><p key={path}>主文件引用，未见全文送达记录 · {path}</p>)}
                         {!!report.guide.steps.length && <p>主文件流程线索（仅供核对） · {report.guide.steps.join(' / ')}</p>}
@@ -300,6 +314,14 @@ export function PackageStageControl({
                     )}
                   </div>
                 ) : (
+                  <div>
+                    {suggestions.length > 0 && <div className="wf-engine-summary">
+                      <strong>按稿件推荐资料</strong>
+                      <p>按主文件用途与稿件中的相同词语推荐，最多 4 份。勾选后随每次请求预载，会增加输入费用。未勾选的资料仍可按需读取。</p>
+                      {suggestions.map(({path,hits,chars})=><label key={path} className="block break-all py-1">
+                        <input type="checkbox" className="wf-agent-check" checked={validSelectedPaths.includes(path)} onChange={e=>setPaths(e.target.checked?[...validSelectedPaths,path]:validSelectedPaths.filter(p=>p!==path))}/> {path} · {chars.toLocaleString('zh-CN')} 字符 · 匹配「{hits.join('、')}」
+                      </label>)}
+                    </div>}
                   <details>
                     <summary>随主指令预载 {validSelectedPaths.length} 份资料</summary>
                     <p>新任务按安装包决定创作方法。模型可按需批量读取包内文件，续答计入请求上限。正文支持阶段 JSON、同字段数组或单张 Markdown 表格。</p>
@@ -336,6 +358,7 @@ export function PackageStageControl({
                         )
                       })}
                   </details>
+                  </div>
                 )}
                 {!question && <p role={preloadSize > 200000 ? 'alert' : undefined}>
                   每次请求预载约 {preloadSize.toLocaleString('zh-CN')} 字符，{preloadSize > 200000 ? '超过 20 万上限，请减少选读资料。' : '资料越多，输入费用越高。'}

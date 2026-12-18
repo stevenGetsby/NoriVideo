@@ -22,7 +22,7 @@ export function quotations(text) {
       words &&
       entries.at(-1)?.kind === 'speech' &&
       entries.at(-1)?.words === words &&
-      /^的?尾音(?:只作|在|延续|收束|淡出|继续)/.test(after) &&
+      /^(?:的)?(?:尾音|余音|尾声|尾韵)(?=只作|在|延续|收束|淡出|继续|与|和|，|。)/.test(after) &&
       /不重复|不起新句|不重新起句/.test(text.slice(m.index + m[0].length, m.index + m[0].length + 45))
     )
       kind = 'reaction'
@@ -33,7 +33,9 @@ export function quotations(text) {
       /(?:标识|光标|牌面|投影|图牌|警示文字|画内文字|屏幕|显示屏|屏显|投射|浮现|hologram|display)(?:[^，。；！？\n“”]{0,12})$/i.test(
         before,
       ) ||
-      /^(?:数字光标|数字光牌|光牌|全息标识|（画内投影)/.test(after)
+      /^(?:数字光标|数字光牌|光牌|全息标识|（画内投影)/.test(after) ||
+      (/(?:数字|数值|字样|文字|图案|符号)$/.test(before) && /^(?:是|为|属于)(?:[^，。；！？“”]{0,8})(?:投影|全息|光标|屏显)/.test(after)) ||
+      /(?:光标|投影|屏幕|显示屏|时间轴|电子牌)[^。；！？\n“”]{0,22}(?:定格在|停在|显示为|停留在|切换到)[:：]?$/.test(before)
     )
       kind = 'display'
     else if (/(?:招牌|包装|吊牌|路牌|铭牌|标签|sign|label)(?:上|写着|印有|上的字样| reads)?\s*[:：]?$/i.test(before))
