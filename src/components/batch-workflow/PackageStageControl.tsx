@@ -238,6 +238,7 @@ export function PackageStageControl({
                     {report.requests > 0 && <div className="wf-engine-summary">
                       <strong>执行步骤</strong>
                       {[...new Set(report.turns.map(turn => turn.action))].map(action => <p key={action}>{action} · {report.turns.filter(turn => turn.action === action).length} 次返回</p>)}
+                      <p>预载 {report.preloaded.length} 份文件 · 工具读取 {report.events.filter(e=>e.includes(' · read_skill_file ')).length} 次。预载仅表示已提供给模型。</p>
                       {report.events.map((event, index) => <p key={index}>{event}</p>)}
                       {report.gates?.length ? <>
                         <p>同一模型分次审核，摘录已与相应输入文本核对。结论仍需人工判断。</p>

@@ -1,5 +1,6 @@
 import { boardWarnings, type Direction } from './board-direction'
 import { discoverSteps, type StepResult } from './skill-steps'
+import { boardFindings, boardScenes } from './board-source'
 import { resolveReuse, shotWarnings, stageConflict, type AssetReuse } from './stage-integrity'
 import { calls, digest, inspect } from '../skill-agent/runtime.mjs'
 import { convert } from '../skill-agent/artifacts.mjs'
@@ -474,12 +475,13 @@ export function auditStage(
 ) {
   const upstream = item.stageOutputs
   const { selected } = resolveReuse(item,session.audit.reuse)
-  const project = { scenes: upstream.script_rewrite?.scenes, items: selected }
+  const project = { scenes: stage==='storyboard' ? boardScenes(item) : upstream.script_rewrite?.scenes, items: selected }
   if (stage === 'storyboard') {
     const warning = stageConflict(item,stage)
     if (warning) session.audit.issues.push(warning)
     const shots=(output as import('./types').StoryboardArtifact).shots || []
-    session.audit.issues.push(...shotWarnings(item,shots,session.audit.reuse),...boardWarnings(shots))
+    session.audit.issues.push(...boardFindings(item,shots),...shotWarnings(item,shots,session.audit.reuse),...boardWarnings(shots))
+    if(project.scenes?.length) session.audit.events.push(`核对来源 · ${project.scenes.length} 条剧本 · 覆盖与对白`)
   }
   const result = convert(stage, output, project)
   session.audit.events.push(`阶段成果 · ${stage} 结构检查完成，${result.issues.length} 项提示`)

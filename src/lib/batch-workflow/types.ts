@@ -487,7 +487,9 @@ export interface AssetExtractionStageParams {
   customInstruction?: string
 }
 
+export type StoryboardMode = 'strict' | 'director' | 'free'
 export interface StoryboardStageParams {
+  boardMode?: StoryboardMode
   skillSource?: SkillSourceMode
   targetShotCount?: number
   pacingStyle?: string
@@ -777,6 +779,8 @@ export interface ScriptDialogueLine {
 }
 
 export interface OriginalScriptBeat {
+  explicitTiming?: boolean
+  directions?: Record<string, string>
   beatIndex: number
   startSec?: number | null
   endSec?: number | null
@@ -1970,6 +1974,7 @@ export function normalizeScriptDialogueSpan(value: unknown): ScriptDialogueSpan 
 }
 
 const NON_CHARACTER_SPEAKERS = new Set([
+  '台词', '对白', '对话',
   '旁白', '解说', '口播', '画外音', '内心独白', '内心OS', '心声', '独白', '众人', '群杂', '大家', '围观群众', 'OS', 'VO',
 ])
 
@@ -2692,10 +2697,10 @@ export function parseSegmentedRewrittenScript(
 }
 
 function formatPastedScriptTimecode(sec: number): string {
-  const safe = Math.max(0, Math.round(sec))
+  const safe = Math.max(0, Math.round(sec * 1000)) / 1000
   const hours = Math.floor(safe / 3600)
   const mins = Math.floor((safe % 3600) / 60)
-  const secs = safe % 60
+  const secs = String(Math.floor(safe) % 60).padStart(2, '0') + (safe % 1 ? String(safe).slice(String(safe).indexOf('.')) : '')
   if (hours > 0) {
     return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
   }
@@ -2703,7 +2708,7 @@ function formatPastedScriptTimecode(sec: number): string {
 }
 
 function parseExplicitTimecodeRange(text: string): { startSec: number; endSec: number } | null {
-  const match = text.match(/(\d{1,2}:\d{2}(?::\d{2})?)(?:[.,]\d{1,3})?\s*(?:-->|[-–—~至])\s*(\d{1,2}:\d{2}(?::\d{2})?)/)
+  const match = text.replace(/(\d),(?=\d)/g, '$1.').match(/(\d{1,2}:\d{2}(?::\d{2})?(?:\.\d{1,3})?)\s*(?:-->|[-–—~至])\s*(\d{1,2}:\d{2}(?::\d{2})?(?:\.\d{1,3})?)/)
   if (!match) return null
   const startSec = parseTimecodeTokenToSec(match[1])
   const endSec = parseTimecodeTokenToSec(match[2])
@@ -2795,15 +2800,15 @@ export function buildOriginalScriptFromPastedText(params: {
 
   const headingPattern = /^(?:场次|场景|场\s*\d+|幕\s*\d+|镜\s*\d+|第\s*[0-9一二三四五六七八九十百]+\s*[场幕镜集段拍]|Scene|Shot|S\d+|【|\[|#)/i
   const explicitSceneHeadingPattern =
-    /^(?:#{1,6}\s*\*{0,2}\s*|【\s*|\[)?(?:(?:场次|场景|场|幕|镜)\s*[0-9一二三四五六七八九十百]+|第\s*[0-9一二三四五六七八九十百]+\s*[场幕镜段拍]|(?:Scene|Shot)\s*\d+|S\d+(?=[\s:：·•\]】]|$))(?:[\s:：·•\-—.\[\]()（）【】\*\uff5c|]|$)/i
+    /^(?:#{1,6}\s*\*{0,2}\s*|【\s*|\[)?(?:(?:场次|场景|场|幕|镜头|分镜|镜)\s*[0-9一二三四五六七八九十百]+|第\s*[0-9一二三四五六七八九十百]+\s*[场幕镜段拍]|(?:Scene|Shot)\s*\d+|S\d+(?=[\s:：·•\]】]|$))(?:[\s:：·•\-—.\[\]()（）【】\*\uff5c|]|$)/i
   const actionMarkerPattern = /^(?:【(?:场景与动作|场景动作|画面与动作|画面|动作|镜头|演出|场景描述|旁白画面)】|\[(?:场景与动作|画面|动作|镜头)\]|(?:画面|动作|场景与动作|镜头)\s*[:：])\s*(.*)$/
-  const metadataLabelPattern = /^(?:画面|动作|场景|场次|场\d+|镜\d+|地点|音效|配乐|声音|音效\/配乐|字幕|镜头|时间|时间码|花字|亮点|钩子|备注|情绪|景别|运镜)$/
+  const metadataLabelPattern = /^(?:画面描述|微表情|表情|台词情绪|语气|节奏|衔接|转场|与下一镜头衔接|与下一镜衔接|镜头运动|画面|动作|场景|场次|场\d+|镜\d+|地点|音效|配乐|声音|音效\/配乐|字幕|镜头|时间|时间码|花字|亮点|钩子|备注|情绪|景别|运镜)$/
   const taggedOrSpeakerLinePattern = /^(?:(?:\[[^\]]{1,24}\]|【[^】]{1,24}】|\([^)]{1,24}\)|（[^）]{1,24}）)\s*)*([^\s:：，。！？、()（）[\]【】「」"“]{1,16})(?:\s*(?:\([^)]{1,32}\)|（[^）]{1,32}）))?\s*[:：]\s*(.+)$/
   const preambleHeaderPattern =
     /^(?:#{1,6}\s*\*{0,2}\s*|【\s*|\[)?(?:人物|角色|主角|配角|演员|卡司|道具|物品|产品|商品|故事|剧情|背景|梗概|简介|大纲|提要|卖点|亮点|风格|说明|备注|前言|导语|目录|总览|设定|片名|剧名|标题|创作|基础信息|剧本信息)/i
   const preambleMetaKeyPattern =
     /^(?:\*{0,2}(?:片名|剧名|标题|题材|类型|风格|画风|时长|集数|字数|人物|角色|主角|配角|演员|道具|产品|商品|卖点|核心卖点|背景|故事背景|梗概|剧情梗概|简介|故事简介|大纲|提要|亮点|核心冲突|主题|受众|平台|备注|说明)\*{0,2})\s*[:：]/i
-  const dividerOnlyPattern = /^[-*_=\s]+$/
+  const dividerOnlyPattern = /^[-*_=─━═—·\s]+$/
   const quotedDialogueLinePattern =
     /^[^\s:：，。！？、()（）[\]【】「」"“]{1,16}(?:\s*(?:\([^)]{1,32}\)|（[^）]{1,32}）))?\s*[:：]\s*[“"「『]/m
 
@@ -2855,10 +2860,22 @@ export function buildOriginalScriptFromPastedText(params: {
     mergedBlocks.push(cur)
   }
 
+  // Blank lines between labelled fields of the same timed shot are formatting, not new beats.
+  const shotBlocks: string[] = []
+  let timedHeading = false
+  for (const block of mergedBlocks) {
+    if (timedHeading && /^(?:景别|运镜|画面描述|微表情|台词|对白|台词情绪|节奏|转场|与下一镜头衔接)\s*[:：]/.test(block)) {
+      shotBlocks[shotBlocks.length - 1] += `\n${block}`
+      continue
+    }
+    const heading = block.split('\n', 1)[0]
+    timedHeading = explicitSceneHeadingPattern.test(heading) && !!parseExplicitTimecodeRange(heading)
+    shotBlocks.push(block)
+  }
   // Strip pure setup/preamble blocks (title, metadata, cast bios, synopsis, dividers) before the first
   // explicit scene heading so they never become junk beats or inflate estimatedDurationSec.
   let inferredBlockTitle = ''
-  let effectiveBlocks = mergedBlocks.length > 0 ? mergedBlocks : [fullScriptText]
+  let effectiveBlocks = shotBlocks.length > 0 ? shotBlocks : [fullScriptText]
   const firstSceneBlockIdx = effectiveBlocks.findIndex((block) => {
     const firstLine = block.split('\n').map((l) => l.trim()).find(Boolean) || ''
     return explicitSceneHeadingPattern.test(firstLine) && !actionMarkerPattern.test(firstLine)
@@ -2928,6 +2945,7 @@ export function buildOriginalScriptFromPastedText(params: {
       beatIndex,
       ...(sub.explicitRange
         ? {
+            explicitTiming: true,
             startSec: sub.explicitRange.startSec,
             endSec: sub.explicitRange.endSec,
             timecode: `${formatPastedScriptTimecode(sub.explicitRange.startSec)} - ${formatPastedScriptTimecode(sub.explicitRange.endSec)}`,
@@ -2956,7 +2974,22 @@ export function buildOriginalScriptFromPastedText(params: {
     const headingMeta = looksLikeHeading
       ? parseSceneHeadingMeta(firstLine)
       : { sceneHeading: `段落 ${blockIdx + 1}`, locationName: null, castNames: [] }
-    const bodyLines = looksLikeHeading ? lines.slice(1) : lines
+    const directions: Record<string,string> = {}
+    const bodyLines: string[] = []
+    for (const line of looksLikeHeading ? lines.slice(1) : lines) {
+      const field = line.match(/^(景别|运镜|镜头运动|画面描述|微表情|表情|台词情绪|语气|节奏|衔接|转场|与下一镜头衔接|与下一镜衔接|场景|音效|配乐|音效\/配乐|字幕|花字|台词|对白|对话)\s*[:：]\s*(.*)$/)
+      if (!field) { bodyLines.push(line); continue }
+      const [,label,value] = field
+      if (/^(台词|对白|对话)$/.test(label)) {
+        if (value && !/^(?:[（(【]?\s*(?:无|无台词|无对白|静默|留白|沉默)\s*[）)】]?|[-—]+)$/.test(value)) {
+          bodyLines.push(taggedOrSpeakerLinePattern.test(value) ? value : `对白：${value}`)
+        }
+        continue
+      }
+      if (label === '字幕' || label === '花字') continue
+      directions[label] = directions[label] ? `${directions[label]}\n${value}` : value
+      bodyLines.push(line)
+    }
 
     if (headingMeta.locationName && !locationMap.has(headingMeta.locationName)) {
       locationMap.set(headingMeta.locationName, `来自剧本场景「${headingMeta.sceneHeading}」`)
@@ -3058,6 +3091,9 @@ export function buildOriginalScriptFromPastedText(params: {
       })
     }
 
+    if (Object.keys(directions).length) {
+      for (let j = blockStartBeatIndex - 1; j < beats.length; j++) beats[j].directions = directions
+    }
     if (looksLikeHeading && beats.length >= blockStartBeatIndex) {
       const firstBeatOfGroup = beats[blockStartBeatIndex - 1]
       sceneGroups.push({
@@ -3101,9 +3137,12 @@ export function buildOriginalScriptFromPastedText(params: {
   const maxExplicitEnd = hasExplicitTimecodes
     ? Math.max(...beats.map((b) => (typeof b.endSec === 'number' ? b.endSec : 0)))
     : 0
-  const naturalDurationSec = Math.max(maxExplicitEnd, cursorSec)
+  const timedSpan = beats.length && beats.every(b=>b.explicitTiming && Number(b.endSec)>Number(b.startSec))
+    ? Number(beats.reduce((sum,b)=>sum+Number(b.endSec)-Number(b.startSec),0).toFixed(3)) : 0
+  const naturalDurationSec = timedSpan || Math.max(maxExplicitEnd, cursorSec)
   const inferredDuration = sanitizeTargetDurationSec(params.durationTargetSec)
-    ?? Math.max(15, Math.min(WORKFLOW_TARGET_DURATION_MAX_SEC, Math.round(naturalDurationSec)))
+    ?? (hasExplicitTimecodes ? Math.min(WORKFLOW_TARGET_DURATION_MAX_SEC, naturalDurationSec)
+      : Math.max(15, Math.min(WORKFLOW_TARGET_DURATION_MAX_SEC, Math.round(naturalDurationSec))))
 
   // Auto-generate logical chapters for multi-scene long pasted scripts (>= 300s and >= 3 scene headings)
   const chapters: OriginalScriptChapter[] | undefined =

@@ -139,7 +139,7 @@ export function StageSkillSource({ stage, source, engine, lastRun, current, skil
                 {lastRun?.startedAt && <section className="wf-engine-summary">
                   <strong>{lastRun.status === 'running' ? '本次执行' : '上次执行'} · {lastRun.executionEngine ? ENGINE_LABELS[lastRun.executionEngine] : '历史任务未记录引擎'}</strong>
                   <p>{lastRun.skillName} · {lastRun.modelKey || '模型未记录'} · {lastRun.usage?.calls ?? '未记录'} 次调用</p>
-                  <p>平台质检 · {lastRun.qcStatus === 'passed' ? '通过' : lastRun.qcStatus === 'failed' ? '未通过' : '未记录'}</p>
+                  <p>平台规则检查 · {lastRun.qcStatus === 'passed' ? '通过（不含独立复核）' : lastRun.qcStatus === 'failed' ? '未通过' : '未记录'}</p>
                 </section>}
                 {manage && (
                   <label>

@@ -31,6 +31,8 @@ import {
 import { apiFetch } from '@/lib/api-fetch'
 import { readApiErrorMessage } from '@/lib/api/read-error-message'
 import { stageConflict } from '@/lib/batch-workflow/stage-integrity'
+import { boardFindings } from '@/lib/batch-workflow/board-source'
+import { boardWarnings, dialogueWarnings } from '@/lib/batch-workflow/board-direction'
 import { stage3Reminder } from '@/lib/batch-workflow/rewrite-revision'
 import { confirmAction, promptText } from '@/lib/ui/feedback'
 import { toCanvasDisplayImageUrl, toVideoPosterUrl } from '@/lib/media/image-url'
@@ -2204,6 +2206,17 @@ export function BatchWorkflowClient({
     options?: boolean | { silent?: boolean; clearStale?: boolean; syncFromStoryboard?: boolean; skipScriptRewrite?: boolean; skipStaleConflictPrompt?: boolean },
   ): Promise<boolean> => {
     if (!activeRun || !activeItem) throw new Error('当前没有可保存的工作流条目。')
+    if (stage === 'storyboard' && action === 'approve') {
+      const shots = ((editedOutput as StoryboardArtifact | null) || activeItem.stageOutputs.storyboard)?.shots
+      if (shots?.length) {
+        const warnings = [...boardFindings(activeItem,shots), ...dialogueWarnings(shots,activeItem), ...boardWarnings(shots)]
+        if (warnings.length && !await confirmAction({
+          title: '进入视频生成前核对分镜',
+          message: `自动检查有 ${warnings.length} 项提示，请核对后决定是否继续。\n${warnings.slice(0,3).join('\n')}${warnings.length>3?'\n更多提示可在分镜页展开查看。':''}`,
+          focusCancel: true, cancelLabel:'返回核对', confirmLabel:'仍然进入 S5',
+        })) return false
+      }
+    }
     if (stage === 'script_rewrite' && action === 'approve') {
       const script = (editedOutput as RewrittenScriptArtifact | null) || activeItem.stageOutputs.script_rewrite
       const warning = script && stage3Reminder(activeItem,script)
@@ -5238,7 +5251,7 @@ export function BatchWorkflowClient({
                             simpleMode={false}
                             hasBottomActionBar={Boolean(actionBarState)}
                             onSaveDraft={(edited) => handleReviewStage('storyboard', 'save_draft', edited)}
-                            onApproveAndNext={(edited) => handleReviewStage('storyboard', 'approve', edited)}
+                            onApproveAndNext={(edited) => reviewStageInternal('storyboard', 'approve', edited)}
                             onRegisterGetDraft={registerS4DraftGetter}
                             onDirtyChange={handleActiveStageDirtyChange}
                             onQuoteSnippet={canManageSkills ? handleQuoteSnippet : undefined}

@@ -1,4 +1,5 @@
 import type { BatchItemDTO, StoryboardArtifact } from './types'
+import { boardScenes } from './board-source'
 import { activeRewrite, assetIdentities, identity, scriptIdentity } from './stage-integrity'
 import { safeRewriteChange } from './product-protection'
 import { revisionProducts } from './revision-fields'
@@ -70,7 +71,7 @@ export function dialogueWarnings(shots:Shots, item:BatchItemDTO) {
     }
     return value
   }
-  const sources=activeRewrite(item)?.scenes || []
+  const sources=boardScenes(item) || []
   for (const scene of sources) {
     const relevant=shots.filter(s=>s.sceneIndex===scene.sceneIndex)
     if (!relevant.length || relevant.some(s=>s.sceneEndIndex && s.sceneEndIndex!==s.sceneIndex)) continue
@@ -78,7 +79,11 @@ export function dialogueWarnings(shots:Shots, item:BatchItemDTO) {
     if (!expected) continue
     const actual=relevant.map(s=>lines(s.videoPrompt || ''))
     const joined=actual.join('')
-    if (!joined || expected===joined) continue
+    if (expected===joined) continue
+    if (!joined) {
+      warnings.push(`第 ${relevant[0].shotIndex} 镜未找到原稿对白的对应引语，请核对口播。`)
+      continue
+    }
     let i=0,offset=0
     while(i<expected.length && joined[i]===expected[i]) i++
     while(offset<actual.length-1 && i>=actual.slice(0,offset+1).join('').length) offset++
