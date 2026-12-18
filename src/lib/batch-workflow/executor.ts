@@ -7912,7 +7912,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
       throw new ApiError('INVALID_PARAMS', { message: '安装包试用仅支持人工审核阶段。' })
     }
     try {
-      const prepared = preparePackageSession(skill, params.stage, packageRequest, params.actorId, previousPackage)
+      const prepared = preparePackageSession(skill, params.stage, packageRequest, params.actorId, previousPackage, item)
       if (prepared?.audit.reuse) resolveReuse(item,prepared.audit.reuse)
       if (prepared?.audit.steps && reviewOnly) throw Error('复核不能同时启动准备步骤。')
     }
@@ -8157,7 +8157,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
     if (packageRequest !== undefined && (run.runMode !== 'gated' || stageConfig.gateMode !== 'manual_review')) {
       throw new Error('阶段审核模式已变化，安装包任务已停止。')
     }
-    const session = preparePackageSession(skill, params.stage, packageRequest, params.actorId, previousPackage)
+    const session = preparePackageSession(skill, params.stage, packageRequest, params.actorId, previousPackage, item)
     if (session) {
       if (resume && session.audit.contextKey && session.audit.contextKey !== contextKey) throw Error('输入或配置发生变化，已停止续跑。')
       session.audit.contextKey = contextKey

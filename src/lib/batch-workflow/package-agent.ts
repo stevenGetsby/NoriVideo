@@ -122,6 +122,7 @@ export function preparePackageSession(
   request: unknown,
   actor: string,
   previous?: PackageAudit,
+  item?: BatchItemDTO,
 ) {
   if (request === undefined) return null
   const options = request as {
@@ -163,7 +164,7 @@ export function preparePackageSession(
     options.instruction.length > 4000
   )
     throw Error('安装包执行参数无效')
-  const repairs = options.assembleOnly && stage==='storyboard' ? repairCandidates(previous) : undefined
+  const repairs = options.assembleOnly && stage==='storyboard' ? repairCandidates(previous, item) : undefined
   if (options.assembleOnly!==undefined && (options.assembleOnly!==true || stage!=='storyboard' || !options.resume || !previous?.segmentPlanKey || !previous.segmentCount || (!repairs && previous.segments?.length!==previous.segmentCount) || options.limit!==previous.requests)) throw new PackageResumeError('免费合并需要同一份完整分段记录。')
   if (options.resume !== undefined && (options.resume !== true || options.replyTo || !previous || previous.question)) throw Error('没有可续跑的失败记录。')
   const files = pkg.files
