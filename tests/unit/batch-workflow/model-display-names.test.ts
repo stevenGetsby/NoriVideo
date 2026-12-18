@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+vi.mock('@/lib/billing/enterprise-store', () => ({ customerPrice: async () => null }))
 import type { PlatformServiceConfigResponse } from '@/lib/platform-services/config'
 import { DEFAULT_WORKFLOW_MODEL_CONFIG, WORKFLOW_STAGES } from '@/lib/batch-workflow/types'
 import { buildMockRequest } from '../../helpers/request'

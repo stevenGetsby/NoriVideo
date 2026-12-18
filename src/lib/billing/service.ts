@@ -1,3 +1,5 @@
+import { enterpriseRates } from './enterprise-context'
+import { customerPrice, frozenPrice } from './enterprise-store'
 import { createHash, randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { logError as _ulogError } from '@/lib/logging/core'
@@ -802,21 +804,21 @@ async function withSyncBillingCore<T>(
   }
 
   const discountRateSnapshot = await resolveActiveMembershipDiscountRate(params.userId)
-  const enrichedMetadata = withCapturedPricingSnapshot(params.model, params.metadata)
-  const effectiveParams: SyncBillingParams<T> = enrichedMetadata === params.metadata
-    ? params
-    : { ...params, metadata: enrichedMetadata }
-  const quotedCost = resolveCost({
+  const policy = await customerPrice(params.userId)
+  const enrichedMetadata = withCapturedPricingSnapshot(params.model, policy ? { ...params.metadata, __pricingSnapshot: undefined } : params.metadata)
+  const effectiveParams: SyncBillingParams<T> = { ...params, metadata: { ...enrichedMetadata, enterpriseRevision: policy?.id } }
+  const quotedCost = enterpriseRates.run(policy?.plan ?? null, () => resolveCost({
     apiType: effectiveParams.apiType,
     model: effectiveParams.model,
     quantity: effectiveParams.quantity,
     unit: effectiveParams.unit,
     metadata: effectiveParams.metadata,
-    quotedCost: effectiveParams.quotedCost,
-    maxCost: effectiveParams.maxCost,
+    quotedCost: policy ? undefined : effectiveParams.quotedCost,
+    maxCost: policy ? undefined : effectiveParams.maxCost,
     customPricing: effectiveParams.customPricing,
     discountRate: discountRateSnapshot,
-  })
+  }))
+  const measure = (result:T, usage:TextUsageEntry[]) => enterpriseRates.run(policy?.plan ?? null, () => resolveActualForSync(effectiveParams,result,usage,quotedCost,discountRateSnapshot))
 
   if (quotedCost <= 0) {
     if (mode === 'ENFORCE') {
@@ -835,7 +837,7 @@ async function withSyncBillingCore<T>(
 
   if (mode === 'SHADOW') {
     const { result, textUsage } = await executeWithUsage(effectiveParams.apiType, execute)
-    const actual = resolveActualForSync(effectiveParams, result, textUsage, quotedCost, discountRateSnapshot)
+    const actual = measure(result,textUsage)
     await recordShadowUsage(payerId, {
       projectId: effectiveParams.projectId,
       taskType: effectiveParams.action || null,
@@ -916,7 +918,7 @@ async function withSyncBillingCore<T>(
 
   try {
     const { result, textUsage } = await executeWithUsage(effectiveParams.apiType, execute)
-    const actual = resolveActualForSync(effectiveParams, result, textUsage, quotedCost, discountRateSnapshot)
+    const actual = measure(result,textUsage)
     const recordModel = resolveRecordModel(effectiveParams.model, actual.metadata)
     // BILL-062: Once upstream synchronous AI execution has succeeded, never roll back the
     // initial freeze to ¥0 when overage expansion fails on a low-balance wallet; settle at
@@ -1412,27 +1414,30 @@ export async function prepareTaskBilling(task: {
     resolveEffectiveCustomPricing(payerId, task.userId, info.model),
     resolveActiveMembershipDiscountRate(task.userId),
   ])
-  const pricingSnapshot = capturePricingSnapshot(info.model, info.metadata)
+  const policy = await customerPrice(task.userId)
+  const pricingSnapshot = capturePricingSnapshot(info.model, policy ? undefined : info.metadata)
   next.metadata = {
     ...(info.metadata || {}),
+    ...(policy ? { __pricingSnapshot: undefined } : {}),
+    enterpriseRevision: policy?.id,
     ...(pricingSnapshot ? { __pricingSnapshot: pricingSnapshot } : {}),
     discountRateSnapshot,
     payerId,
   }
   let quotedCost: number
   try {
-    quotedCost = resolveCost({
+    quotedCost = enterpriseRates.run(policy?.plan ?? null, () => resolveCost({
       apiType: info.apiType,
       model: info.model,
       quantity: info.quantity,
       unit: info.unit,
       metadata: next.metadata,
-      quotedCost: info.maxFrozenCost > 0
+      quotedCost: !policy && info.maxFrozenCost > 0
         ? applyMembershipDiscount(info.maxFrozenCost, discountRateSnapshot)
         : undefined,
       customPricing,
       discountRate: discountRateSnapshot,
-    })
+    }))
   } catch (error) {
     if (mode !== 'ENFORCE' && error instanceof BillingOperationError && error.code === 'BILLING_UNKNOWN_MODEL') {
       next.status = 'skipped'
@@ -1586,7 +1591,8 @@ export async function settleTaskBilling(task: {
 
   let actual: ResolvedActual
   try {
-    actual = resolveTaskActual(info, quotedCost, options, customPricing, discountRateSnapshot)
+    const frozen = await frozenPrice(info.metadata?.enterpriseRevision)
+    actual = enterpriseRates.run(frozen?.plan ?? null, () => resolveTaskActual(info, quotedCost, options, customPricing, discountRateSnapshot))
   } catch (error) {
     if (mode === 'SHADOW' && error instanceof BillingOperationError && error.code === 'BILLING_UNKNOWN_MODEL') {
       return {

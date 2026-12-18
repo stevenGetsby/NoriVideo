@@ -3,6 +3,7 @@ import { apiHandler } from '@/lib/api-errors'
 import { isErrorResponse, requireUserAuth } from '@/lib/api-auth'
 import { getWorkspaceActor } from '@/lib/collaboration/access'
 import type { ModelViewerContext } from '@/lib/platform-services/model-selection'
+import { withCustomerPrice } from '@/lib/billing/enterprise-store'
 import { buildVideoPricingAnnouncement } from '@/lib/platform-services/video-pricing-announcement'
 
 export const GET = apiHandler(async () => {
@@ -16,10 +17,7 @@ export const GET = apiHandler(async () => {
     workspaceOwnerId: actor.workspaceOwnerId,
   }
 
-  const announcement = buildVideoPricingAnnouncement({
-    viewer,
-    discountRate: 1.0,
-  })
+  const announcement = await withCustomerPrice(actor.workspaceOwnerId,()=>buildVideoPricingAnnouncement({viewer,discountRate:1.0}))
 
   return NextResponse.json(
     {

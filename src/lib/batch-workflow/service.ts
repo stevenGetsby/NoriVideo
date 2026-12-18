@@ -12,6 +12,8 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { ApiError } from '@/lib/api-errors'
 import { assertWorkspaceBatchSizeAllowed } from '@/lib/payments/entitlements'
+import { customerPrice } from '@/lib/billing/enterprise-store'
+import { enterpriseRates } from '@/lib/billing/enterprise-context'
 import { calcRetailImage } from '@/lib/billing/cost'
 import { clampVideoResolutionForModel } from './cost-estimate'
 import { workspaceUserWhere } from '@/lib/collaboration/access'
@@ -2746,6 +2748,7 @@ async function resolveProjectDefaultModelConfig(params: {
     workspaceOwnerId: params.workspaceOwnerId,
   }
 
+  const pricePolicy = await customerPrice(params.workspaceOwnerId)
   const pickViewerDefault = (candidate: string | null | undefined, type: 'llm' | 'image' | 'video', fallback: string): string => {
     const explicit = cleanText(candidate)
     if (explicit) {
@@ -2760,7 +2763,7 @@ async function resolveProjectDefaultModelConfig(params: {
       const priced = selectable.map((model) => {
         let unitPriceCny: number | null = null
         try {
-          const val = calcRetailImage(model.modelKey, 1)
+          const val = enterpriseRates.run(pricePolicy?.plan??null,()=>calcRetailImage(model.modelKey, 1))
           if (Number.isFinite(val) && val > 0) unitPriceCny = val
         } catch {
           unitPriceCny = null

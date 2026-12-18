@@ -24,6 +24,8 @@ import {
 } from '@/lib/model-pricing/official-video-base'
 import { bopPrices } from '@/lib/providers/bopbop/pricing-sync'
 import { readOpenLuxLiveModelPrice } from '@/lib/providers/openlux/pricing-sync'
+import { assignedPrice,enterpriseRates } from '@/lib/billing/enterprise-context'
+import { getServiceLlmConfig } from '@/lib/service-config'
 import type { RouteFixedRetailPrice } from '@/lib/service-config'
 
 export { extractPricingSnapshot, type PricingSnapshot }
@@ -350,14 +352,39 @@ function applyFixedPriceWithFloor(
  *    - Only falls back to static `nori::*` entries when no upstream route/price exists.
  * 4. Direct `provider::modelId` calls (internal debug/probes): 1.0x real upstream cost.
  */
-export function resolveBuiltinPricing(input: {
+type LookupInput = {
   apiType: PricingApiType
   model: string
   selections?: Record<string, CapabilityValue>
   pricingScope?: PricingLookupScope
   pricingSnapshot?: PricingSnapshot | null
   requireTokenPricing?: boolean
-}): PricingResolution {
+}
+
+export function enterpriseProcurement(input:LookupInput):number|null {
+  const cost=resolveBasePricing({...input,pricingScope:'upstream'})
+  if(cost.status!=='resolved'||cost.amount<=0)return null
+  if(cost.entry.provider==='bopbop'){
+    const snapshot=input.pricingSnapshot
+    const rates=snapshot?snapshot.upstreamUnitOverride?.bopRates:bopPrices(cost.entry.modelId)
+    const key=input.apiType==='image'?'image':String(input.selections?.resolution||'').toLowerCase()
+    if(!rates?.[key])return null
+  }
+  return cost.amount
+}
+
+export function resolveBuiltinPricing(input:LookupInput):PricingResolution {
+  const plan=enterpriseRates.getStore()
+  if(!plan||input.pricingScope==='upstream')return resolveBasePricing(input)
+  const key=input.pricingSnapshot?.businessModelKey||resolveTeamTargetBusinessKey(input.model)?.targetModelKey||input.model
+  const model=key.startsWith('nori::')?key:getServiceLlmConfig()?.catalogRoutes?.find(r=>r.enabled&&r.targetModelKey===key)?.key||key
+  const request=model!==key&&!input.pricingSnapshot?{...input,model}:input
+  const base=resolveBasePricing(request)
+  if(base.status!=='resolved')return base
+  const amount=assignedPrice(plan,model,base.entry,input.selections||{},base.amount,()=>enterpriseProcurement(request))
+  return {...base,amount}
+}
+function resolveBasePricing(input:LookupInput):PricingResolution {
   const scope = input.pricingScope || 'retail'
   const selections = cloneSelections(input.selections)
   const snapshot = input.pricingSnapshot || null
