@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest } from 'next/server'
+import { workflowJson } from '@/lib/batch-workflow/workflow-response'
 import { apiHandler, ApiError } from '@/lib/api-errors'
 import { isErrorResponse, requireUserAuth } from '@/lib/api-auth'
 import { setAccountActorContext } from '@/lib/account/request-context'
@@ -97,7 +98,7 @@ export const POST = apiHandler(async (
       locale,
     })
 
-    return NextResponse.json({
+    return workflowJson(authResult.session, {
       run: result.run,
       item: result.item,
       submittedCount: result.submittedCount,
@@ -151,7 +152,7 @@ export const POST = apiHandler(async (
       locale,
     })
 
-    return NextResponse.json({
+    return workflowJson(authResult.session, {
       run: result.run,
       item: result.item,
       createdAsset: result.createdAsset,
@@ -201,7 +202,7 @@ export const POST = apiHandler(async (
       ...(typeof body.expectedRevision === 'number' ? { expectedRevision: body.expectedRevision } : {}),
     })
 
-    return NextResponse.json({
+    return workflowJson(authResult.session, {
       run: result.run,
       item: result.item,
     })

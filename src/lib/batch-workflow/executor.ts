@@ -45,6 +45,7 @@ import { activeRewrite, assetIdentities, resolveReuse, scriptIdentity } from './
 import { runSteps } from './skill-steps'
 import { continuityWarnings } from './rewrite-continuity'
 import { stageEngine, requiredReferences } from './stage-engine'
+import { serverMaterials } from './server-materials'
 import { keepReviewedOutput, restoreReviewedOutput } from './package-attempt'
 import { outlineText, parseArtifact } from './skill-artifact'
 import { originalProducts, hasCommerceSignal, preservationPrompt, verifyProducts, ProductProtectionError } from './product-protection'
@@ -7864,8 +7865,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
   const manual = run.runMode === 'gated' && stageConfig.gateMode === 'manual_review'
   // Resolve once at submission. A worker must not silently upgrade a previously queued task.
   if (!isWorkerExecution && packageRequest === undefined && skill?.skillPackage &&
-    stageEngine(skill, params.stage, selectedSource, manual) === 'package_agent' &&
-    process.env.WORKFLOW_PACKAGE_AGENT_ACTOR === params.actorId) {
+    stageEngine(skill, params.stage, selectedSource, manual) === 'package_agent') {
     const paths = requiredReferences(
       skill.skillPackage.instructions || skill.skillPackage.files['SKILL.md'] || '',
       skill.skillPackage.files,
@@ -7884,6 +7884,9 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
   const previousPackage = resume
     ? item.stageOutputs.packageFailures?.[params.stage] ?? (item.stageOutputs.packageFallback?.[params.stage] && !item.stageOutputs.packageReports?.[params.stage]?.failure ? undefined : (isWorkerExecution || item.stageStates[params.stage].status === 'failed') ? item.stageOutputs.packageReports?.[params.stage] : undefined)
     : item.stageOutputs.packageReports?.[params.stage]
+  if (!isWorkerExecution && asRecord(packageRequest).serverMaterials === true) {
+    packageRequest = serverMaterials(skill, params.stage, selectedSource, manual, item, asRecord(packageRequest), previousPackage)
+  }
   if (resume && (reviewOnly || !previousPackage || selectedSource === 'system_prompt' || item.stageStates[params.stage].stale ||
       (!isWorkerExecution && !['failed','waiting_review'].includes(item.stageStates[params.stage].status)))) {
     throw new ApiError('INVALID_PARAMS',{message:'没有当前版本可续跑的安装包任务。'})
@@ -7916,7 +7919,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
   if (skill && packageRequest !== undefined) skill = { ...skill }
   if (!isWorkerExecution && packageRequest !== undefined) {
     if (run.runMode !== 'gated' || stageConfig.gateMode !== 'manual_review') {
-      throw new ApiError('INVALID_PARAMS', { message: '安装包试用仅支持人工审核阶段。' })
+      throw new ApiError('INVALID_PARAMS', { message: '安装包 Agent 仅支持人工审核阶段。' })
     }
     try {
       const prepared = preparePackageSession(skill, params.stage, packageRequest, params.actorId, previousPackage, item)

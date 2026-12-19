@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest } from 'next/server'
+import { workflowJson } from '@/lib/batch-workflow/workflow-response'
 import { apiHandler, ApiError } from '@/lib/api-errors'
 import { isErrorResponse, requireProjectAuthLight, requireUserAuth, type AuthSession } from '@/lib/api-auth'
 import { hasAccountPermissions, isManagementRole, normalizeAccountRole } from '@/lib/account/permissions'
@@ -174,7 +175,7 @@ export const GET = apiHandler(async (request: NextRequest) => {
     }
   }
 
-  return NextResponse.json({ runs })
+  return workflowJson(authResult.session, { runs })
 })
 
 export const POST = apiHandler(async (request: NextRequest) => {
@@ -260,5 +261,5 @@ export const POST = apiHandler(async (request: NextRequest) => {
     input,
   })
 
-  return NextResponse.json({ run }, { status: 201 })
+  return workflowJson(authResult.session, { run }, { status: 201 })
 })

@@ -13,6 +13,10 @@ import type { WorkflowSkillDTO, BatchItemDTO, WorkflowStage } from './types'
 
 export type PackageQuestion = { id: string; text: string; action: string; inputHash: string }
 export type PackageAudit = {
+  // Summary-only fields. Never used to authorize a replay.
+  freeAssembly?: boolean
+  preloadCount?: number
+  deliveryCount?: number
   segments?: { index:number; key:string; shots:Record<string,unknown>[]; pacingStyle:string }[]
   durationExceptions?: number[]
   sceneBudget?: boolean
@@ -141,10 +145,8 @@ export function preparePackageSession(
   }
   const pkg = skill?.skillPackage
   if (
-    process.env.WORKFLOW_PACKAGE_AGENT_ACTOR !== actor ||
-    !actor ||
+    !actor?.trim() ||
     !skill?.persistedPackage ||
-    !process.env.WORKFLOW_PACKAGE_AGENT_IDS?.split(',').includes(skill.id) ||
     !pkg ||
     skill.stage !== stage ||
     !['script_rewrite', 'asset_extraction', 'storyboard'].includes(stage) ||
@@ -153,7 +155,7 @@ export function preparePackageSession(
     options.id !== skill.id ||
     options.version !== skill.version
   )
-    throw Error('安装包版本或账号未获启用，请检查当前项目的 Skill 绑定。')
+    throw Error('安装包与当前环节或绑定版本不符，请检查 Skill 设置。')
   if (
     !Number.isInteger(options.limit) ||
     options.limit < 1 ||

@@ -17,7 +17,8 @@ function session(files: Record<string, string>) {
   expect(() =>
     preparePackageSession({ ...skill, persistedPackage: false }, 'storyboard', opts, 'tester'),
   ).toThrow()
-  expect(() => preparePackageSession(skill, 'storyboard', opts, 'other')).toThrow()
+  expect(() => preparePackageSession(skill, 'storyboard', opts, '')).toThrow()
+  expect(preparePackageSession(skill, 'storyboard', opts, 'other')?.audit.skillId).toBe(skill.id)
   return preparePackageSession(skill, 'storyboard', opts, 'tester')!
 }
 afterEach(() => vi.unstubAllEnvs())

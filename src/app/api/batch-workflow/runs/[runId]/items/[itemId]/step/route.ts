@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest } from 'next/server'
+import { workflowJson } from '@/lib/batch-workflow/workflow-response'
 import { apiHandler, ApiError } from '@/lib/api-errors'
 import { isErrorResponse, requireUserAuth, type AuthSession } from '@/lib/api-auth'
 import { hasAccountPermissions, isManagementRole, normalizeAccountRole } from '@/lib/account/permissions'
@@ -142,6 +143,13 @@ export const POST = apiHandler(async (
   if ((skillIdOverride || skillSlugOverride) && !isWorkflowAdmin(authResult.session)) {
     throw new ApiError('FORBIDDEN', { message: '仅管理员可临时覆盖单阶段 Skill 配方。' })
   }
+  const packageOptions = isPlainObject(body.stageParamsOverride) ? body.stageParamsOverride.packageAgentV2 : undefined
+  if (packageOptions !== undefined && !isWorkflowAdmin(authResult.session) &&
+      (!isPlainObject(packageOptions) || packageOptions.serverMaterials !== true ||
+       Object.keys(packageOptions).some(key => !['serverMaterials','id','version','smart','instruction','limit','resume','assembleOnly','replyTo'].includes(key)) ||
+       (!packageOptions.replyTo && packageOptions.instruction !== ''))) {
+    throw new ApiError('FORBIDDEN', { message: '请使用当前工作流绑定的安装包执行设置。' })
+  }
   const locale = resolveTaskLocale(request, body) ?? 'zh'
 
   const result = await runBatchItemStage({
@@ -177,7 +185,7 @@ export const POST = apiHandler(async (
     locale,
   })
 
-  return NextResponse.json({
+  return workflowJson(authResult.session, {
     queued: result.outcome === 'running',
     run: result.run,
     item: result.item,
