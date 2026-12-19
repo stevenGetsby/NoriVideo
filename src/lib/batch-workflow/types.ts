@@ -494,6 +494,10 @@ export interface AssetExtractionStageParams {
 export type StoryboardMode = 'strict' | 'director' | 'free'
 export interface StoryboardStageParams {
   boardMode?: StoryboardMode
+  clipStrategy?: 'fill' | 'auto' | 'range'
+  clipMinSec?: number | null
+  clipMaxSec?: number | null
+  boardTargetSec?: number | null
   skillSource?: SkillSourceMode
   targetShotCount?: number
   pacingStyle?: string

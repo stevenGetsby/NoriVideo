@@ -52,6 +52,7 @@ export type PackageAudit = {
   failureCostCny?: number
   contextKey?: string
   fingerprintVersion?: 2
+  pacingVersion?: 1
   contractVersion?: 1 | 2
   guide?: { required?: string[]; missing?: string[]; responses?: string[]; steps: string[]; linked: string[]; deliveries: { action:string; paths:string[] }[] }
 }
@@ -206,6 +207,7 @@ export function preparePackageSession(
   const audit: PackageAudit = {
     ...(guide ? {contractVersion,guide:{...evidence,steps:guide.steps,linked:guide.linked,deliveries:[...(continuing ? previous?.guide?.deliveries ?? [] : [])]}} : {}),
     ...(stage==='script_rewrite' && (!continuing || previous?.sceneBudget) ? {sceneBudget:true} : {}),
+    ...(stage === 'storyboard' && (!continuing || previous?.pacingVersion) ? { pacingVersion: 1 as const } : {}),
     ...(planBoard ? {planBoard:true} : {}),
     ...(steps ? {steps,stepResults:[]} : {}),
     ...(reuse ? {reuse} : {}),

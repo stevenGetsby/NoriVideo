@@ -40,6 +40,7 @@ import { boardHistory, boardKey, currentBoardWarnings, checkBoardRequest, checkR
 import { verifyPackageShots } from './board-speech'
 import { PackageFormatError } from './skill-output'
 import { boardContract } from './skill-guide'
+import { distributeTarget, pacingError, pacingInstruction } from './board-pacing'
 import { StrictBoardError, groupedConflict, boardSource, fitTime, modeFor, modeInstruction, modes, promptCamera, verifyStrictShots } from './board-source'
 import { activeRewrite, assetIdentities, resolveReuse, scriptIdentity } from './stage-integrity'
 import { runSteps } from './skill-steps'
@@ -4290,6 +4291,7 @@ export function buildStage4ParallelChunkPrompts(params: {
   const allowedDurationsLabel = (allowedDurations.length > 0 ? allowedDurations : [params.maxShotDuration]).join(', ')
   const unitNoun = params.upstreamSourceKind === 'scenes' ? '场次' : '节拍'
   const budget = formatStage4DurationBudgetRange(params.chunk.targetSec)
+  const pacing = pacingInstruction(params.stageParams, allowedDurations, budget.targetSec)
   const native = currentPackageSession(params.skill as WorkflowSkillDTO)?.audit.contractVersion
   const skillUsesSixSectionTemplate =
     (params.skill.systemPrompt || '').includes('[出镜角色-物品-场景]')
@@ -4301,7 +4303,8 @@ export function buildStage4ParallelChunkPrompts(params: {
     cleanVideoRule,
     native ? boardContract : directionRules,
     modeInstruction(params.stageParams.boardMode || 'director'),
-    ...(native ? [] : [
+    ...(pacing && !native ? [`逐条标明 sceneIndex，合并场次填写 sceneEndIndex。总时长预算 ±15%（${budget.minTotalSec}–${budget.maxTotalSec} 秒），保留系统提示词规定的输出结构。`] : []),
+    ...(native || pacing ? [] : [
     ...(params.stageParams.boardMode==='strict' ? [] : [
     '【长剧并行分镜 · 结合单镜上限按场景与景别切镜硬性要求】',
     `当前为中长剧并行分镜的一个连续场景段落，单镜时长上限为 ${params.maxShotDuration} 秒（常规参考 ${durationGuide.preferredRange}，镜头较多时优先 ${compactRange}，内部按景别编排 ${durationGuide.subCutRange}），只需为本段指定的剧本内容编排连贯分镜，完整覆盖至本段结尾且严禁细碎拆镜，同时严格守住本段总时长预算。`,
@@ -4318,6 +4321,7 @@ export function buildStage4ParallelChunkPrompts(params: {
 
   const userPrompt = [
     `正在生成《${params.upstreamTitle}》S4 分镜：${params.totalChunkLabel}（${params.chunk.label}，共 ${params.chunk.units.length} 条上游${unitNoun}，本段目标总时长约 ${budget.targetSec} 秒）。`,
+    pacing ? `本段覆盖与节奏要求：完整覆盖第 ${params.chunk.startUnitIndex}–${params.chunk.endUnitIndex} ${unitNoun}。${pacing}` :
     native && params.stageParams.boardMode!=='strict' ? `完整覆盖第 ${params.chunk.startUnitIndex}–${params.chunk.endUnitIndex} 条来源，依照安装包安排镜数和节奏。` :
     params.stageParams.boardMode==='strict' ? `按原顺序逐条生成 ${params.chunk.units.length} 镜。` : `本段覆盖与节奏要求：必须完整覆盖第 ${params.chunk.startUnitIndex}–${params.chunk.endUnitIndex} ${unitNoun}（sceneIndex 必须落在 ${params.chunk.startUnitIndex}–${params.chunk.endUnitIndex} 之间，切勿填 sceneHeading 文本里的章节场次号），**严格控制在 ${params.chunk.recommendedMinShots}–${params.chunk.recommendedMaxShots} 条连贯分镜内**，且**本段全部 shot 的 durationSec 累加总和必须守恒在 ${budget.targetSec} 秒左右（允许误差 ±15%，即 ${budget.minTotalSec}–${budget.maxTotalSec} 秒）**。当镜头数较多时请选用 ${compactRange} 片段组合拼齐总时长，切勿每条都顶满 ${params.maxShotDuration} 秒（合并连续短拍为 ${durationGuide.preferredRange} 多切镜片段时内部按景别切换 ${durationGuide.subCutRange}，填写 sceneIndex 与 sceneEndIndex，第一条从 ${params.chunk.startUnitIndex} 开始，最后一条必须覆盖至 ${params.chunk.endUnitIndex}）。`,
     `目标视频模型：${params.videoModelKey}（原生支持单镜时长 ${params.videoCaps.durationRange.min}–${params.videoCaps.durationRange.max} 秒）`,
@@ -4364,6 +4368,7 @@ export function buildStage4SingleStoryboardPrompts(params: {
   const allowedDurations = params.videoCaps.durationRange.allowed.filter((d) => d <= params.maxShotDuration)
   const allowedLabel = (allowedDurations.length > 0 ? allowedDurations : [params.maxShotDuration]).join(', ')
   const budget = formatStage4DurationBudgetRange(params.upstreamDurationSec)
+  const pacing = pacingInstruction(params.stageParams, allowedDurations, budget.targetSec)
   const hasBudget = budget.targetSec > 0
   const native = currentPackageSession(params.skill as WorkflowSkillDTO)?.audit.contractVersion
 
@@ -4373,7 +4378,8 @@ export function buildStage4SingleStoryboardPrompts(params: {
     native ? boardContract : directionRules,
     modeInstruction(params.stageParams.boardMode || 'director'),
     '不输出 onscreenText 字段。',
-    ...(hasBudget && !native
+    ...(hasBudget && pacing && !native ? [`总时长预算 ±15%（${budget.minTotalSec}–${budget.maxTotalSec} 秒），按系统提示词的输出结构编排。`] : []),
+    ...(hasBudget && !native && !pacing
       ? [
           '---',
           `【分镜总时长守恒硬要求】所有 shot 的 durationSec 累加总和必须贴近目标总时长 ${budget.targetSec} 秒（严格控制在 ±15%，即 ${budget.minTotalSec}–${budget.maxTotalSec} 秒内）；需要较多镜头时请灵活选用 ${compactRange} 紧凑片段搭配组合，严禁每条都顶满单镜上限 ${params.maxShotDuration} 秒导致成片膨胀。`,
@@ -4390,12 +4396,13 @@ export function buildStage4SingleStoryboardPrompts(params: {
     '请基于以下上游剧本、【S3 资产清单】与【目标视频模型能力】，按场景与景别切镜输出紧凑合法 JSON 格式的 S4【分镜提示词脚本】（台词直接写在 videoPrompt 中，不输出花字）：',
     `目标视频模型：${params.videoModelKey}（原生支持单镜时长 ${params.videoCaps.durationRange.min}–${params.videoCaps.durationRange.max} 秒）`,
     `画幅比例：${params.aspectRatio}`,
-    native ? `单镜可选秒数：${allowedLabel}。${budgetInstruction}` :
+    native || pacing ? `单镜可选秒数：${allowedLabel}。${budgetInstruction}` :
     `模型允许单镜时长：${params.videoCaps.durationRange.min}–${params.maxShotDuration} 秒（可选值：${allowedLabel}；不超过单镜上限 ${params.maxShotDuration} 秒，常规优先 ${durationGuide.preferredRange}，镜头较多时选用 ${compactRange}${budgetInstruction ? `，${budgetInstruction}` : ''}，由你根据 Skill 与场景台词节奏自主设定 durationSec）`,
     `是否支持首尾帧模式（firstlastframe）：${params.videoCaps.supportsFirstLastFrame ? '支持（多资产引用优先用 text 全能参考）' : '不支持（全部使用 inputMode="text"）'}`,
     params.visualStyle.prompt
       ? `项目锁定画面风格（${params.visualStyle.name || '指定画风'}）：${params.visualStyle.prompt}`
       : '',
+    pacing ? `${pacing}${params.effectiveRequestedShotCount ? `目标镜数：${params.effectiveRequestedShotCount}。` : ''}` :
     native ? (params.effectiveRequestedShotCount ? `目标镜数：${params.effectiveRequestedShotCount}。` : '镜数和剪辑节奏由安装包按当前模式决定。') :
     params.effectiveRequestedShotCount
       ? hasBudget
@@ -4433,15 +4440,10 @@ async function executeStage4LongFormParallelCore(params: {
   upstreamTitle: string
   upstreamSourceKind: 'scenes' | 'beats'
   upstreamUnits: Stage4UpstreamUnit[]
-  requestedTotalShots: number
+  chunks: Stage4StoryboardChunk[]
   executionMeta?: WorkflowStageExecutionMeta
 }): Promise<StoryboardArtifact> {
-  const chunks = partitionUpstreamUnitsForParallelStoryboard({
-    sourceKind: params.upstreamSourceKind,
-    units: params.upstreamUnits,
-    maxShotDuration: params.maxShotDuration,
-    requestedTotalShots: params.requestedTotalShots || undefined,
-  })
+  const { chunks } = params
   const availableAssetIds = params.s3?.items.map((asset) => asset.id)
   const storyboardLlmPriority = resolveStageLlmModelPriority({
     stageModelOverride: params.stageModelOverride,
@@ -4587,7 +4589,7 @@ async function executeStage4LongFormParallelCore(params: {
             throw new PackageFormatError(`第 ${chunk.chunkIndex+1} 段共 ${remappedShots.length} 镜、${total} 秒，超过本段预算 ${budget.maxTotalSec} 秒。已保留原文，请核对分段和时长。`)
           }
         }
-        if (!progress?.contractVersion && params.stageParams.boardMode!=='strict' && attempt === 0 && remappedShots.length > fragmentationRetryCap) {
+        if ((!params.stageParams.clipStrategy || params.stageParams.clipStrategy === 'fill') && !progress?.contractVersion && params.stageParams.boardMode!=='strict' && attempt === 0 && remappedShots.length > fragmentationRetryCap) {
           const retryBudget = formatStage4DurationBudgetRange(chunk.targetSec)
           throw new Error(
             `本段产出 ${remappedShots.length} 条分镜过于细碎（超过建议上限 ${chunk.recommendedMaxShots} 条），请结合模型时长上限 ${params.maxShotDuration} 秒把相邻短拍合并为 ${durationGuide.preferredRange} 连贯多切镜片段，严格控制在 ${chunk.recommendedMinShots}–${chunk.recommendedMaxShots} 条内，且本段总时长守恒在 ${retryBudget.minTotalSec}–${retryBudget.maxTotalSec} 秒（目标约 ${retryBudget.targetSec} 秒，±15%）内。`,
@@ -4605,7 +4607,7 @@ async function executeStage4LongFormParallelCore(params: {
         const isTruncationOrCoverage =
           msg.includes('截断') || msg.includes('未覆盖') || msg.includes('覆盖率过低')
         if (depth === 0 && isTruncationOrCoverage && chunk.units.length >= 4) {
-          const [leftChunk, rightChunk] = splitStoryboardChunkInHalf(chunk)
+          const [leftChunk, rightChunk] = distributeTarget(splitStoryboardChunkInHalf(chunk), params.stageParams.boardTargetSec ? chunk.targetSec : undefined)
           const leftLast = leftChunk.units[leftChunk.units.length - 1]
           const rightFirst = rightChunk.units[0]
           let joined:Record<string,unknown>[]
@@ -4736,7 +4738,7 @@ async function executeStage4StoryboardCore(params: {
   const s2 = activeRewrite(params.item)
   const s1 = boardSource(params.item)
   const boardMode = modeFor(params.item,params.stageParams.boardMode,s1)
-  const stageParams = {...params.stageParams,boardMode}
+  const stageParams: StoryboardStageParams = {...params.stageParams,boardMode}
   if (!s2 && !s1) {
     throw new ApiError('INVALID_PARAMS', { message: '请先完成 S2 洗稿剧本（或 S1 剧本解析），再执行 S4 处理分镜。' })
   }
@@ -4784,7 +4786,17 @@ async function executeStage4StoryboardCore(params: {
   if(conflict) throw new ApiError('INVALID_PARAMS',{message:conflict})
   const source = buildStage4UpstreamUnits({s2,s1})
   const { upstreamSourceKind, upstreamUnits } = source
-  let upstreamDurationSec = source.upstreamDurationSec
+  const allowedClips = videoCaps.durationRange.allowed.filter(d => d <= maxShotDuration)
+  if (boardMode === 'strict' || (session && !session.audit.pacingVersion)) {
+    // Keep previous requests byte-identical for resume, Q&A and free assembly.
+    delete stageParams.clipStrategy
+    delete stageParams.boardTargetSec
+  } else {
+    stageParams.clipStrategy ??= 'fill'
+    const error = pacingError(stageParams, allowedClips)
+    if (error) throw new ApiError('INVALID_PARAMS', { message: error })
+  }
+  let upstreamDurationSec = stageParams.boardTargetSec ?? source.upstreamDurationSec
   session?.audit.events.push(`分镜模式 · ${modes[boardMode]} · ${upstreamUnits.length} 条来源`)
   if(boardMode==='strict') {
     if(!upstreamUnits.length || upstreamUnits.length>WORKFLOW_MAX_SHOTS) throw new ApiError('INVALID_PARAMS',{message:'严格还原需要有效且不超过镜数上限的剧本。'})
@@ -4833,11 +4845,20 @@ async function executeStage4StoryboardCore(params: {
         }
       : params.skill
 
+  const pacing = pacingInstruction(stageParams, allowedClips, upstreamDurationSec)
+  if (pacing) session?.audit.events.push(`生成片段 · ${pacing}`)
+  const split = grouped || upstreamUnits.length >= 10 || (upstreamUnits.length >= 8 && (stageParams.boardTargetSec ? source.upstreamDurationSec : upstreamDurationSec) >= 100)
+  const chunks = split ? distributeTarget(partitionUpstreamUnitsForParallelStoryboard({
+    sourceKind: upstreamSourceKind, units: upstreamUnits, maxShotDuration,
+    requestedTotalShots: effectiveRequestedShotCount || undefined,
+  }), stageParams.boardTargetSec) : []
+  if (stageParams.boardTargetSec && chunks.some(c => c.targetSec < Math.min(...allowedClips))) {
+    throw new ApiError('INVALID_PARAMS', { message: '按剧本比例分配后，部分分段低于模型最短时长。请提高目标总时长或跟随剧本。' })
+  }
   if (session?.audit.planBoard) {
-    const split = grouped || upstreamUnits.length >= 10 || (upstreamUnits.length >= 8 && upstreamDurationSec >= 100)
-    const segments = split ? partitionUpstreamUnitsForParallelStoryboard({ sourceKind:upstreamSourceKind,units:upstreamUnits,maxShotDuration,requestedTotalShots:effectiveRequestedShotCount || undefined }).map(c=>c.units) : [upstreamUnits]
+    const segments = split ? chunks.map(c=>c.units) : [upstreamUnits]
     if (!upstreamUnits.length || (!session.audit.resumedFrom && !session.audit.answers && session.audit.requests+segments.length+1>session.audit.limit)) throw Error(`请确认分场完整，并为预规划与 ${segments.length} 段生成留足请求次数。`)
-    const ranges=segments.map(units=>({start:units[0].unitIndex,end:units[units.length-1].unitIndex,units:units.map(compactStage4UnitPayload)}))
+    const ranges=segments.map((units,i)=>({start:units[0].unitIndex,end:units[units.length-1].unitIndex,units:units.map(compactStage4UnitPayload),...(stageParams.boardTargetSec ? {targetSec: chunks[i]?.targetSec ?? upstreamDurationSec} : {})}))
     const priority = resolveStageLlmModelPriority({stageModelOverride:params.stageModelOverride,userSelectedTextModelKey:params.modelConfig.textModelKey,
       platformDefaultLlmModelKey:resolvePlatformDefaultForExecutor(getPlatformServiceConfigResponse(),'llm',{userId:params.actorId,actorId:params.actorId,workspaceOwnerId:params.workspaceOwnerId}),skillLlmModelKey:params.skill.modelPreferences?.llmModelKey})
     const action='batch-workflow.storyboard.direction_plan'
@@ -4845,7 +4866,7 @@ async function executeStage4StoryboardCore(params: {
     session.audit.failedAction=action
     const response=await callWorkflowLlmJson({workspaceOwnerId:params.workspaceOwnerId,actorId:params.actorId,projectId:params.projectId,skill:params.skill,action,
       modelKey:priority.requestedModelKey,explicitModel:priority.explicitRequested,temperature:0.2,maxTokens:14000,
-      systemPrompt:[cleanVideoRule,directionRules,planRule].join('\n'),userPrompt:JSON.stringify({ranges,assets:assetSummaryForPrompt,maxShotDuration,style:visualStyle.prompt})})
+      systemPrompt:[cleanVideoRule,directionRules,planRule,...(pacing ? [pacing] : [])].join('\n'),userPrompt:JSON.stringify({ranges,assets:assetSummaryForPrompt,maxShotDuration,style:visualStyle.prompt})})
     if (params.executionMeta) {
       params.executionMeta.modelKey=response.modelKey
       if (response.usage) params.executionMeta.usage=addUsage(params.executionMeta.usage,response.usage)
@@ -4859,7 +4880,7 @@ async function executeStage4StoryboardCore(params: {
 
   // Parallel chunked storyboard generation for mid/long-form scripts (>= 10 scenes/beats or >= 8 units & >= 100s)
   // Runs up to STAGE4_PARALLEL_CHUNK_CONCURRENCY chunks concurrently for fast full-story coverage.
-  if (grouped || upstreamUnits.length >= 10 || (upstreamUnits.length >= 8 && upstreamDurationSec >= 100)) {
+  if (split) {
     return await executeStage4LongFormParallelCore({
       workspaceOwnerId: params.workspaceOwnerId,
       actorId: params.actorId,
@@ -4880,7 +4901,7 @@ async function executeStage4StoryboardCore(params: {
       upstreamTitle: s2?.title || s1?.title || params.item.title || '未命名剧本',
       upstreamSourceKind,
       upstreamUnits,
-      requestedTotalShots: effectiveRequestedShotCount,
+      chunks,
       executionMeta: params.executionMeta,
     })
   }
@@ -7942,16 +7963,19 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
   if(params.stage==='storyboard' && mergedStageParams.boardMode!==undefined && !['strict','director','free'].some(mode=>mode===mergedStageParams.boardMode)) throw new ApiError('INVALID_PARAMS',{message:'无效的分镜编排模式。'})
   delete mergedStageParams.packageAgentV2
   // Check the exact runtime model before queueing, preparation, or any billable request.
-  if(params.stage==='storyboard' && !reviewOnly && !activeRewrite(item)) {
-    const src=boardSource(item)
+  if(params.stage==='storyboard' && !reviewOnly) {
+    const src=activeRewrite(item) ? undefined : boardSource(item)
+    const pacingParams = mergedStageParams as StoryboardStageParams
+    const invalid = pacingError(pacingParams)
+    if (invalid) throw new ApiError('INVALID_PARAMS',{message:invalid})
     if(src?.groupIssue) throw new ApiError('INVALID_PARAMS',{message:src.groupIssue})
-    if(src?.beats?.some(b=>b.cuts?.length)) {
+    if(src?.beats?.some(b=>b.cuts?.length) || pacingParams.clipStrategy==='range' || pacingParams.boardTargetSec != null) {
       const viewer={workspaceOwnerId:params.workspaceOwnerId,actorId:params.actorId,userId:params.actorId}
       const resolved=await resolveValidatedModelForStage({...viewer,requestedModelKey:run.modelConfig.videoModelKey,type:'video'})
       const caps=resolveVideoCapabilitiesSummary(resolveEffectiveRuntimeVideoModelKey(resolved,viewer))
       const ceiling=resolveSkillAwareStage4MaxShotDuration(caps,mergedStageParams as StoryboardStageParams,skill)
       const available=caps.durationRange.allowed.filter(d=>d<=ceiling)
-      const conflict=groupedConflict(src,Math.max(0,...available))
+      const conflict=pacingError({...pacingParams,boardMode:modeFor(item,pacingParams.boardMode)},available) || groupedConflict(src,Math.max(0,...available))
       if(conflict) throw new ApiError('INVALID_PARAMS',{message:conflict})
     }
   }
