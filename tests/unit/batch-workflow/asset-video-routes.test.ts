@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
-const auth = vi.hoisted(() => ({ requireUserAuth: vi.fn(), isErrorResponse: (value: unknown) => value instanceof Response }))
+const auth = vi.hoisted(() => ({ requireUserAuth: vi.fn(), requireUserPermission: vi.fn(), isErrorResponse: (value: unknown) => value instanceof Response }))
 const access = vi.hoisted(() => ({ getWorkspaceActor: vi.fn(), isProjectHiddenFromActor: vi.fn(async () => false) }))
 const service = vi.hoisted(() => ({ getBatchRunById: vi.fn() }))
 const executor = vi.hoisted(() => ({ generateBatchItemAssets: vi.fn(), generateBatchItemReverseAngleAsset: vi.fn(), bindBatchItemAssetMaterial: vi.fn(), generateBatchItemVideos: vi.fn(), selectShotTake: vi.fn(), runStageSkillTrial: vi.fn() }))
+const preview = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/batch-workflow/voice-library', () => ({ resolveVoiceLibraryPlan: preview }))
 vi.mock('@/lib/api-auth', () => auth)
 vi.mock('@/lib/collaboration/access', () => access)
 vi.mock('@/lib/batch-workflow/service', () => service)
@@ -16,6 +18,7 @@ const context = { params: Promise.resolve({ runId: 'run', itemId: 'item' }) }
 function request(body: Record<string, unknown>) { return new NextRequest('http://localhost/api/batch-workflow/runs/run/items/item', { method: 'POST', body: JSON.stringify(body) }) }
 beforeEach(() => {
   vi.clearAllMocks()
+  auth.requireUserPermission.mockImplementation(() => auth.requireUserAuth())
   auth.requireUserAuth.mockResolvedValue({ session: { user: { id: 'u', role: 'owner', permissions: ['admin'] } } })
   access.getWorkspaceActor.mockReturnValue({ actorId: 'u', workspaceOwnerId: 'ws' }); service.getBatchRunById.mockResolvedValue({ id: 'run', projectId: 'p' })
   executor.generateBatchItemAssets.mockResolvedValue({ run: {}, item: {}, taskIds: [], submittedCount: 0, failedCount: 0 })
@@ -31,6 +34,35 @@ describe('asset video route revision and trial contracts', () => {
     expect(executor.generateBatchItemReverseAngleAsset).toHaveBeenCalledWith(expect.objectContaining({ sourceAssetItemId: 'loc-1', expectedRevision: 6 }))
     await assetsPOST(request({ action: 'bind', assetItemId: 'a', expectedRevision: 5 }), context)
     expect(executor.bindBatchItemAssetMaterial).toHaveBeenCalledWith(expect.objectContaining({ expectedRevision: 5 }))
+  })
+  it('previews the saved image only and returns no raw material records', async () => {
+    const asset = { id: 'a', materialId: 'saved' }
+    service.getBatchRunById.mockResolvedValue({ id: 'run', projectId: 'p', items: [{ id: 'item', revision: 5, stageOutputs: { asset_extraction: { items: [asset] } } }] })
+    preview.mockResolvedValueOnce({ plan: { token: 'current' }, image: { storageKey: 'private' } })
+    const requestBody = { action: 'previewVoiceLibrary', assetItemId: 'a', voiceMaterialId: 'clip', materialId: 'untrusted', expectedRevision: 5 }
+    const response = await assetsPOST(request(requestBody), context)
+    expect(await response.json()).toEqual({ plan: { token: 'current' } })
+    expect(preview).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ userId: 'ws', projectId: 'p', asset, voiceId: 'clip' }))
+    expect((await assetsPOST(request({ ...requestBody, expectedRevision: 4 }), context)).status).toBe(409)
+    expect(preview).toHaveBeenCalledOnce()
+  })
+  it.each(['previewVoiceLibrary', 'bind'])('checks assetWrite before %s', async (action) => {
+    auth.requireUserPermission.mockResolvedValueOnce(new Response(null, { status: 403 }))
+    const response = await assetsPOST(request({ action, assetItemId: 'a', voiceMaterialId: 'clip', expectedRevision: 5, librarySync: { token: 'v', replace: false } }), context)
+    expect(response.status).toBe(403)
+    expect(auth.requireUserPermission).toHaveBeenCalledWith(['assetWrite'])
+    expect(executor.bindBatchItemAssetMaterial).not.toHaveBeenCalled()
+  })
+  it('forwards explicit library consent and rejects mixed or unversioned requests', async () => {
+    const body = { action: 'bind', assetItemId: 'a', voiceMaterialId: 'clip', expectedRevision: 5, librarySync: { token: 'preview', replace: false } }
+    for (const patch of [{ expectedRevision: undefined }, { materialId: 'override' }, { clearVoice: true }, { librarySync: { token: 'preview', replace: 'true' } }]) {
+      expect((await assetsPOST(request({ ...body, ...patch }), context)).status).toBe(400)
+    }
+    expect(executor.bindBatchItemAssetMaterial).not.toHaveBeenCalled()
+    await assetsPOST(request(body), context)
+    expect(executor.bindBatchItemAssetMaterial).toHaveBeenCalledWith(expect.objectContaining({
+      librarySync: { session: expect.any(Object), consent: body.librarySync }, voiceMaterialId: 'clip', expectedRevision: 5,
+    }))
   })
   it('maps asset revision conflicts to STALE_REVISION 409', async () => {
     const { ApiError } = await import('@/lib/api-errors'); executor.bindBatchItemAssetMaterial.mockRejectedValue(new ApiError('STALE_REVISION'))

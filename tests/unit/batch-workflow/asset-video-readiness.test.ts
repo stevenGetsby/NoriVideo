@@ -7,6 +7,7 @@ const prismaMock = vi.hoisted(() => ({
   frameosToolboxAsset: { findMany: vi.fn(), updateMany: vi.fn() },
   task: { findMany: vi.fn(), findUnique: vi.fn() },
   user: { findMany: vi.fn() },
+  $transaction: vi.fn(),
   frameosMaterial: { findFirst: vi.fn() },
 }))
 vi.mock('@/lib/prisma', () => ({ prisma: prismaMock }))
@@ -17,6 +18,10 @@ vi.mock('@/lib/platform-services/model-selection', () => ({
 }))
 vi.mock('@/lib/api-config', () => ({ resolveModelSelection: vi.fn(async (_u: string, key: string) => ({ modelKey: key })) }))
 import { bindBatchItemAssetMaterial, selectShotTake, syncBatchItemTaskStatuses } from '@/lib/batch-workflow/executor'
+vi.mock('@/lib/frameos/material-access', () => ({ ACCOUNT_MATERIAL_PROJECT_IDS: new Set(), requireMaterialProjectAccess: vi.fn() }))
+import { resolveVoiceLibraryPlan } from '@/lib/batch-workflow/voice-library'
+import type { AuthSession } from '@/lib/api-auth'
+import type { Prisma } from '@prisma/client'
 import { characterVoiceMaterialId } from '@/lib/frameos/character-voice-reference'
 import { WORKFLOW_STAGES } from '@/lib/batch-workflow/types'
 
@@ -88,6 +93,37 @@ describe('asset and take readiness', () => {
     expect(characterVoiceMaterialId(db.materials[0].metadata)).toBe(previous)
     const next = await bindBatchItemAssetMaterial({ ...params, selectVersionIndex: 1, expectedRevision: 3 })
     expect(next.item.stageOutputs.asset_extraction?.items[0]).toMatchObject({ materialId: 'mat-2', voiceMaterialId: 'clip' })
+  })
+  it.each([true, false])('uses one transaction for library and workflow writes, revision conflict %s', async (conflict) => {
+    const asset = { id: 'a', kind: 'character', name: 'A', materialId: 'mat-1', versions: [version('ready')], selectedVersionIndex: 0 }
+    setup({ asset_extraction: { items: [asset] } })
+    db.materials = [
+      { id: 'mat-1', userId: 'ws', storageKey: 'image.png', updatedAt: new Date(now), metadata: { assetCategory: 'character' } },
+      { id: 'clip', userId: 'ws', storageKey: 'voice.mp3', updatedAt: new Date(now), metadata: { originType: 'workflow-voice-clip', sourceRunId: 'run-1', sourceItemId: 'item-1' } },
+    ]
+    const session = {} as AuthSession
+    const staged = structuredClone(db.materials)
+    const tx = { frameosMaterial: { findFirst: prismaMock.frameosMaterial.findFirst, findMany: async () => [],
+      updateMany: async ({ where, data }: any) => { Object.assign(staged.find((m) => m.id === where.id), data); return { count: 1 } } },
+      batchItem: { findFirst: prismaMock.batchItem.findFirst, updateMany: conflict ? async () => ({ count: 0 }) : prismaMock.batchItem.updateMany },
+    } as unknown as Prisma.TransactionClient
+    prismaMock.$transaction.mockImplementationOnce(async (fn) => { const result = await fn(tx); db.materials = staged; return result })
+    const { plan } = await resolveVoiceLibraryPlan(tx, { session, userId: 'ws', projectId: 'p', runId: 'run-1', itemId: 'item-1',
+      revision: 2, voiceId: 'clip', asset: db.items[0].stageOutputs.asset_extraction.items[0] })
+    const result = bindBatchItemAssetMaterial({ workspaceOwnerId: 'ws', batchRunId: 'run-1', itemId: 'item-1', assetItemId: 'a',
+      expectedRevision: 2, voiceMaterialId: 'clip', librarySync: { session, consent: plan } })
+    if (conflict) await expect(result).rejects.toMatchObject({ code: 'STALE_REVISION' })
+    else await result
+    expect(prismaMock.$transaction).toHaveBeenCalledOnce()
+    expect(characterVoiceMaterialId(staged[0].metadata)).toBe('clip')
+    expect(characterVoiceMaterialId(db.materials[0].metadata)).toBe(conflict ? null : 'clip')
+    expect(db.items[0].stageOutputs.asset_extraction.items[0].voiceMaterialId).toBe(conflict ? undefined : 'clip')
+  })
+  it('loads the library voice when a fresh character uses a linked image', async () => {
+    setup({ asset_extraction: { items: [{ id: 'a', kind: 'character', name: 'A', versions: [], selectedVersionIndex: -1 }] } })
+    db.materials = [{ id: 'image', userId: 'ws', storageKey: 'image.png', metadata: { voiceMaterialId: 'clip' } }, { id: 'clip', userId: 'ws', storageKey: 'clip.mp3' }]
+    const result = await bindBatchItemAssetMaterial({ workspaceOwnerId: 'ws', batchRunId: 'run-1', itemId: 'item-1', assetItemId: 'a', materialId: 'image' })
+    expect(result.item.stageOutputs.asset_extraction?.items[0]).toMatchObject({ voiceMaterialId: 'clip', voiceMaterialUrl: 'clip.mp3' })
   })
   it('rejects missing and cross-workspace materials without revealing them', async () => {
     setup({ asset_extraction: { items: [{ id: 'a', kind: 'character', name: 'A', versions: [], selectedVersionIndex: -1 }] } })

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ViewportDialogLayer } from '@/components/frameos/ViewportDialogLayer'
 import { useDismissableDialog } from '@/components/ui/useDismissableDialog'
 import { toPlayableAudioUrl } from '@/lib/media/image-url'
+import type { VoiceLibraryConsent, VoiceLibraryPlan } from '@/lib/batch-workflow/voice-library'
 import type { VideoShotTake, WorkflowAssetItem } from '@/lib/batch-workflow/types'
 
 export interface VoiceClipResult {
@@ -20,10 +21,11 @@ export interface VoiceClipSelection {
   endSec: number
 }
 
-export function ShotVoiceClipDialog({ shotId, title, take, videoUrl, characters, onExtract, onBind, onClose }: {
+export function ShotVoiceClipDialog({ shotId, title, take, videoUrl, characters, onExtract, onPreviewLibrary, onBind, onClose }: {
   shotId: string; title: string; take: VideoShotTake; videoUrl: string; characters: WorkflowAssetItem[]
   onExtract: (selection: VoiceClipSelection) => Promise<VoiceClipResult>
-  onBind: (payload: { assetItemId: string; voiceMaterialId: string }) => Promise<void>
+  onPreviewLibrary?: (assetId: string, voiceId: string) => Promise<VoiceLibraryPlan>
+  onBind: (payload: { assetItemId: string; voiceMaterialId: string; librarySync?: VoiceLibraryConsent }) => Promise<void>
   onClose: () => void
 }) {
   const [start, setStart] = useState(0)
@@ -35,6 +37,12 @@ export function ShotVoiceClipDialog({ shotId, title, take, videoUrl, characters,
   const [sample, setSample] = useState<(VoiceClipResult & { start: number; end: number }) | null>(null)
   const [characterId, setCharacterId] = useState('')
   const [confirmed, setConfirmed] = useState(false)
+  const [sync, setSync] = useState(!!onPreviewLibrary)
+  const [plan, setPlan] = useState<VoiceLibraryPlan | null>(null)
+  const [previewError, setPreviewError] = useState('')
+  const [retry, setRetry] = useState(0)
+  const [replace, setReplace] = useState(false)
+  const canSync = !sync || (!!plan && (!plan.replace || replace))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [listening, setListening] = useState(false)
@@ -58,6 +66,20 @@ export function ShotVoiceClipDialog({ shotId, title, take, videoUrl, characters,
     setConfirmed(false)
   }, [start, end, characterId])
 
+  useEffect(() => {
+    setPlan(null)
+    setReplace(false)
+    setPreviewError('')
+    if (!sync || !onPreviewLibrary || !characterId || !sampleMatches || !sample) return
+    let active = true
+    onPreviewLibrary(characterId, sample.materialId).then((value) => {
+      if (active) setPlan(value)
+    }).catch((e) => {
+      if (active) setPreviewError(e instanceof Error ? e.message : '无法检查资产库角色。')
+    })
+    return () => { active = false }
+  }, [sync, characterId, sampleMatches, sample, onPreviewLibrary, retry])
+
   const extract = async () => {
     if (!valid || busy) return
     video.current?.pause()
@@ -73,13 +95,18 @@ export function ShotVoiceClipDialog({ shotId, title, take, videoUrl, characters,
     finally { setBusy(false) }
   }
   const bind = async () => {
-    if (!sampleMatches || !sample || !character || !confirmed || busy) return
+    if (!sampleMatches || !sample || !character || !confirmed || !canSync || busy) return
     setBusy(true)
     setError('')
     try {
-      await onBind({ assetItemId: character.id, voiceMaterialId: sample.materialId })
+      await onBind({ assetItemId: character.id, voiceMaterialId: sample.materialId,
+        ...(sync && plan ? { librarySync: { token: plan.token, replace } } : {}),
+      })
       onClose()
-    } catch (e) { setError(e instanceof Error ? e.message : '绑定失败，请重试。') }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '绑定失败，请重试。')
+      if (sync) { setConfirmed(false); setRetry((n) => n + 1) }
+    }
     finally { setBusy(false) }
   }
   const toggleSource = async () => {
@@ -215,8 +242,18 @@ export function ShotVoiceClipDialog({ shotId, title, take, videoUrl, characters,
               {character.voiceMaterialId && <p>采用后将替换「{character.name}」当前绑定的音色，原音频仍保留在素材库。</p>}
               <label className="wf-voice-clip-confirm"><input type="checkbox" role="switch" className="wf-switch" checked={confirmed} disabled={busy}
                 onChange={(e) => setConfirmed(e.target.checked)} />我已试听，确认这段声音属于「{character.name}」</label>
-              <p>只绑定当前工作流条目的 S3 角色卡，资产库中角色图的音色保持不变。后续生成能否使用音色取决于模型和输入方式。</p>
-              <button type="button" className="wf-btn wf-btn-primary" disabled={busy || !confirmed} onClick={() => void bind()}>绑定到角色卡</button>
+              {onPreviewLibrary && <div className="wf-voice-library">
+                <label className="wf-voice-clip-confirm"><input type="checkbox" role="switch" className="wf-switch" checked={sync} disabled={busy}
+                  onChange={(e) => { setSync(e.target.checked); setConfirmed(false); setError('') }} />同步到资产库角色</label>
+                {sync && (previewError ? <div role="alert">{previewError} <button className="wf-btn" type="button" disabled={busy} onClick={() => setRetry((n) => n + 1)}>重新检查</button></div>
+                  : !plan ? <p role="status">正在检查角色图和音色…</p> : <>
+                    <p>{plan.create ? `将当前图片和音色一起保存为本作品的角色「${plan.title}」。` : plan.classify ? `将「${plan.title}」归类为角色并绑定音色。` : `将更新本作品的${plan.inherited ? '主角色' : '角色'}「${plan.title}」。`}继承音色的造型会同步更新，独立设置的其他造型保持不变。</p>
+                    {plan.replace && <label className="wf-voice-clip-confirm"><input type="checkbox" role="switch" className="wf-switch" checked={replace} disabled={busy}
+                      onChange={(e) => setReplace(e.target.checked)} />确认替换资产库「{plan.title}」的已有音色，保留原音频素材</label>}
+                  </>)}
+              </div>}
+              {!sync && <p>只绑定当前条目的 S3 角色卡，资产库角色保持不变。</p>}
+              <button type="button" className="wf-btn wf-btn-primary" disabled={busy || !confirmed || !canSync} onClick={() => void bind()}>{sync ? '绑定并同步到资产库' : '绑定到角色卡'}</button>
             </>}
           </div>}
           {error && <p role="alert">{error}</p>}

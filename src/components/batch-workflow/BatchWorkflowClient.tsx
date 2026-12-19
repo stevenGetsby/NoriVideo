@@ -137,6 +137,7 @@ import {
   uploadStage3AssetImageToProject,
 } from './stages/_helpers'
 import { Stage4StoryboardView } from './stages/Stage4StoryboardView'
+import type { VoiceLibraryConsent, VoiceLibraryPlan } from '@/lib/batch-workflow/voice-library'
 import type { VoiceClipResult, VoiceClipSelection } from './stages/ShotVoiceClipDialog'
 import { Stage5ScreeningRoomView } from './stages/Stage5ScreeningRoomView'
 import {
@@ -2455,7 +2456,22 @@ export function BatchWorkflowClient({
     return await response.json() as VoiceClipResult
   }, [activeItem, activeRun])
 
+  const previewVoiceLibrary = useCallback(async (assetItemId: string, voiceMaterialId: string): Promise<VoiceLibraryPlan> => {
+    const runId = activeRunRef.current?.id
+    const itemId = activeItemIdRef.current
+    if (flushInFlightRef.current) await flushInFlightRef.current
+    const item = activeRevisionItemRef.current
+    if (!runId || !itemId || !item || item.id !== itemId || activeRunRef.current?.id !== runId) throw new Error('请重新选择工作流条目。')
+    const response = await apiFetch(`/api/batch-workflow/runs/${encodeURIComponent(runId)}/items/${encodeURIComponent(itemId)}/assets`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(withExpectedRevision({ action: 'previewVoiceLibrary', assetItemId, voiceMaterialId }, item)),
+    })
+    if (!response.ok) throw await readWorkflowMutationError(response, '无法检查资产库角色', 'asset')
+    return (await response.json()).plan
+  }, [])
+
   const handleBindAssetMaterial = useCallback(async (bindPayload: {
+    librarySync?: VoiceLibraryConsent
     assetItemId: string
     materialId?: string
     voiceMaterialId?: string
@@ -2484,7 +2500,7 @@ export function BatchWorkflowClient({
       const payload = await response.json() as { run?: BatchRunDTO; item?: BatchItemDTO }
       if (payload.run) syncRunState(payload.run, payload.item?.id || activeItem.id, { requestSeq })
       if (bindPayload.materialId) notify('已替换为资产库素材', 'success')
-      else if (bindPayload.voiceMaterialId) notify('已绑定角色音色', 'success')
+      else if (bindPayload.voiceMaterialId) notify(bindPayload.librarySync ? '角色音色已绑定并同步到资产库' : '已绑定当前条目的角色音色', 'success')
       else if (bindPayload.clearVoice) notify('已解绑角色音色', 'info')
     } catch (err) {
       notify(err instanceof Error ? err.message : '更新资产绑定失败', 'error')
@@ -5353,6 +5369,7 @@ export function BatchWorkflowClient({
                         onGenerateVideos={handleGenerateVideos}
                         onUpdateShotDuration={handleUpdateS5ShotDuration}
                         onExtractVoiceClip={handleExtractVoiceClip}
+                        onPreviewVoiceLibrary={previewVoiceLibrary}
                         onBindVoiceClip={handleBindAssetMaterial}
                         onSelectTake={handleSelectShotTake}
                         onMaterializeCanvas={handleMaterializeCanvas}

@@ -99,6 +99,8 @@ import {
   normalizeFrameosAssetCategory,
 } from '@/lib/frameos/material-category'
 import { characterVoiceMaterialId } from '@/lib/frameos/character-voice-reference'
+import { syncWorkflowVoice, type VoiceLibraryConsent } from './voice-library'
+import type { AuthSession } from '@/lib/api-auth'
 import { ensureFrameosReferenceMediaDurations } from '@/lib/frameos/reference-media-duration'
 import {
   createBarePromptNameMatcher,
@@ -9147,6 +9149,7 @@ export async function bindBatchItemAssetMaterial(params: {
   assetItemId: string
   materialId?: string | null
   voiceMaterialId?: string | null
+  librarySync?: { session: AuthSession; consent: VoiceLibraryConsent }
   clearVoice?: boolean
   selectVersionIndex?: number | null
   expectedRevision?: number
@@ -9216,6 +9219,16 @@ export async function bindBatchItemAssetMaterial(params: {
     if (!mat) {
       throw new ApiError('NOT_FOUND', { message: '所选图片素材不存在、未就绪或无权访问。' })
     }
+    if (!targetAsset.voiceMaterialId && targetAsset.kind === 'character') {
+      const linkedId = characterVoiceMaterialId(mat.metadata)
+      if (linkedId) {
+        const linked = await prisma.frameosMaterial.findFirst({
+          where: { id: linkedId, type: 'audio', userId: params.workspaceOwnerId, projectId: run.projectId, personalOwnerId: null, deletedAt: null, status: 'ready' },
+          select: { id: true, title: true, resultUrl: true, storageKey: true },
+        })
+        if (linked) targetAsset = { ...targetAsset, voiceMaterialId: linked.id, voiceMaterialTitle: linked.title, voiceMaterialUrl: linked.resultUrl || linked.storageKey }
+      }
+    }
     const nextVersionIndex = targetAsset.versions.reduce((max, v) => Math.max(max, v.versionIndex), 0) + 1
     const boundVersion: WorkflowAssetImageVersion = {
       versionIndex: nextVersionIndex,
@@ -9253,7 +9266,7 @@ export async function bindBatchItemAssetMaterial(params: {
       voiceMaterialTitle: null,
       voiceMaterialUrl: null,
     }
-  } else if (params.voiceMaterialId) {
+  } else if (params.voiceMaterialId && !params.librarySync) {
     if (targetAsset.kind !== 'character') {
       throw new ApiError('INVALID_PARAMS', { message: '仅角色（character）资产支持绑定音色素材。' })
     }
@@ -9278,24 +9291,31 @@ export async function bindBatchItemAssetMaterial(params: {
     }
   }
 
-  const nextItems = [...s3.items]
-  nextItems[assetIdx] = targetAsset
-  const nextS3 = recomputeAssetsArtifactCounts({ ...s3, items: nextItems })
-  const nextStageStates = markDownstreamStagesStale(
-    item.stageStates,
-    'asset_extraction',
-    `S3 资产「${targetAsset.name}」素材或音色绑定已更新`,
-  )
-
-  const updatedItemRow = await updateBatchItemForUser({
-    itemId: item.id,
-    expectedRevision: params.expectedRevision ?? item.revision ?? 0,
-    workspaceOwnerId: params.workspaceOwnerId,
-    patch: {
-      stageStates: nextStageStates,
-      stageOutputs: { ...item.stageOutputs, asset_extraction: nextS3 },
-    },
-  })
+  const persist = (asset: WorkflowAssetItem, tx?: Prisma.TransactionClient) => {
+    const nextItems = [...s3.items]
+    nextItems[assetIdx] = asset
+    const nextS3 = recomputeAssetsArtifactCounts({ ...s3, items: nextItems })
+    return updateBatchItemForUser({
+      tx, itemId: item.id,
+      expectedRevision: params.expectedRevision ?? item.revision ?? 0,
+      workspaceOwnerId: params.workspaceOwnerId,
+      patch: {
+        stageStates: markDownstreamStagesStale(item.stageStates, 'asset_extraction', `S3 资产「${asset.name}」素材或音色绑定已更新`),
+        stageOutputs: { ...item.stageOutputs, asset_extraction: nextS3 },
+      },
+    })
+  }
+  const sync = params.librarySync
+  const updatedItemRow = sync ? await prisma.$transaction(async (tx) => {
+    if (!params.voiceMaterialId || params.clearVoice || params.materialId || params.selectVersionIndex != null || params.expectedRevision !== item.revision) {
+      throw new ApiError('CONFLICT', { message: '请刷新后重新选择角色并确认同步。' })
+    }
+    const asset = await syncWorkflowVoice(tx, {
+      session: sync.session, userId: params.workspaceOwnerId, projectId: run.projectId, runId: run.id,
+      itemId: item.id, revision: item.revision ?? 0, asset: targetAsset, voiceId: params.voiceMaterialId,
+    }, sync.consent)
+    return persist(asset, tx)
+  }) : await persist(targetAsset)
 
   const updatedRun = (await recomputeBatchRunSummary(run.id)) || run
   return {
