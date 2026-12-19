@@ -45,6 +45,7 @@ import { activeRewrite, assetIdentities, resolveReuse, scriptIdentity } from './
 import { runSteps } from './skill-steps'
 import { continuityWarnings } from './rewrite-continuity'
 import { stageEngine, requiredReferences } from './stage-engine'
+import { shotVersion, takeMatch, usableMatch, currentVideoCounts } from './video-version'
 import { serverMaterials } from './server-materials'
 import { keepReviewedOutput, restoreReviewedOutput } from './package-attempt'
 import { outlineText, parseArtifact } from './skill-artifact'
@@ -1740,7 +1741,8 @@ export function normalizeStage4Storyboard(params: {
   }
 }
 
-function recomputeVideoGenArtifactCounts(artifact: VideoGenArtifact): VideoGenArtifact {
+function recomputeVideoGenArtifactCounts(artifact: VideoGenArtifact, outputs?: BatchItemStageOutputs): VideoGenArtifact {
+  if (outputs?.storyboard?.shots?.length) return currentVideoCounts({...outputs, video_gen:artifact})!
   const shots = artifact.shots || []
   let readyCount = 0
   let pendingCount = 0
@@ -6094,6 +6096,7 @@ async function executeStage5VideoGenCore(params: {
       })
 
       const newTake: VideoShotTake = {
+        sourceVersion: shotVersion(shot,s3Items),
         takeIndex: nextTakeIndex,
         taskId: submitted.taskId,
         assetId: toolboxAsset.id,
@@ -6491,6 +6494,7 @@ async function runTargetedStage5VideoGen(params: {
       const nextTakeIndex = cleanedTakes.reduce((max, t) => Math.max(max, t.takeIndex), 0) + 1
       claimedTakeIndexByShotId.set(shot.shotId, nextTakeIndex)
       const placeholderTake: VideoShotTake = {
+        sourceVersion: shotVersion(planShotInput,currentS3Items),
         takeIndex: nextTakeIndex,
         taskId: null,
         assetId: null,
@@ -6645,7 +6649,7 @@ async function runTargetedStage5VideoGen(params: {
         didUpdateHeaderInPhase1 && previousHeaderSnapshot && latestVideo.modelKey === videoCtx.videoResolved.modelKey
           ? previousHeaderSnapshot
           : {}
-      const nextVideo = recomputeVideoGenArtifactCounts({ ...latestVideo, ...rollbackHeader, shots: rolledBackShots })
+      const nextVideo = recomputeVideoGenArtifactCounts({ ...latestVideo, ...rollbackHeader, shots: rolledBackShots }, current.stageOutputs)
       const anyStillActive = nextVideo.shots.some((s) => s.takes.some((t) => t.status === 'queued' || t.status === 'processing'))
       const otherRunning = WORKFLOW_STAGES.some(
         (entry) => entry !== 'video_gen' && current.stageStates[entry].status === 'running',
@@ -6787,7 +6791,7 @@ async function runTargetedStage5VideoGen(params: {
       pendingCount: 0,
       failedCount: 0,
       ...(latestVideo?.exports ? { exports: latestVideo.exports } : {}),
-    })
+    }, current.stageOutputs)
 
     const anyStillActive = mergedVideo.shots.some((shot) =>
       shot.takes.some((take) => take.status === 'queued' || take.status === 'processing'),
@@ -7297,7 +7301,7 @@ export async function syncBatchItemTaskStatuses(params: {
         })
         if (s5Changed) {
           itemChanged = true
-          const nextS5 = recomputeVideoGenArtifactCounts({ ...s5, shots: nextS5Shots })
+          const nextS5 = recomputeVideoGenArtifactCounts({ ...s5, shots: nextS5Shots }, nextOutputs)
           nextOutputs.video_gen = nextS5
           const anyS5Active = nextS5.shots.some((shot) => shot.takes.some((take) => take.status === 'queued' || take.status === 'processing'))
           if (!anyS5Active && nextStageStates.video_gen.status === 'running') {
@@ -9284,6 +9288,7 @@ export async function selectShotTake(params: {
   itemId: string
   shotId: string
   takeIndex: number
+  acceptVersion?: string
   expectedRevision?: number
 }): Promise<{ item: BatchItemDTO; run: BatchRunDTO }> {
   const runRow = await prisma.batchRun.findFirst({
@@ -9316,9 +9321,16 @@ export async function selectShotTake(params: {
     throw new ApiError('ASSET_NOT_READY', { message: '仅可采纳已就绪且包含视频地址的 Take。', shotId: params.shotId, takeIndex: params.takeIndex })
   }
 
+  const boardShot = item.stageOutputs.storyboard?.shots.find(s=>s.shotId===shot.shotId)
+  const assets = item.stageOutputs.asset_extraction?.items
+  const needsConsent = !!boardShot && !usableMatch(takeMatch(take,boardShot,assets))
+  if (needsConsent && (params.expectedRevision !== item.revision || params.acceptVersion !== shotVersion(boardShot!,assets))) {
+    throw new ApiError('INVALID_PARAMS',{message:'请核对历史视频，并确认沿用到当前分镜。'})
+  }
   const nextShots = [...s5.shots]
-  nextShots[shotIdx] = { ...shot, selectedTakeIndex: params.takeIndex }
-  const nextS5 = recomputeVideoGenArtifactCounts({ ...s5, shots: nextShots })
+  nextShots[shotIdx] = { ...shot, selectedTakeIndex: params.takeIndex,
+    ...(needsConsent ? { takes:shot.takes.map((t,i)=>i===params.takeIndex ? {...t,acceptedVersion:params.acceptVersion} : t) } : {}) }
+  const nextS5 = recomputeVideoGenArtifactCounts({ ...s5, shots: nextShots }, item.stageOutputs)
 
   const updatedItemRow = await updateBatchItemForUser({
     itemId: item.id,
@@ -9877,6 +9889,9 @@ export async function reviewBatchItemStage(params: {
     }
   }
 
+  if (finalStageOutputs.video_gen && finalStageOutputs.storyboard) {
+    finalStageOutputs = {...finalStageOutputs,video_gen:currentVideoCounts(finalStageOutputs)}
+  }
   const shouldMarkSkipRewriteInput =
     params.action === 'skip' && params.stage === 'script_rewrite'
     || (params.action === 'approve' && params.stage === 'script_analysis' && params.skipScriptRewrite === true)

@@ -42,7 +42,7 @@ type Props = {
   notify: (text: string, tone?: 'error' | 'info' | 'success') => void
 }
 export function StageSkillSource({ stage, source, engine, lastRun, current, skills, manage, onApply, notify }: Props) {
-  const initial =
+  const initial = engine === 'legacy' && !current?.persistedPackage ? 'system_prompt' :
     source ??
     (current?.packageOrigin === 'stored' || current?.packageOrigin === 'builtin' || current?.persistedPackage
       ? 'skill_package'
@@ -103,7 +103,7 @@ export function StageSkillSource({ stage, source, engine, lastRun, current, skil
         }}
       >
         <AppIcon name="folder" className="h-3.5 w-3.5 wf-ctrl-icon" />
-        <span>{engine ? ENGINE_LABELS[engine] : '执行方式'}</span>
+        <span>{stage === 'script_analysis' ? '视频理解 / 原稿解析' : engine ? ENGINE_LABELS[engine] : '执行方式'}</span>
         {manage && <span className="wf-source-action">{initial === 'skill_package' ? '上传 / 切换' : '填写 / 切换'}</span>}
         <AppIcon name="chevronDown" className="h-3 w-3 wf-ctrl-caret" />
       </button>
@@ -137,7 +137,7 @@ export function StageSkillSource({ stage, source, engine, lastRun, current, skil
                 />
                 <p>仅修改当前工作流的{label}步骤，保存设置不会重新生成。</p>
                 {lastRun?.startedAt && <section className="wf-engine-summary">
-                  <strong>{lastRun.status === 'running' ? '本次执行' : '上次执行'} · {lastRun.executionEngine ? ENGINE_LABELS[lastRun.executionEngine] : '历史任务未记录引擎'}</strong>
+                  <strong>{lastRun.status === 'running' ? '本次执行' : '上次执行'} · {stage === 'script_analysis' ? '视频理解 / 原稿解析' : lastRun.executionEngine ? ENGINE_LABELS[lastRun.executionEngine] : '历史任务未记录引擎'}</strong>
                   <p>{lastRun.skillName} · {lastRun.modelKey || '模型未记录'} · {lastRun.usage?.calls ?? '未记录'} 次调用</p>
                   <p>平台规则检查 · {lastRun.qcStatus === 'passed' ? '通过（不含独立复核）' : lastRun.qcStatus === 'failed' ? '未通过' : '未记录'}</p>
                 </section>}

@@ -44,6 +44,7 @@ export interface Stage3AssetsLookbookViewProps {
   running: boolean
   elapsedSeconds?: number
   expectedSeconds?: number
+  rollbackTaskIds?: string[]
   cost?: StageCostInfo | null
   generatingAssets: boolean
   saving: boolean
@@ -182,6 +183,7 @@ export const Stage3AssetsLookbookView = memo(function Stage3AssetsLookbookView({
   running,
   elapsedSeconds = 0,
   expectedSeconds = DEFAULT_STAGE_SECONDS.asset_extraction,
+  rollbackTaskIds,
   cost,
   generatingAssets,
   saving,
@@ -1155,6 +1157,7 @@ export const Stage3AssetsLookbookView = memo(function Stage3AssetsLookbookView({
   const imagesFirst = counts.missing > 0 || generatingAssets
   const addLabel = `新增${activeTab === 'all' ? '资产' : KIND_LABELS[activeTab]}`
 
+  const failures = (artifact?.items || []).flatMap(a => (a.versions || []).filter(v => v.status === 'failed').map(v => ({name:a.name,version:v})))
   return (
     <div className="wf-stage-root" data-stage="asset_extraction">
       <div ref={toolbarRef} className={`wf-stage-toolbar${toolbarStuck ? ' is-stuck' : ''}`}>
@@ -1221,6 +1224,9 @@ export const Stage3AssetsLookbookView = memo(function Stage3AssetsLookbookView({
         unit="张"
       />
 
+      {failures.length > 0 && <details className="wf-batch-pick"><summary>出图失败记录 · {failures.length} 次</summary>
+        <div className="wf-batch-options">{failures.map(({name,version:v},idx)=><div key={idx} style={{width:'100%'}}>{name} · v{v.versionIndex} · {v.errorMessage || '生成失败'} · {v.taskId && rollbackTaskIds?.includes(v.taskId) ? '已解除冻结' : '请在账单核实结算状态'}</div>)}</div>
+      </details>}
       {stageState.error ? (
         <div className="wf-stale-banner" data-expert-only>
           <div className="wf-stale-banner-main">

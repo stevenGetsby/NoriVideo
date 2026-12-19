@@ -780,7 +780,8 @@ describe('Unified workflow video compilation (Wan 3.0, Seedance 2.5, Kling) & S3
       selectedTakeIndex: -1,
     })
     expect(syncedS5.totalCount).toBe(3)
-    expect(syncedS5.readyCount).toBe(1)
-    expect(syncedS5.pendingCount).toBe(2)
+    // An opaque legacy compiled prompt does not establish that this take matches S4.
+    expect(syncedS5.readyCount).toBe(0)
+    expect(syncedS5.pendingCount).toBe(3)
   })
 })

@@ -109,7 +109,7 @@ export const POST = apiHandler(async (
 
   let shotIds: string[] | undefined
   if (body.shotIds !== undefined) {
-    if (!Array.isArray(body.shotIds) || body.shotIds.some((id) => typeof id !== 'string' || !id.trim())) {
+    if (!Array.isArray(body.shotIds) || !body.shotIds.length || body.shotIds.some((id) => typeof id !== 'string' || !id.trim())) {
       throw new ApiError('INVALID_PARAMS', { message: 'shotIds 必须为非空字符串数组。' })
     }
     shotIds = body.shotIds.map((id) => (id as string).trim())
@@ -146,7 +146,7 @@ export const POST = apiHandler(async (
   const packageOptions = isPlainObject(body.stageParamsOverride) ? body.stageParamsOverride.packageAgentV2 : undefined
   if (packageOptions !== undefined && !isWorkflowAdmin(authResult.session) &&
       (!isPlainObject(packageOptions) || packageOptions.serverMaterials !== true ||
-       Object.keys(packageOptions).some(key => !['serverMaterials','id','version','smart','instruction','limit','resume','assembleOnly','replyTo'].includes(key)) ||
+       Object.keys(packageOptions).some(key => !['serverMaterials','id','version','smart','stagedReview','planBoard','instruction','limit','resume','assembleOnly','replyTo'].includes(key)) ||
        (!packageOptions.replyTo && packageOptions.instruction !== ''))) {
     throw new ApiError('FORBIDDEN', { message: '请使用当前工作流绑定的安装包执行设置。' })
   }

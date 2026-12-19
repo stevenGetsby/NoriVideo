@@ -8,6 +8,8 @@
  * - Workspace custom skills (highest immutable version) override built-ins with the same slug.
  */
 
+import { inspectRequiredReferences } from './stage-engine'
+import { currentVideoCounts } from './video-version'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { ApiError } from '@/lib/api-errors'
@@ -288,6 +290,7 @@ export function mapWorkflowSkillRow(row: {
 }
 
 export interface WorkflowSkillSummaryDTO {
+  supportsStagedReview?: boolean
   persistedPackage?: boolean
   packageOrigin?: WorkflowSkillDTO['packageOrigin']
   id: string
@@ -308,7 +311,10 @@ export interface WorkflowSkillSummaryDTO {
 
 /** Strips systemPrompt/fewShotExamples/qcRules/modelPreferences/outputSchema for non-admin readers. */
 export function toWorkflowSkillSummary(skill: WorkflowSkillDTO): WorkflowSkillSummaryDTO {
+  const main = skill.skillPackage?.instructions || skill.skillPackage?.files['SKILL.md'] || ''
   return {
+    ...(skill.stage === 'script_rewrite' && skill.persistedPackage && /G1/.test(main) && /G4/.test(main) &&
+      !inspectRequiredReferences(main, skill.skillPackage?.files, skill.stage).missing.length ? { supportsStagedReview: true } : {}),
     ...(skill.packageOrigin ? { packageOrigin: skill.packageOrigin } : {}),
     ...(skill.persistedPackage && skill.packageOrigin === 'stored' && skill.skillPackage?.files['SKILL.md']?.trim() ? { persistedPackage: true } : {}),
     id: skill.id,
@@ -432,7 +438,8 @@ export function mapBatchItemRow(row: {
     }
   }
 
-  const stageOutputs = asRecord(row.stageOutputs) as BatchItemStageOutputs
+  const stageOutputs = {...asRecord(row.stageOutputs)} as BatchItemStageOutputs
+  if (stageOutputs.video_gen) stageOutputs.video_gen = currentVideoCounts(stageOutputs)
   const currentStage: WorkflowStage = isWorkflowStage(row.currentStage)
     ? row.currentStage
     : 'script_analysis'

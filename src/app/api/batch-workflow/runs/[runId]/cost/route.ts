@@ -65,7 +65,11 @@ export const GET = apiHandler(async (
       })
     : []
 
-  return NextResponse.json({
-    cost: await withCustomerPrice(actor.workspaceOwnerId,()=>buildRunCostSummary({ items, modelConfig: run.modelConfig, tasks })),
-  })
+  const cost = await withCustomerPrice(actor.workspaceOwnerId,()=>buildRunCostSummary({ items, modelConfig: run.modelConfig, tasks }))
+  const failed = tasks.filter(t=>t.status==='failed').map(t=>t.id)
+  if (failed.length) {
+    const freezes = await prisma.balanceFreeze.findMany({where:{userId:actor.workspaceOwnerId,taskId:{in:failed}},select:{taskId:true,status:true}})
+    cost.rollbackTaskIds = failed.filter(id=>freezes.some(f=>f.taskId===id) && !freezes.some(f=>f.taskId===id && f.status!=='rolled_back'))
+  }
+  return NextResponse.json({cost})
 })

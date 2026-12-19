@@ -217,7 +217,10 @@ function deriveCore(input: DeriveActionBarInput): CoreState {
     const s5 = item.stageOutputs.video_gen
     const s4 = item.stageOutputs.storyboard
     const total = s5?.totalCount ?? s4?.shots.length ?? 0
-    const remaining = s5 ? Math.max(0, s5.totalCount - s5.readyCount) : total
+    const missing = s5 ? Math.max(0, s5.totalCount - s5.readyCount) : total
+    const remaining = s5?.shots?.length
+      ? Math.min(missing, s5.shots.filter(s => !s.takes?.some(t => ['ready','queued','processing'].includes(t.status))).length)
+      : missing
     if (!item.stageOutputs.storyboard || total === 0) {
       return {
         summary,
@@ -240,6 +243,7 @@ function deriveCore(input: DeriveActionBarInput): CoreState {
         },
       }
     }
+    if (missing > 0) return { summary, primary: {kind:'none', label:'请核对已有视频', disabled:true, footnote:'可在审片区沿用历史视频，或选镜重新生成。'} }
     return {
       summary,
       primary: { kind: 'none', label: '成片已就绪', disabled: true },

@@ -14,7 +14,7 @@ export function RevisionControl({ item, report, disabled, onRevise, onApply }: {
   onRevise: (request: RevisionRequest) => Promise<void>
   onApply: (edits: RevisionEdit[]) => void
 }) {
-  const [selected,setSelected] = useState<string[]>([])
+  const [selected,setSelected] = useState<string[]>(()=>report.checks.filter(c=>c.result==='issue' && c.scenes.length).map(c=>c.rule).slice(0,12))
   const [busy,setBusy] = useState(false)
   const findings = report.checks.filter(c => c.result === 'issue' && c.scenes.length)
   const [fields,setFields]=useState<RevisionField[]>(defaults)

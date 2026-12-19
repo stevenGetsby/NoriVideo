@@ -105,7 +105,18 @@ export async function processMediaResult(options: ProcessMediaOptions): Promise<
       return await downloadAndUploadVideo(source, key, 3, downloadHeaders)
     }
 
-    const response = await fetch(toFetchableUrl(source))
+    const url = toFetchableUrl(source)
+    let response = await fetch(url)
+    // A newly generated image can take a moment to reach the media CDN.
+    // Retry only the same GET. Never resubmit the generation or billing request.
+    if (type === 'image') {
+      for (const delay of [800, 2000, 4000]) {
+        if (response.status !== 404) break
+        await response.body?.cancel().catch(() => undefined)
+        await new Promise(resolve => setTimeout(resolve, delay))
+        response = await fetch(url, { cache: 'no-store' })
+      }
+    }
     if (!response.ok) {
       throw new Error(`Failed to download media: ${response.status} ${response.statusText}`)
     }

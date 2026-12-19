@@ -15,6 +15,7 @@ import { ApiError } from '@/lib/api-errors'
 import { workspaceUserWhere } from '@/lib/collaboration/access'
 import { CANVAS_DOCUMENT_SCHEMA_VERSION } from '@/lib/canvas/document-version'
 import type { CanvasDocumentEdgeInput, CanvasDocumentNodeInput } from '@/lib/canvas/document'
+import { takeMatch, usableMatch } from './video-version'
 import type { CanvasPlaylistItem } from '@/features/canvas/types'
 import { mapBatchItemRow, mapBatchRunRow } from './service'
 import type {
@@ -453,7 +454,8 @@ export function buildBatchItemCanvasGraph(params: {
 
   shots.forEach((shot, idx) => {
     const s5Entry = s5ByShotId.get(shot.shotId)
-    const take = pickSelectedTake(s5Entry)
+    const selected = pickSelectedTake(s5Entry)
+    const take = selected && s4 && !usableMatch(takeMatch(selected,shot,s3?.items)) ? null : selected
     const videoUrl = take?.status === 'ready' ? (usableUrl(take.videoUrl) || usableUrl(take.storageKey)) : null
     if (!take || take.status !== 'ready') {
       skippedShots.push({ shotId: shot.shotId, reason: 'not_ready' })

@@ -1,4 +1,5 @@
 'use client'
+import { executionCharge, type ExecutionControl } from './ExecutionBar'
 import { useState } from 'react'
 import { ViewportDialogLayer } from '@/components/frameos/ViewportDialogLayer'
 import { confirmAction } from '@/lib/ui/feedback'
@@ -7,22 +8,27 @@ import type { BatchItemDTO, StageParams, WorkflowSkillDTO } from '@/lib/batch-wo
 export function MemberAgentControl({
   item,
   skill,
+  control,
   onRun,
 }: {
+  control?: ExecutionControl
   item: BatchItemDTO
   skill: WorkflowSkillDTO
   onRun: (options: StageParams) => Promise<void>
 }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [smart, setSmart] = useState(false)
+  const [localSmart, setSmart] = useState(true)
+  const smart = control?.value.smart ?? localSmart
   const [answer, setAnswer] = useState('')
   const state = item.stageStates[skill.stage]
   const report = item.stageOutputs.packageFailures?.[skill.stage] ?? item.stageOutputs.packageReports?.[skill.stage]
   const current = report?.skillId === skill.id && report.version === skill.version ? report : undefined
   const question = current?.question
   const free = current?.failure && current.freeAssembly
-  const [limit, setLimit] = useState(Math.min(48, Math.max(16, (current?.requests ?? 0) + 1)))
+  const [resumeLimit, setLimit] = useState(Math.min(48, Math.max(16, (current?.requests ?? 0) + 1)))
+  const fresh = !question && !current?.failure
+  const limit = fresh && control ? control.value.limit : resumeLimit
   const remaining = limit - (question || current?.failure ? (current?.requests ?? 0) : 0)
   const label = free ? '免费重新合并' : question ? '回答并继续' : current?.failure ? '继续执行' : '按设置生成'
   const disabled =
@@ -39,7 +45,7 @@ export function MemberAgentControl({
           title: label,
           message: free
             ? '仅复用本次任务的已保存结果，不新增模型请求。'
-            : `最多新增 ${remaining} 次模型请求，按实际用量收费，失败也可能产生费用。${smart && !question && !current?.failure ? '智能预载可能增加输入费用。' : ''}`,
+            : `最多新增 ${remaining} 次模型请求，按实际用量收费，失败也可能产生费用。${fresh && control ? executionCharge(control.value) : ''}`,
           confirmLabel: free ? '确认免费合并' : '确认按量计费',
           focusCancel: true,
         }))
@@ -53,6 +59,7 @@ export function MemberAgentControl({
           limit: free ? current.requests : limit,
           instruction: question ? answer.trim() : '',
           smart,
+          ...(fresh && control ? {stagedReview:control.value.stagedReview,planBoard:control.value.planBoard} : {}),
           ...(question ? { replyTo: question.id } : {}),
           ...(current?.failure ? { resume: true } : {}),
           ...(free ? { assembleOnly: true } : {}),
@@ -75,7 +82,7 @@ export function MemberAgentControl({
         aria-expanded={open}
         onClick={() => setOpen(true)}
       >
-        {question || current?.failure ? label : current ? '执行记录' : '执行设置'}
+        {question || current?.failure ? label : current ? '执行设置与记录' : '执行设置'}
       </button>
       {open && (
         <ViewportDialogLayer>
@@ -115,7 +122,7 @@ export function MemberAgentControl({
                 )}
                 {!question && !current?.failure && (
                   <label className="block">
-                    <input type="checkbox" checked={smart} onChange={(e) => setSmart(e.target.checked)} />{' '}
+                    <input type="checkbox" className="wf-agent-check" checked={smart} onChange={(e) => control ? control.change({smart:e.target.checked}) : setSmart(e.target.checked)} />{' '}
                     智能预载匹配资料及必读依赖，每次最多增加 2 万字符，可能增加费用。
                   </label>
                 )}
@@ -128,7 +135,7 @@ export function MemberAgentControl({
                       min={1}
                       max={48}
                       value={limit || ''}
-                      onChange={(e) => setLimit(Number(e.target.value))}
+                      onChange={(e) => fresh && control ? control.change({limit:Number(e.target.value)}) : setLimit(Number(e.target.value))}
                     />
                   </label>
                 )}
