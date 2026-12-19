@@ -1184,6 +1184,7 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
       })()}
 
       {!isTrialView && <BoardModeControl item={item} mode={stageParams?.boardMode} min={durationBounds.min} max={durationBounds.max}
+        params={stageParams ?? {}} update={onUpdateStageParams} shots={draft?.shots.map(s=>s.durationSec)}
         options={videoCapabilities.durationOptions} disabled={running||saving} reviewed={!!currentReview} hasDraft={!!draft} issues={diagnostics.length}
         modelMax={modelDurationBounds.max} setCap={onUpdateStageParams ? cap=>onUpdateStageParams({maxShotDurationSec:cap}) : undefined}
         save={onUpdateStageParams ? boardMode=>onUpdateStageParams({boardMode}) : undefined}/>}

@@ -12,6 +12,7 @@ import { inspectRequiredReferences } from './stage-engine'
 import { currentVideoCounts } from './video-version'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
+import { pacingError } from './board-pacing'
 import { ApiError } from '@/lib/api-errors'
 import { assertWorkspaceBatchSizeAllowed } from '@/lib/payments/entitlements'
 import { customerPrice } from '@/lib/billing/enterprise-store'
@@ -3948,6 +3949,10 @@ export async function updateBatchRunStageConfig(params: {
       : {}),
   }
 
+  if (params.stage === 'storyboard' && params.patch.stageParams) {
+    const error = pacingError(nextStageParams.storyboard ?? {})
+    if (error) throw new ApiError('INVALID_PARAMS', { message: error })
+  }
   const nextSnapshot: WorkflowTemplateSnapshot = {
     ...mapped.templateSnapshot,
     stages: nextStages,
@@ -4055,6 +4060,10 @@ export async function updateBatchRun(params: {
           ...asRecord(incoming),
         } as StageParams
       }
+    }
+    if (params.input.stageParams.storyboard) {
+      const error = pacingError(mergedParams.storyboard ?? {})
+      if (error) throw new ApiError('INVALID_PARAMS', { message: error })
     }
     nextSnapshot = { ...nextSnapshot, stageParams: mergedParams }
     snapshotDirty = true
