@@ -1,38 +1,19 @@
-/* Studio palette. Keep the existing resolved dark/light contract for the rendering engines. */
+/* Studio workspace tokens derive from the theme tokens in theme.css (纸面 / 放映 + 夜间橙). */
 html[data-nori-theme] {
-  --workspace-bg: #11161e;
-  --workspace-surface: #1c222d;
-  --workspace-control: #293341;
-  --workspace-border: #364252;
-  --workspace-grid-dot: #29323f;
-  --workspace-text: #f5f2ed;
-  --workspace-muted: #a6b3c4;
-  --workspace-accent: #82b8ff;
-  --workspace-selected: #233957;
-  --studio-action: #448ffe;
-  --nori-bg-0: 17 22 30;
-  --nori-bg-1: 17 22 30;
-  --nori-bg-2: 28 34 45;
-  --nori-bg-3: 41 51 65;
-  --nori-bg-4: 50 63 81;
-  --nori-bg-5: 54 66 82;
-  --nori-page-bg: 17 22 30;
-  --nori-primary: 68 143 254;
-  --nori-primary-text: 130 184 255;
+  --workspace-bg: rgb(var(--nori-bg-1));
+  --workspace-surface: rgb(var(--nori-bg-2));
+  --workspace-control: rgb(var(--nori-bg-4));
+  --workspace-border: rgb(var(--nori-ink) / calc(0.12 * var(--nori-a)));
+  --workspace-grid-dot: rgb(var(--nori-ink) / calc(0.08 * var(--nori-a)));
+  --workspace-text: rgb(var(--nori-text-1));
+  --workspace-muted: rgb(var(--nori-text-3));
+  --workspace-accent: rgb(var(--nori-primary-text));
+  --workspace-selected: rgb(var(--nori-primary) / 0.16);
+  --studio-action: rgb(var(--nori-cta));
   --studio-shadow: 0 6px 24px #0002, 0 1px 4px #0001;
   --studio-dim: #080a0e80;
 }
 html[data-nori-theme-pref='orange'] {
-  --workspace-bg: #151413;
-  --workspace-surface: #211f1d;
-  --workspace-control: #2a2724;
-  --workspace-border: #393632;
-  --workspace-grid-dot: #34312e;
-  --workspace-text: #f5f2ed;
-  --workspace-muted: #aaa6a0;
-  --workspace-accent: #ff914f;
-  --workspace-selected: #492f21;
-  --studio-action: #e95806;
   --nori-bg-0: 21 20 19;
   --nori-bg-1: 21 20 19;
   --nori-bg-2: 33 31 29;
@@ -41,42 +22,25 @@ html[data-nori-theme-pref='orange'] {
   --nori-bg-5: 73 47 33;
   --nori-page-bg: 21 20 19;
   --nori-primary: 233 88 6;
+  --nori-primary-hover: 233 88 6;
   --nori-primary-text: 255 145 79;
+  --nori-cta: 233 88 6;
+  --nori-cta-hover: 205 76 5;
+  --nori-brand: 233 88 6;
+  --nori-brand-hover: 205 76 5;
   --nori-text-1: 245 242 237;
   --nori-text-2: 217 211 205;
   --nori-text-3: 170 166 160;
   --nori-text-4: 160 155 150;
 }
 html[data-nori-theme='light'] {
-  --workspace-bg: #f3f6fa;
-  --workspace-surface: #fff;
-  --workspace-control: #f0f3f7;
-  --workspace-border: #dce3ec;
-  --workspace-grid-dot: #d0d8e3;
-  --workspace-text: #19283b;
-  --workspace-muted: #57687c;
-  --workspace-accent: #185cbb;
-  --workspace-selected: #e4efff;
-  --studio-action: #2568d9;
-  --nori-page-bg: 243 246 250;
-  --nori-bg-0: 243 246 250;
-  --nori-bg-1: 243 246 250;
-  --nori-bg-2: 255 255 255;
-  --nori-bg-3: 255 255 255;
-  --nori-bg-4: 240 243 247;
-  --nori-bg-5: 228 239 255;
-  --nori-primary: 37 104 217;
-  --nori-primary-text: 24 92 187;
-  --studio-shadow: 0 5px 16px #1f395508, 0 1px 4px #1f395509;
-  --studio-dim: #21375140;
+  --studio-shadow: 0 1px 2px rgb(23 24 28 / .04), 0 8px 24px -14px rgb(23 24 28 / .10);
+  --studio-dim: rgb(23 24 28 / 0.2);
 }
 html[data-nori-theme][data-nori-theme-pref] {
   --workspace-inset: var(--workspace-bg);
   --workspace-focus: var(--workspace-accent);
   --workspace-accent-ink: #fff;
-  --nori-brand: var(--nori-primary);
-  --nori-cta: var(--nori-primary);
-  --nori-primary-hover: var(--nori-primary);
   --studio-dots: radial-gradient(
     color-mix(in srgb, var(--workspace-grid-dot) 62%, transparent) 0.85px,
     transparent 1px
@@ -101,15 +65,15 @@ html[data-nori-theme]
   --fos-border-soft: var(--workspace-border);
   --fos-border-mid: var(--workspace-border);
   --fos-border-strong: var(--workspace-border);
-  --fos-brand-solid: var(--studio-action);
-  --fos-cta: var(--studio-action);
+  --fos-brand-solid: rgb(var(--nori-brand));
+  --fos-cta: rgb(var(--nori-cta));
   --fos-on-cta: #fff;
-  --fos-primary: var(--studio-action);
-  --fos-primary-text: var(--workspace-accent);
-  --fos-primary-soft: var(--workspace-selected);
-  --fos-primary-border: var(--workspace-border);
-  --fos-gradient-cta: var(--studio-action);
-  --fos-gradient-cta-hover: color-mix(in srgb, var(--studio-action) 86%, white);
+  --fos-primary: rgb(var(--nori-primary));
+  --fos-primary-text: rgb(var(--nori-primary-text));
+  --fos-primary-soft: rgb(var(--nori-primary) / .14);
+  --fos-primary-border: rgb(var(--nori-primary) / .4);
+  --fos-gradient-cta: var(--fos-cta);
+  --fos-gradient-cta-hover: var(--fos-cta-hover);
   --fos-shadow-card: var(--studio-shadow);
   --fos-shadow-pop: 0 16px 54px #0003;
 }
