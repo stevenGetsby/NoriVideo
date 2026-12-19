@@ -1,5 +1,5 @@
 'use client'
-import { suggestReferences } from '@/lib/batch-workflow/reference-plan'
+import { planReferences, suggestReferences } from '@/lib/batch-workflow/reference-plan'
 import { repairPlan } from '@/lib/batch-workflow/board-repair'
 import { boardKey, currentBoardWarnings } from '@/lib/batch-workflow/board-direction'
 import { discoverSteps } from '@/lib/batch-workflow/skill-steps'
@@ -44,6 +44,7 @@ export function PackageStageControl({
   const [targets,setTargets]=useState<number[]>([])
   const [staged, setStaged] = useState(false)
   const [limit, setLimit] = useState(16)
+  const [smart, setSmart] = useState(false)
   const [paths, setPaths] = useState<string[]>(required)
   const candidates = useMemo(()=>discoverSteps(instructions),[instructions])
   const [steps,setSteps] = useState<string[]>([])
@@ -58,6 +59,7 @@ export function PackageStageControl({
   },[item,open,skill.stage])
   const warning = stageConflict(item,skill.stage)
   useEffect(() => {
+    setSmart(false)
     setPaths(required)
     setPlanBoard(false)
     setTargets([])
@@ -110,9 +112,11 @@ export function PackageStageControl({
   }
   const canStage = skill.stage === 'script_rewrite' && /G1/.test(instructions) && /G4/.test(instructions)
   const stagedReview = question ? !!report?.stagedReview : canStage && staged
-  const validSelectedPaths = paths.filter(
+  const selected = paths.filter(
     (path) => Boolean(files && Object.hasOwn(files, path) && files[path]?.trim()),
   )
+  const plan = planReferences(pkg.files,selected,suggestions)
+  const validSelectedPaths = smart && !question ? [...selected,...plan.paths] : selected
   const preloadSize = ['SKILL.md', ...validSelectedPaths].map(p => `【${p}】\n${pkg.files[p]}`).join('\n').length
   const board=item.stageOutputs.boardReview
   const currentKey=skill.stage==='storyboard' && item.stageOutputs.storyboard?.shots?.length ? boardKey(item) : ''
@@ -317,14 +321,18 @@ export function PackageStageControl({
                   <div>
                     {suggestions.length > 0 && <div className="wf-engine-summary">
                       <strong>按稿件推荐资料</strong>
-                      <p>按主文件用途与稿件中的相同词语推荐，最多 4 份。勾选后随每次请求预载，会增加输入费用。未勾选的资料仍可按需读取。</p>
+                      <p>按主文件用途与稿件中的相同词语推荐，最多 4 份。未勾选的资料仍可按需读取。</p>
+                      <label className="block py-1"><input type="checkbox" className="wf-agent-check" checked={smart} onChange={e=>setSmart(e.target.checked)}/> 智能预载 · 自动加入匹配资料及其必读依赖</label>
+                      <p>每次请求{smart?'已选':'预计'}增加 {plan.paths.length} 份，共 {plan.chars.toLocaleString('zh-CN')} 字符。最多额外 2 万字符，会增加输入费用。关闭可恢复手选清单。</p>
+                      {smart && plan.paths.map(path=><p className="break-all" key={path}>自动加入 · {path}</p>)}
+                      {smart && plan.skipped.map(reason=><p className="break-all" key={reason}>已跳过 · {reason}</p>)}
                       {suggestions.map(({path,hits,chars})=><label key={path} className="block break-all py-1">
-                        <input type="checkbox" className="wf-agent-check" checked={validSelectedPaths.includes(path)} onChange={e=>setPaths(e.target.checked?[...validSelectedPaths,path]:validSelectedPaths.filter(p=>p!==path))}/> {path} · {chars.toLocaleString('zh-CN')} 字符 · 匹配「{hits.join('、')}」
+                        <input type="checkbox" className="wf-agent-check" disabled={smart} checked={validSelectedPaths.includes(path)} onChange={e=>setPaths(e.target.checked?[...validSelectedPaths,path]:validSelectedPaths.filter(p=>p!==path))}/> {path} · {chars.toLocaleString('zh-CN')} 字符 · 匹配「{hits.join('、')}」
                       </label>)}
                     </div>}
                   <details>
                     <summary>随主指令预载 {validSelectedPaths.length} 份资料</summary>
-                    <p>新任务按安装包决定创作方法。模型可按需批量读取包内文件，续答计入请求上限。正文支持阶段 JSON、同字段数组或单张 Markdown 表格。</p>
+                    <p>新任务按安装包决定创作方法。模型可按需批量读取包内文件，续答计入请求上限。正文支持阶段 JSON、单条对象、同字段数组、单张 Markdown 表格或编号分节（每行一个字段）。</p>
                     <p>已自动加入 {required.length} 份资料{routed.length ? `，其中洗稿路径 ${routed.filter(p => required.includes(p)).length}/${routed.length} 份（含条件资料）` : ''}。可手选补充，脚本不会执行。</p>
                     {missingRequired.length > 0 && (
                       <p role="alert" className="py-1 text-xs text-[var(--fos-danger-text,#f59e0b)]">
@@ -342,7 +350,7 @@ export function PackageStageControl({
                             <input
                               type="checkbox"
                               className="wf-agent-check"
-                              disabled={isRequired || !nonEmpty}
+                              disabled={isRequired || !nonEmpty || smart}
                               checked={nonEmpty && validSelectedPaths.includes(path)}
                               onChange={(e) =>
                                 setPaths(

@@ -16,14 +16,14 @@ export function quotations(text) {
     const after = text.slice(m.index + m[0].length, m.index + m[0].length + 16).trimStart()
     const words = letters(value.replace(range, ''))
     let kind = 'speech'
-    if (/(?:说|问|答|喊|念|旁白|对白|台词|画外音|\bsays?|\bdialogue|\bvoiceover)\s*[:：]?$/i.test(before))
+    if (/(?:说|问|答|喊|念|旁白|对白|台词|画外音|反问|追问|重复确认|出声确认|低声确认|\bsays?|\bdialogue|\bvoiceover)\s*[:：]?$/i.test(before))
       kind = 'speech'
     else if (
       words &&
       entries.at(-1)?.kind === 'speech' &&
       entries.at(-1)?.words === words &&
-      /^(?:的)?(?:尾音|余音|尾声|尾韵)(?=只作|在|延续|收束|淡出|继续|与|和|，|。)/.test(after) &&
-      /不重复|不起新句|不重新起句/.test(text.slice(m.index + m[0].length, m.index + m[0].length + 45))
+      /^(?:的)?(?:尾音|余音|尾声|尾韵)/.test(after) &&
+      /不重复|不起新句|不重新起句/.test(text.slice(m.index + m[0].length, m.index + m[0].length + 45).split(/[。！？；\n“”「」『』"]/)[0])
     )
       kind = 'reaction'
     else if (/^(?:等)?文字/.test(after) && /(?:不出现|禁止出现|不生成)$/.test(before)) kind = 'direction'
@@ -33,7 +33,7 @@ export function quotations(text) {
       /(?:标识|光标|牌面|投影|图牌|警示文字|画内文字|屏幕|显示屏|屏显|投射|浮现|hologram|display)(?:[^，。；！？\n“”]{0,12})$/i.test(
         before,
       ) ||
-      /^(?:数字光标|数字光牌|光牌|全息标识|（画内投影)/.test(after) ||
+      /^(?:数字光标|警示光标|时间光标|数字光牌|光牌|全息标识|（画内投影)/.test(after) ||
       (/(?:数字|数值|字样|文字|图案|符号)$/.test(before) && /^(?:是|为|属于)(?:[^，。；！？“”]{0,8})(?:投影|全息|光标|屏显)/.test(after)) ||
       /(?:光标|投影|屏幕|显示屏|时间轴|电子牌)[^。；！？\n“”]{0,22}(?:定格在|停在|显示为|停留在|切换到)[:：]?$/.test(before)
     )
@@ -41,6 +41,7 @@ export function quotations(text) {
     else if (/(?:招牌|包装|吊牌|路牌|铭牌|标签|sign|label)(?:上|写着|印有|上的字样| reads)?\s*[:：]?$/i.test(before))
       kind = 'prop'
     else if (
+      (/(?:如同|犹如|好似|像|如)$/.test(before) && /^(?:般|一般|一样|似的)/.test(after)) ||
       /^(?:的)?(?:手势|动作|疑问神情|神情|表情|姿势)/.test(after) ||
       /(?:堆成|形似|形如|形容为|比作|仿佛是)(?:的)?$/.test(before)
     )

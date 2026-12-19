@@ -49,6 +49,8 @@ const optional = {
     'negativeConstraints',
     'inputMode',
     'visualDescription',
+    'dialogue',
+    'voiceover',
   ],
 } as const
 const reserved = [
@@ -112,6 +114,36 @@ function field(key: string, value: string) {
   return value
 }
 
+// Recognise only explicit, numbered sections with one named field per line.
+// Never infer IDs or order from a heading, or merge prose into the previous field.
+function sectionRows(body: string, key: string, fields: string[], allowed: Set<string>) {
+  const labels = key === 'shots' ? '镜头|分镜|Shot' : key === 'scenes' ? '场景|Scene' : '资产|素材|Asset'
+  const header = new RegExp(`^#{1,6}\\s+(?:${labels})\\s*#?\\d+\\s*$`, 'i')
+  const lines = body.split(/\r?\n/)
+  if (!header.test(lines[0])) return
+  const rows: Record<string, unknown>[] = []
+  for (const line of lines) {
+    if (!line.trim()) continue
+    if (header.test(line)) {
+      rows.push({})
+      continue
+    }
+    const match = /^(?:[-*+]\s+)?(?:\*\*)?([\p{L}0-9_（）()]+)(?:\*\*)?\s*[:：]\s*(.+)$/u.exec(line.trim())
+    const name = match && (Object.hasOwn(aliases, match[1]) ? aliases[match[1]] : match[1])
+    const row = rows[rows.length - 1]
+    if (
+      !match ||
+      !name ||
+      !allowed.has(name) ||
+      Object.hasOwn(row, name) ||
+      (fields.includes(name) && !match[2].trim())
+    )
+      throw new PackageFormatError(`第 ${rows.length} 节的字段重复、未知或不完整，已保留原文。`)
+    row[name] = field(name, match[2].trim())
+  }
+  return rows
+}
+
 export function adaptStageRows(stage: WorkflowStage, action: string, raw: string) {
   if (!Object.hasOwn(contracts, stage) || !new RegExp(`^batch-workflow\\.${stage}(?:\\.chunk_\\d+)?$`).test(action))
     return
@@ -120,10 +152,28 @@ export function adaptStageRows(stage: WorkflowStage, action: string, raw: string
     .trim()
     .replace(/^```(?:markdown|md|json)\s*\n([\s\S]*?)\n```$/i, '$1')
     .trim()
-  if (body.startsWith('{') || body.startsWith('<') || /(?:DSML｜｜|DSML\|\|)/.test(body)) return
-  if (body.length > 400000) throw new PackageFormatError('成果超过适配上限，已保留原始返回。')
+  if (body.startsWith('<') || /(?:DSML｜｜|DSML\|\|)/.test(body)) return
+  const allowed = new Set([...fields, ...optional[key as keyof typeof optional]])
   let rows: unknown, format: string
-  if (body.startsWith('[')) {
+  if (body.startsWith('{')) {
+    // Leave envelopes, tools, and syntax recovery to the original protocols.
+    if (body.length > 400000) return
+    let row: Record<string, unknown>
+    try {
+      row = JSON.parse(body)
+    } catch {
+      return
+    }
+    if (fields.some((f) => !Object.hasOwn(row, f)) || Object.keys(row).some((k) => !allowed.has(k))) return
+    if (!uniqueKeys(body)) throw new PackageFormatError('单条 JSON 包含重复字段。')
+    rows = [row]
+    format = '单条 JSON'
+  } else if (body.length > 400000) throw new PackageFormatError('成果超过适配上限，已保留原始返回。')
+  else if (body.startsWith('#')) {
+    rows = sectionRows(body, key, fields, allowed)
+    if (!rows) return
+    format = 'Markdown 分节'
+  } else if (body.startsWith('[')) {
     try {
       rows = JSON.parse(body)
     } catch {
@@ -134,7 +184,6 @@ export function adaptStageRows(stage: WorkflowStage, action: string, raw: string
   } else {
     const lines = body.split(/\r?\n/)
     if (!lines[0].includes('|') || !/^\s*\|?\s*:?-{3,}/.test(lines[1] ?? '')) return
-    const allowed = new Set([...fields, ...optional[key as keyof typeof optional]])
     const headers = cells(lines[0]).map((h) => (Object.hasOwn(aliases, h) ? aliases[h] : h))
     const divider = cells(lines[1])
     if (
