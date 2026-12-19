@@ -350,13 +350,14 @@ import { evaluateWorkflowQuality } from '@/lib/batch-workflow/quality'
 import {
   applyWorkspaceDefaultSkillsToTemplateStages,
   createBatchRun,
+  initialSkillBindings,
   createWorkflowTemplate,
   listWorkflowSkills,
   listWorkflowTemplates,
   resolveWorkflowSkill,
   updateBatchRunStageConfig,
 } from '@/lib/batch-workflow/service'
-import type { WorkflowSkillDTO, WorkflowStage } from '@/lib/batch-workflow/types'
+import { createInitialStageStates, type WorkflowSkillDTO, type WorkflowStage } from '@/lib/batch-workflow/types'
 import { isSyncedPlatformCustomSkill } from '@/components/batch-workflow/stages/_helpers'
 import {
   importJikeaiSkillSuite,
@@ -1113,6 +1114,14 @@ describe('LanmiaoTV service integration contract for jike-director-suite-v1', ()
       stage: 'storyboard',
     })
     expect(resolvedCanonicalLatest.version).toBe(2)
+    for (const [skillId, version] of [[s4UuidV1, 1], [s4UuidV2, 2], [resolvedCanonicalLatest.id, 2]] as const) {
+      const template = {
+        ...patchedRun.templateSnapshot,
+        stages: patchedRun.templateSnapshot.stages.map((s) => s.stage === 'storyboard' ? { ...s, skillId } : s),
+      }
+      const bindings = await initialSkillBindings(CAOSHUANG_ID, template)
+      expect(createInitialStageStates(template, bindings).storyboard).toMatchObject({ skillId, skillVersion: version })
+    }
     expect(s4UuidV2).not.toBe(s4UuidV1)
   })
 })

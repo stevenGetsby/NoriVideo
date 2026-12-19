@@ -1558,16 +1558,18 @@ export function getFirstEnabledStage(
 
 export function createInitialStageStates(
   template: Pick<WorkflowTemplateDTO, 'stages'>,
+  bindings: Partial<Record<WorkflowStage, Pick<WorkflowSkillDTO, 'id' | 'slug' | 'version'>>> = {},
 ): Record<WorkflowStage, BatchStageState> {
   const states = {} as Record<WorkflowStage, BatchStageState>
   for (const stage of WORKFLOW_STAGES) {
     const cfg = template.stages.find((item) => item.stage === stage)
+    const binding = bindings[stage]
     states[stage] = {
       status: cfg && cfg.enabled === false ? 'skipped' : 'pending',
-      skillSlug: cfg?.skillSlug || '',
-      skillId: cfg?.skillId ?? null,
+      skillSlug: binding?.slug ?? cfg?.skillSlug ?? '',
+      skillId: binding?.id ?? cfg?.skillId ?? null,
       skillName: null,
-      skillVersion: 1,
+      skillVersion: binding?.version,
       startedAt: null,
       finishedAt: null,
       durationMs: null,

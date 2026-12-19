@@ -3338,14 +3338,37 @@ async function hydrateBatchItemSeeds(
   })
 }
 
+// Resolve once per batch, including items appended after a binding change. No package hydration.
+export async function initialSkillBindings(ownerId: string, template: WorkflowTemplateSnapshot) {
+  const rows = await prisma.workflowSkill.findMany({
+    where: { OR: [{ userId: null }, { userId: ownerId }] },
+    orderBy: [{ version: 'desc' }, { updatedAt: 'desc' }],
+  })
+  const skills = rows.filter((r) => isWorkflowStage(r.stage)).map(mapWorkflowSkillRow)
+  const bindings: Partial<Record<WorkflowStage, Pick<WorkflowSkillDTO, 'id' | 'slug' | 'version'>>> = {}
+  for (const { stage, skillId, skillSlug } of template.stages) {
+    if (!stageUsesWorkflowSkill(stage) || (!skillId && !skillSlug)) continue
+    const candidates = skills.filter((s) => s.stage === stage)
+    // Preserve pinned platform UUIDs before collapsing versions into builtin aliases.
+    const skill = candidates.find((s) => s.id === skillId) ?? selectResolvedWorkflowSkill({
+      stage, skillId, skillSlug, track: template.track,
+      workspaceSkills: candidates.filter((s) => !s.isBuiltin),
+      builtinSkills: mergeBuiltinWithPlatformOverrides(candidates.filter((s) => s.isBuiltin), getBuiltinWorkflowSkills({ stage })),
+    })
+    if (skill) bindings[stage] = { id: skill.id, slug: skill.slug, version: skill.version }
+  }
+  return bindings
+}
+
 function buildInitialBatchItemRecord(params: {
+  bindings: Awaited<ReturnType<typeof initialSkillBindings>>
   index: number
   title: string
   inputPayload: BatchItemInputPayload
   templateSnapshot: WorkflowTemplateSnapshot
 }) {
   const firstStage = getFirstEnabledStage(params.templateSnapshot.stages)
-  const stageStates = createInitialStageStates(params.templateSnapshot)
+  const stageStates = createInitialStageStates(params.templateSnapshot, params.bindings)
   const stageOutputs: BatchItemStageOutputs = {}
   let currentStage: WorkflowStage = firstStage
 
@@ -3657,6 +3680,7 @@ export async function createBatchRun(params: {
   // BILL-049: Enforce membership maxBatchSize on ALL batch creation entry points (including POST /api/projects)
   await assertWorkspaceBatchSizeAllowed(params.workspaceOwnerId, rawItems.length)
   const hydratedSeeds = await hydrateBatchItemSeeds(params.workspaceOwnerId, rawItems)
+  const bindings = hydratedSeeds.length ? await initialSkillBindings(params.workspaceOwnerId, templateSnapshot) : {}
 
   const title = cleanText(params.input.title)
     || (hydratedSeeds.length > 0
@@ -3683,6 +3707,7 @@ export async function createBatchRun(params: {
             items: {
               create: hydratedSeeds.map((seed, index) =>
                 buildInitialBatchItemRecord({
+                  bindings,
                   index,
                   title: seed.title,
                   inputPayload: seed.inputPayload,
@@ -4077,6 +4102,7 @@ export async function addItemsToBatchRun(params: {
 
   const mappedRun = mapBatchRunRow(existing)
   const hydratedSeeds = await hydrateBatchItemSeeds(params.workspaceOwnerId, params.items)
+  const bindings = await initialSkillBindings(params.workspaceOwnerId, mappedRun.templateSnapshot)
 
   const createdRows = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
     // BILL-049: Serialize concurrent POST /items against the parent batch_runs row and re-check total count
@@ -4101,6 +4127,7 @@ export async function addItemsToBatchRun(params: {
     for (let i = 0; i < hydratedSeeds.length; i += 1) {
       const seed = hydratedSeeds[i]
       const record = buildInitialBatchItemRecord({
+        bindings,
         index: startIndex + i,
         title: seed.title,
         inputPayload: seed.inputPayload,
