@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest } from 'next/server'
+import { workflowJson } from '@/lib/batch-workflow/workflow-response'
 import { apiHandler, ApiError } from '@/lib/api-errors'
 import { isErrorResponse, requireUserAuth } from '@/lib/api-auth'
 import { getWorkspaceActor, isProjectHiddenFromActor } from '@/lib/collaboration/access'
@@ -86,7 +87,7 @@ export const POST = apiHandler(async (
     items,
   })
 
-  return NextResponse.json({
+  return workflowJson(authResult.session, {
     run: result.run,
     addedItems: result.addedItems,
   }, { status: 201 })
@@ -142,7 +143,7 @@ export const DELETE = apiHandler(async (
     itemId,
   })
 
-  return NextResponse.json({
+  return workflowJson(authResult.session, {
     ok: true,
     deletedItemId: result.id,
     run: result.run,

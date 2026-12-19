@@ -313,18 +313,19 @@ describe('workflow execution queue and recovery', () => {
     } finally {vi.unstubAllEnvs()}
   })
 
-  it('routes an existing manual project through Agent on ordinary rerun and persists actual execution evidence', async () => {
-    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_ACTOR', 'ws-1')
-    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_IDS', 'skill-1')
+  it.each(['ws-1', 'team-member', 'personal-creator'])('routes %s through the bound Agent on ordinary rerun and persists actual execution evidence', async actorId => {
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_ACTOR', 'prior-tester')
+    vi.stubEnv('WORKFLOW_PACKAGE_AGENT_IDS', 'unrelated-package')
     try {
       const instructions = '强制先读取 `references/rules.md`，再读取 `references/check.md`。'
       const files = { 'SKILL.md': instructions, 'references/rules.md': '原稿核对协议', 'references/check.md': '审核记录规范' }
       serviceMock.resolveWorkflowSkill.mockResolvedValue({ ...skill(), persistedPackage: true, packageOrigin: 'stored',
         skillPackage: { files, instructions, skillMd: instructions, dirName: 'test', frontmatter: { name: 'test', stage: 'script_rewrite' } },
       })
-      const args = { workspaceOwnerId: 'ws-1', actorId: 'ws-1', batchRunId: 'run-1', itemId: 'item-0', stage: 'script_rewrite' as const, skillIdOverride: 'skill-1', forceRerun: true }
+      const args = { workspaceOwnerId: 'ws-1', actorId, batchRunId: 'run-1', itemId: 'item-0', stage: 'script_rewrite' as const, forceRerun: true }
       await runBatchItemStage(args)
       const { payload, id } = db.tasks[0]
+      expect(payload.actorId).toBe(actorId)
       expect(payload.stageParamsOverride.packageAgentV2.paths).toEqual(['references/rules.md','references/check.md'])
       const done = await runBatchItemStage({ ...args, taskId: id, executionKey: payload.executionKey, stageParamsOverride: payload.stageParamsOverride })
       expect(done.outcome).toBe('waiting_review')

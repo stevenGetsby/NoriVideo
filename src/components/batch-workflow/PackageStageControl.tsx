@@ -1,4 +1,5 @@
 'use client'
+import { MemberAgentControl } from './MemberAgentControl'
 import { planReferences, suggestReferences } from '@/lib/batch-workflow/reference-plan'
 import { repairPlan } from '@/lib/batch-workflow/board-repair'
 import { boardKey, currentBoardWarnings } from '@/lib/batch-workflow/board-direction'
@@ -83,7 +84,8 @@ export function PackageStageControl({
       item.stageOutputs.script_analysis?.fullScriptText || item.inputPayload?.pastedScript || ''
     return suggestReferences(instructions,files,required,source)
   },[open,files,instructions,required,skill.stage,item])
-  if (!pkg || stageEngine(skill,skill.stage,skill.executionSource,manual) !== 'package_agent') return null
+  if (stageEngine(skill,skill.stage,skill.executionSource,manual) !== 'package_agent') return null
+  if (!pkg) return <MemberAgentControl skill={skill} item={item} onRun={onRun} />
   const existing = item.stageOutputs.packageReports?.[skill.stage]
   const report = existing?.skillId === skill.id && existing.version === skill.version ? existing : null
   const state = item.stageStates[skill.stage]

@@ -288,6 +288,7 @@ export function mapWorkflowSkillRow(row: {
 }
 
 export interface WorkflowSkillSummaryDTO {
+  persistedPackage?: boolean
   packageOrigin?: WorkflowSkillDTO['packageOrigin']
   id: string
   userId: string | null
@@ -309,6 +310,7 @@ export interface WorkflowSkillSummaryDTO {
 export function toWorkflowSkillSummary(skill: WorkflowSkillDTO): WorkflowSkillSummaryDTO {
   return {
     ...(skill.packageOrigin ? { packageOrigin: skill.packageOrigin } : {}),
+    ...(skill.persistedPackage && skill.packageOrigin === 'stored' && skill.skillPackage?.files['SKILL.md']?.trim() ? { persistedPackage: true } : {}),
     id: skill.id,
     userId: skill.userId,
     isBuiltin: skill.isBuiltin,
@@ -665,6 +667,7 @@ export function mergeBuiltinWithPlatformOverrides(
       outputSchema: override.outputSchema,
       modelPreferences: override.modelPreferences,
       qcRules: override.qcRules,
+      ...(override.packageOrigin === 'stored' ? { packageOrigin: override.packageOrigin, persistedPackage: override.persistedPackage } : {}),
       skillPackage: override.skillPackage || (
         override.systemPrompt.trim() !== staticSkill.systemPrompt.trim()
           ? resolveSkillPackage(override)
@@ -822,7 +825,7 @@ export async function listWorkflowSkills(params: {
     customSkills = Array.from(latestBySlug.values())
   }
 
-  const dbBuiltinSkills = dbSkills.filter((s) => s.isBuiltin)
+  const dbBuiltinSkills = await hydrateWorkflowSkillsWithPackages(dbSkills.filter((s) => s.isBuiltin))
   const overriddenSlugs = new Set(customSkills.map((s) => s.slug))
   const customDefaultTrackStages = new Set(
     customSkills
