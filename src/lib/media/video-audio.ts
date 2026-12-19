@@ -65,10 +65,17 @@ export async function normalizeUploadedVideo(video: Buffer): Promise<Buffer> {
 }
 
 /**
- * Extract a clean, provider-friendly mono MP3 track from a generated video.
+ * Extract a mono MP3 track; background music and effects remain in the audio.
  * Keeping this server-side avoids browser codec and storage CORS differences.
  */
-export async function extractVoiceAudioFromVideo(video: Buffer): Promise<Buffer> {
+export async function extractVoiceAudioFromVideo(
+  video: Buffer,
+  clip?: { startSec: number; endSec: number },
+): Promise<Buffer> {
+  if (clip && (!Number.isFinite(clip.startSec) || !Number.isFinite(clip.endSec)
+    || clip.startSec < 0 || clip.endSec - clip.startSec < 0.5 || clip.endSec - clip.startSec > 30)) {
+    throw new Error('请选择 0.5–30 秒的有效音频区间。')
+  }
   if (video.length === 0) throw new Error('试镜视频内容为空，无法提取音轨。')
 
   const directory = await mkdtemp(path.join(tmpdir(), 'nori-character-audition-'))
@@ -83,6 +90,7 @@ export async function extractVoiceAudioFromVideo(video: Buffer): Promise<Buffer>
         '-hide_banner', '-loglevel', 'error', '-y',
         '-i', inputPath,
         '-map', '0:a:0',
+        ...(clip ? ['-ss', String(clip.startSec), '-t', String(clip.endSec - clip.startSec)] : []),
         '-vn',
         '-ac', '1',
         '-ar', '48000',

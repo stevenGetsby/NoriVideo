@@ -267,3 +267,25 @@
 .wf-group-preview strong { color: var(--workspace-text); }
 .wf-board-mode .wf-board-warning { color: var(--workspace-text); border-inline-start: 3px solid var(--workspace-accent); padding-inline-start: 10px; }
 @media(max-width: 520px) { .wf-board-mode { padding: 12px; } .wf-board-mode-row button { padding-inline: 6px; font-size: 12px; } }
+
+.wf-voice-clip { max-height: 90dvh; color: var(--workspace-text); }
+.wf-voice-clip-body { display: grid; gap: 14px; overflow-y: auto; min-width: 0; }
+.wf-voice-clip-body p { margin: 0; line-height: 1.6; overflow-wrap: anywhere; }
+.wf-voice-clip-video { display: block; width: 100%; max-height: 30dvh; background: #000; border-radius: 8px; }
+.wf-voice-clip-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.wf-voice-clip :is(fieldset,legend) { padding: 0; border: 0; margin: 0; min-width: 0; }
+.wf-voice-clip legend { margin-bottom: 10px; }
+.wf-voice-clip-fields label { display: grid; gap: 8px; min-width: 0; }
+.wf-voice-clip-fields .fos-input { width: 100%; min-width: 0; }
+.wf-voice-clip input[type=range] { appearance: none; width: 100%; height: 6px; margin: 10px 0; border-radius: 3px; background: var(--workspace-border); cursor: pointer; }
+.wf-voice-clip input[type=range]::-webkit-slider-thumb { appearance: none; width: 18px; height: 18px; border-radius: 50%; background: var(--workspace-accent); border: 2px solid var(--workspace-control); }
+.wf-voice-clip input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: var(--workspace-accent); border: 2px solid var(--workspace-control); }
+.wf-voice-clip :focus-visible { outline: 2px solid var(--workspace-accent); outline-offset: 3px; }
+.wf-voice-clip :disabled { opacity: .55; cursor: not-allowed; }
+.wf-voice-clip-actions, .wf-voice-clip-characters { display: flex; flex-wrap: wrap; gap: 8px; }
+.wf-voice-clip-characters { max-height: 180px; overflow-y: auto; }
+.wf-voice-clip-characters .wf-btn { max-width: 100%; height: auto; min-height: 32px; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.wf-voice-clip [aria-pressed=true] { border-color: var(--workspace-accent); color: var(--workspace-accent); }
+.wf-voice-clip-sample { display: grid; gap: 12px; border-top: 1px solid var(--workspace-border); padding-top: 14px; }
+.wf-voice-clip-confirm { display: flex; align-items: center; gap: 8px; }
+@media(max-width: 520px) { .wf-voice-clip-fields { grid-template-columns: minmax(0,1fr); } }
