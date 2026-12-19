@@ -29,6 +29,9 @@ export function ShotVoiceClipDialog({ shotId, title, take, videoUrl, characters,
   const [start, setStart] = useState(0)
   const [end, setEnd] = useState(Math.min(10, take.durationSec))
   const [duration, setDuration] = useState(take.durationSec)
+  const [position, setPosition] = useState(0)
+  const [playing, setPlaying] = useState(false)
+  const previewingRange = useRef(false)
   const [sample, setSample] = useState<(VoiceClipResult & { start: number; end: number }) | null>(null)
   const [characterId, setCharacterId] = useState('')
   const [confirmed, setConfirmed] = useState(false)
@@ -50,7 +53,6 @@ export function ShotVoiceClipDialog({ shotId, title, take, videoUrl, characters,
     return () => previous?.focus()
   }, [])
   useEffect(() => {
-    video.current?.pause()
     audio.current?.pause()
     setListening(false)
     setConfirmed(false)
@@ -80,10 +82,42 @@ export function ShotVoiceClipDialog({ shotId, title, take, videoUrl, characters,
     } catch (e) { setError(e instanceof Error ? e.message : '绑定失败，请重试。') }
     finally { setBusy(false) }
   }
+  const toggleSource = async () => {
+    const source = video.current
+    if (!source) return
+    audio.current?.pause()
+    setListening(false)
+    previewingRange.current = false
+    if (!source.paused) { source.pause(); return }
+    if (source.ended || source.currentTime >= duration) { source.currentTime = 0; setPosition(0) }
+    try { await source.play() }
+    catch { setError('无法播放来源视频，请重试。') }
+  }
+  const markPosition = (boundary: 'start' | 'end') => {
+    const source = video.current
+    if (!source) return
+    // Read the media clock at click time; timeupdate events are less frequent.
+    const seconds = Math.min(duration, Math.round(source.currentTime * 100) / 100)
+    previewingRange.current = false
+    if (boundary === 'start') setStart(seconds)
+    else setEnd(seconds)
+    setPosition(seconds)
+    setError('')
+  }
+  const seekSource = (seconds: number) => {
+    const source = video.current
+    if (!source || !Number.isFinite(seconds)) return
+    previewingRange.current = false
+    source.currentTime = Math.min(duration, Math.max(0, seconds))
+    setPosition(source.currentTime)
+  }
   const previewSource = async () => {
     if (!video.current || !valid) return
     audio.current?.pause()
+    setListening(false)
+    previewingRange.current = true
     video.current.currentTime = start
+    setPosition(start)
     try { await video.current.play() }
     catch { setError('无法播放来源视频，请重试。') }
   }
@@ -121,22 +155,47 @@ export function ShotVoiceClipDialog({ shotId, title, take, videoUrl, characters,
               const d = video.current?.duration
               if (d && Number.isFinite(d)) { setDuration(d); setEnd((e) => Math.min(e, d)) }
             }}
-            onTimeUpdate={() => { if (video.current && video.current.currentTime >= end) video.current.pause() }}
+            onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => { setPlaying(false); previewingRange.current = false }}
+            onSeeked={() => { if (video.current) setPosition(video.current.currentTime) }}
+            onTimeUpdate={() => {
+              const source = video.current
+              if (!source) return
+              setPosition(source.currentTime)
+              if (previewingRange.current && source.currentTime >= end) {
+                source.pause()
+                source.currentTime = end
+                setPosition(end)
+                previewingRange.current = false
+              }
+            }}
             onError={() => setError('来源视频无法加载，请关闭后重新选择。')} />
+          <div className="wf-voice-clip-player">
+            <div className="wf-voice-clip-actions">
+              <button type="button" className="wf-btn wf-btn-primary" disabled={busy} onClick={() => void toggleSource()}>{playing ? '暂停原片' : '播放原片'}</button>
+              <span className="wf-voice-clip-time" aria-label="当前播放时间">{position.toFixed(2)} / {duration.toFixed(2)} 秒</span>
+            </div>
+            <input aria-label="原片播放进度" type="range" min={0} max={duration} step={0.01} value={Math.min(position, duration)} disabled={busy}
+              onChange={(e) => seekSource(Number(e.target.value))} />
+            <div className="wf-voice-clip-actions">
+              <button type="button" className="wf-btn" disabled={busy} onClick={() => markPosition('start')}>设为起点</button>
+              <button type="button" className="wf-btn" disabled={busy} onClick={() => markPosition('end')}>设为终点</button>
+            </div>
+            <p>先播放原片，听到需要的位置时标记起点和终点。也可暂停、拖动播放进度后标记。</p>
+          </div>
           <fieldset disabled={busy} className="wf-voice-clip-fields">
             <legend>截取区间（0.5–30 秒）</legend>
-            <label>起点（秒）<input className="fos-input" aria-label="截取起点" type="number" min={0} max={duration} step={0.1} value={Number.isFinite(start) ? start : ''}
+            <label>起点（秒）<input className="fos-input" aria-label="截取起点" type="number" min={0} max={duration} step={0.01} value={Number.isFinite(start) ? start : ''}
               onChange={(e) => setStart(e.target.value === '' ? NaN : Number(e.target.value))} />
-              <input aria-label="拖动截取起点" type="range" min={0} max={duration} step={0.1} value={Number.isFinite(start) ? start : 0}
+              <input aria-label="拖动截取起点" type="range" min={0} max={duration} step={0.01} value={Number.isFinite(start) ? start : 0}
                 onChange={(e) => setStart(Number(e.target.value))} /></label>
-            <label>终点（秒）<input className="fos-input" aria-label="截取终点" type="number" min={0} max={duration} step={0.1} value={Number.isFinite(end) ? end : ''}
+            <label>终点（秒）<input className="fos-input" aria-label="截取终点" type="number" min={0} max={duration} step={0.01} value={Number.isFinite(end) ? end : ''}
               onChange={(e) => setEnd(e.target.value === '' ? NaN : Number(e.target.value))} />
-              <input aria-label="拖动截取终点" type="range" min={0} max={duration} step={0.1} value={Number.isFinite(end) ? end : 0}
+              <input aria-label="拖动截取终点" type="range" min={0} max={duration} step={0.01} value={Number.isFinite(end) ? end : 0}
                 onChange={(e) => setEnd(Number(e.target.value))} /></label>
           </fieldset>
           {!valid && <p role="status">请在视频时长内选择 0.5–30 秒的区间，终点须晚于起点。</p>}
           <div className="wf-voice-clip-actions">
-            <button type="button" className="wf-btn" disabled={!valid || busy} onClick={() => void previewSource()}>试听区间</button>
+            <button type="button" className="wf-btn" disabled={!valid || busy} onClick={() => void previewSource()}>试听选段</button>
             <button type="button" className="wf-btn" disabled={busy} onClick={() => { video.current?.pause(); audio.current?.pause(); setListening(false) }}>停止</button>
             <button type="button" className="wf-btn wf-btn-primary" disabled={!valid || busy || sampleMatches} onClick={() => void extract()}>
               {busy ? '处理中…' : sampleMatches ? '已截取' : '截取音频'}</button>
@@ -156,7 +215,7 @@ export function ShotVoiceClipDialog({ shotId, title, take, videoUrl, characters,
               {character.voiceMaterialId && <p>采用后将替换「{character.name}」当前绑定的音色，原音频仍保留在素材库。</p>}
               <label className="wf-voice-clip-confirm"><input type="checkbox" role="switch" className="wf-switch" checked={confirmed} disabled={busy}
                 onChange={(e) => setConfirmed(e.target.checked)} />我已试听，确认这段声音属于「{character.name}」</label>
-              <p>绑定为角色卡的默认声音参考。后续生成是否可用，取决于所选模型和输入方式；已有视频不变。</p>
+              <p>只绑定当前工作流条目的 S3 角色卡，资产库中角色图的音色保持不变。后续生成能否使用音色取决于模型和输入方式。</p>
               <button type="button" className="wf-btn wf-btn-primary" disabled={busy || !confirmed} onClick={() => void bind()}>绑定到角色卡</button>
             </>}
           </div>}

@@ -18,13 +18,51 @@ beforeEach(async () => {
   vi.clearAllMocks()
   extract.mockResolvedValue({ materialId: 'voice', url: '/media/voice', title: '镜头 3 · v2 · 0–10 秒', durationSeconds: 10 })
   bind.mockResolvedValue(undefined)
-  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
-  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: true })
+    this.dispatchEvent(new Event('pause'))
+  })
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: false })
+    this.dispatchEvent(new Event('play'))
+    return Promise.resolve()
+  })
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   await act(async () => { root.render(<ShotVoiceClipDialog shotId="shot" title="来源镜头" take={take} videoUrl="/video/take.mp4"
     characters={characters} onExtract={extract} onBind={bind} onClose={close} />) })
 })
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks() })
+it('plays first and marks the current playback positions without interrupting listening', async () => {
+  const source = document.querySelector('video')!
+  await click('播放原片')
+  expect(source.paused).toBe(false)
+  await act(async () => { source.currentTime = 2; source.dispatchEvent(new Event('timeupdate')) })
+  source.currentTime = 2.3
+  await click('设为起点')
+  expect((document.querySelector('[aria-label="截取起点"]') as HTMLInputElement).value).toBe('2.3')
+  expect(source.paused).toBe(false)
+  expect(source.currentTime).toBe(2.3)
+  await act(async () => { source.currentTime = 6.7; source.dispatchEvent(new Event('timeupdate')) })
+  await click('设为终点')
+  expect((document.querySelector('[aria-label="截取终点"]') as HTMLInputElement).value).toBe('6.7')
+  expect(source.paused).toBe(false)
+  expect(extract).not.toHaveBeenCalled()
+  await click('截取音频')
+  expect(extract).toHaveBeenCalledWith(expect.objectContaining({ startSec: 2.3, endSec: 6.7 }))
+})
+it('stops only selected-range playback at the endpoint and allows resuming the original beyond it', async () => {
+  const source = document.querySelector('video')!
+  await act(async () => { source.currentTime = 4; source.dispatchEvent(new Event('timeupdate')) })
+  await click('设为终点')
+  await click('试听选段')
+  expect(source.currentTime).toBe(0)
+  await act(async () => { source.currentTime = 4.1; source.dispatchEvent(new Event('timeupdate')) })
+  expect(source.paused).toBe(true)
+  await click('播放原片')
+  await act(async () => { source.currentTime = 5; source.dispatchEvent(new Event('timeupdate')) })
+  expect(source.paused).toBe(false)
+  expect(document.querySelector('[aria-label="原片播放进度"]')).toBeTruthy()
+})
 it('requires a successful extraction and explicit speaker confirmation before replacing the voice', async () => {
   expect(document.activeElement).toBe(document.querySelector('[role=dialog]'))
   await click('截取音频')
