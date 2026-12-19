@@ -54,6 +54,7 @@ import { useStuckToolbar } from './useStuckToolbar'
 import { ShotPicker } from './ShotPicker'
 import { takeMatch, usableMatch } from '@/lib/batch-workflow/video-version'
 import { MediaStageProgress, StageCostMeta, type StageCostInfo } from './StageProgress'
+import type { VoiceLibraryConsent, VoiceLibraryPlan } from '@/lib/batch-workflow/voice-library'
 import { ShotVoiceClipDialog, type VoiceClipResult, type VoiceClipSelection } from './ShotVoiceClipDialog'
 import { Stage5ExportModal } from './Stage5ExportModal'
 import {
@@ -99,7 +100,8 @@ export interface Stage5ScreeningRoomViewProps {
     stageParamsOverride?: VideoGenStageParams | null
   }) => Promise<void>
   onExtractVoiceClip?: (selection: VoiceClipSelection) => Promise<VoiceClipResult>
-  onBindVoiceClip?: (payload: { assetItemId: string; voiceMaterialId: string }) => Promise<void>
+  onPreviewVoiceLibrary?: (assetId: string, voiceId: string) => Promise<VoiceLibraryPlan>
+  onBindVoiceClip?: (payload: { assetItemId: string; voiceMaterialId: string; librarySync?: VoiceLibraryConsent }) => Promise<void>
   onUpdateShotDuration?: (shotId: string, durationSec: number) => Promise<void>
   onSelectTake: (shotId: string, takeIndex: number) => Promise<void>
   onMaterializeCanvas: (forceNew?: boolean) => Promise<void>
@@ -191,6 +193,7 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
   expectedTakeSeconds = DEFAULT_VIDEO_TAKE_SECONDS,
   onGenerateVideos,
   onExtractVoiceClip,
+  onPreviewVoiceLibrary,
   onBindVoiceClip,
   onUpdateShotDuration,
   onSelectTake,
@@ -1672,7 +1675,7 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
       {voiceSource && onExtractVoiceClip && onBindVoiceClip ? (
         <ShotVoiceClipDialog {...voiceSource}
           characters={(assetsArtifact?.items || []).filter((a) => a.kind === 'character')}
-          onExtract={onExtractVoiceClip} onBind={onBindVoiceClip} onClose={() => setVoiceSource(null)} />
+          onPreviewLibrary={onPreviewVoiceLibrary} onExtract={onExtractVoiceClip} onBind={onBindVoiceClip} onClose={() => setVoiceSource(null)} />
       ) : null}
       {promptModalOpen && editingShot ? (
         <ViewportDialogLayer>

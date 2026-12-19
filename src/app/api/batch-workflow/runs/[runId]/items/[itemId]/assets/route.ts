@@ -1,10 +1,12 @@
 import { NextRequest } from 'next/server'
 import { workflowJson } from '@/lib/batch-workflow/workflow-response'
 import { apiHandler, ApiError } from '@/lib/api-errors'
-import { isErrorResponse, requireUserAuth } from '@/lib/api-auth'
+import { isErrorResponse, requireUserAuth, requireUserPermission } from '@/lib/api-auth'
 import { setAccountActorContext } from '@/lib/account/request-context'
 import { getWorkspaceActor, isProjectHiddenFromActor } from '@/lib/collaboration/access'
 import { resolveTaskLocale } from '@/lib/task/resolve-locale'
+import { prisma } from '@/lib/prisma'
+import { resolveVoiceLibraryPlan } from '@/lib/batch-workflow/voice-library'
 import { getBatchRunById } from '@/lib/batch-workflow/service'
 import {
   bindBatchItemAssetMaterial,
@@ -162,6 +164,26 @@ export const POST = apiHandler(async (
     })
   }
 
+  if (body.action === 'previewVoiceLibrary' || (body.action === 'bind' && body.librarySync !== undefined)) {
+    const writeAuth = await requireUserPermission(['assetWrite'])
+    if (isErrorResponse(writeAuth)) return writeAuth
+    if (writeAuth.session.user.id !== authResult.session.user.id) throw new ApiError('FORBIDDEN')
+  }
+
+  if (body.action === 'previewVoiceLibrary') {
+    const run = await getBatchRunById({ workspaceOwnerId: actor.workspaceOwnerId, runId: trimmedRunId, includeItems: true })
+    const item = run?.items?.find((entry) => entry.id === trimmedItemId)
+    const asset = item?.stageOutputs.asset_extraction?.items.find((entry) => entry.id === body.assetItemId)
+    const voiceId = typeof body.voiceMaterialId === 'string' ? body.voiceMaterialId.trim() : ''
+    if (!run || !item || !asset || !voiceId) throw new ApiError('INVALID_PARAMS')
+    if (item.revision !== body.expectedRevision) throw new ApiError('STALE_REVISION')
+    const { plan } = await resolveVoiceLibraryPlan(prisma, {
+      session: authResult.session, userId: actor.workspaceOwnerId, projectId: run.projectId,
+      runId: run.id, itemId: item.id, revision: item.revision ?? 0, asset, voiceId,
+    })
+    return workflowJson(authResult.session, { plan })
+  }
+
   if (body.action === 'bind') {
     const assetItemId = typeof body.assetItemId === 'string' ? body.assetItemId.trim() : ''
     if (!assetItemId) {
@@ -184,7 +206,12 @@ export const POST = apiHandler(async (
       throw new ApiError('INVALID_PARAMS', { message: 'selectVersionIndex 必须为非负整数或 null。' })
     }
 
+    const consent = body.librarySync
+    if (consent !== undefined && (!isPlainObject(consent) || typeof consent.token !== 'string' || !consent.token ||
+      typeof consent.replace !== 'boolean' || !body.voiceMaterialId || body.clearVoice || body.materialId ||
+      body.selectVersionIndex != null || typeof body.expectedRevision !== 'number')) throw new ApiError('INVALID_PARAMS')
     const result = await bindBatchItemAssetMaterial({
+      ...(isPlainObject(consent) ? { librarySync: { session: authResult.session, consent: { token: String(consent.token), replace: consent.replace === true } } } : {}),
       workspaceOwnerId: actor.workspaceOwnerId,
       batchRunId: trimmedRunId,
       itemId: trimmedItemId,
@@ -208,5 +235,5 @@ export const POST = apiHandler(async (
     })
   }
 
-  throw new ApiError('INVALID_PARAMS', { message: 'action 必须为 generate、generate_reverse_angle 或 bind。' })
+  throw new ApiError('INVALID_PARAMS', { message: 'action 必须为 generate、generate_reverse_angle、previewVoiceLibrary 或 bind。' })
 })

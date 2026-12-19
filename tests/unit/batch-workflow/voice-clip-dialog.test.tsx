@@ -75,6 +75,31 @@ it('requires a successful extraction and explicit speaker confirmation before re
   expect(bind).toHaveBeenCalledWith({ assetItemId: 'role', voiceMaterialId: 'voice' })
   expect(close).toHaveBeenCalledOnce()
 })
+async function openLibrary(preview = vi.fn().mockResolvedValue({ token: 'version', title: '主角色图', inherited: true, replace: true })) {
+  await act(async () => { root.render(<ShotVoiceClipDialog key="sync" shotId="shot" title="来源镜头" take={take} videoUrl="/video/take.mp4"
+    characters={characters} onExtract={extract} onPreviewLibrary={preview} onBind={bind} onClose={close} />) })
+  await click('截取音频'); await click('林晚')
+  return [...document.querySelectorAll<HTMLInputElement>('input[type=checkbox]')]
+}
+it('requires separate confirmation to replace a library voice even for an inherited look', async () => {
+  const [speaker, sync, replace] = await openLibrary()
+  expect(sync.checked).toBe(true)
+  expect(document.body.textContent).toContain('主角色「主角色图」')
+  await act(async () => speaker.click())
+  expect(button('绑定并同步到资产库').disabled).toBe(true)
+  await act(async () => replace.click())
+  await click('绑定并同步到资产库')
+  expect(bind).toHaveBeenCalledWith({ assetItemId: 'role', voiceMaterialId: 'voice', librarySync: { token: 'version', replace: true } })
+})
+it('allows explicit local-only binding when the library image is unavailable', async () => {
+  const [speaker, sync] = await openLibrary(vi.fn().mockRejectedValue(new Error('无可用图片')))
+  expect(document.body.textContent).toContain('无可用图片')
+  expect(button('绑定并同步到资产库').disabled).toBe(true)
+  await act(async () => sync.click())
+  await act(async () => speaker.click())
+  await click('绑定到角色卡')
+  expect(bind).toHaveBeenCalledWith({ assetItemId: 'role', voiceMaterialId: 'voice' })
+})
 it('keeps the extracted sample available after a concurrent binding conflict', async () => {
   await click('截取音频'); await click('林晚')
   bind.mockRejectedValueOnce(new Error('服务器已有更新'))

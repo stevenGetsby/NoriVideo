@@ -289,5 +289,8 @@
 .wf-voice-clip-characters .wf-btn { max-width: 100%; height: auto; min-height: 32px; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .wf-voice-clip [aria-pressed=true] { border-color: var(--workspace-accent); color: var(--workspace-accent); }
 .wf-voice-clip-sample { display: grid; gap: 12px; border-top: 1px solid var(--workspace-border); padding-top: 14px; }
-.wf-voice-clip-confirm { display: flex; align-items: center; gap: 8px; }
+.wf-voice-clip-confirm { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.wf-voice-library { display: grid; min-width: 0; gap: 10px; padding: 12px; border: 1px solid var(--workspace-border); border-radius: 8px; overflow-wrap: anywhere; }
+.wf-voice-library:has(input:checked) { border-color: var(--workspace-accent); }
+.wf-voice-clip-confirm .wf-switch { flex-shrink: 0; }
 @media(max-width: 520px) { .wf-voice-clip-fields { grid-template-columns: minmax(0,1fr); } }
