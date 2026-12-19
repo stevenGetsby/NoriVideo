@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { hasAccountPermissions, isManagementRole, normalizeAccountRole } from '@/lib/account/permissions'
 import type { AuthSession } from '@/lib/api-auth'
 import type { BatchItemDTO, BatchRunDTO } from './types'
+import { directionNotices } from './direction-notices'
 import { repairCandidates } from './board-repair'
 
 // Only project reports at the HTTP boundary. Workers need the original evidence
@@ -37,6 +38,7 @@ function summaries(reports: BatchItemDTO['stageOutputs']['packageReports'], item
             deliveryCount: new Set(report.guide?.deliveries?.flatMap((row) => row.paths)).size,
             ...(failed ? { failure: '上次执行未完成' } : {}),
             ...(question ? { question: { id: question.id, text: question.text } } : {}),
+            ...(stage === 'storyboard' && report.directions ? { directionNotices: directionNotices(report.directions) } : {}),
             turns: [],
             preloaded: [],
             issues: [],
