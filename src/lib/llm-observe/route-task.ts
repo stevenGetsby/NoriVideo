@@ -126,7 +126,7 @@ export async function maybeSubmitLLMTask(params: {
       || params.type === TASK_TYPE.ASSET_HUB_REFERENCE_TO_CHARACTER
     const useUserLevelConfig = isRefToChar || params.projectId === 'global-asset-hub' || params.projectId === 'asset-hub'
     if (useUserLevelConfig) {
-      const userConfig = await getUserModelConfig(params.userId)
+      const userConfig = await getUserModelConfig(params.userId, 'assets')
       if (userConfig.analysisModel) {
         payload.analysisModel = userConfig.analysisModel
       }

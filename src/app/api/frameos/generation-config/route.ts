@@ -30,6 +30,7 @@ import { getFrameos3DModelAvailability } from '@/lib/model3d/frameos-3d-provider
 import { resolveCanvasGenerationInputSchema } from '@/lib/canvas/generation-input-schema'
 import { audioDurationBounds } from '@/lib/audio/generation-contract'
 import { resolveAudioGenerationAvailability } from '@/lib/audio/provider'
+import { viewerDefaults } from '@/lib/platform-services/module-defaults'
 import { getPlatformServiceConfigResponse } from '@/lib/platform-services/config'
 import { getLatestServiceHealth } from '@/lib/platform-services/health'
 import { resolveConfiguredModelAvailability } from '@/lib/platform-services/model-availability'
@@ -52,7 +53,7 @@ export const GET = apiHandler(async (request: NextRequest) => {
 
   const [defaults, cachedHealth] = await Promise.all([
     projectId
-      ? getProjectModelConfig(projectId, session.user.id)
+      ? getProjectModelConfig(projectId, session.user.id, request.nextUrl.searchParams.get('module') === 'production')
       : getUserModelConfig(session.user.id),
     // Health checks are explicitly initiated from the admin console. Reading
     // their latest persisted result here is cheap and never calls a provider.
@@ -222,12 +223,24 @@ export const GET = apiHandler(async (request: NextRequest) => {
       ...(internalViewer ? { runtimeModelKey: isGemini ? option.runtimeModelKey : `ark::${arkVideoConfig.model}` } : {}),
     }
   })
+  const text = mapModels('llm', textModels)
+  const image = mapModels('image', imageModels)
+  const video = mapModels('video', videoModels)
+  // Alias targets stay server-side. Clients only receive keys in their visible lists.
+  const scope = request.nextUrl.searchParams.get('module')
+  const selected = viewerDefaults(scope, platformConfig.moduleDefaults, platformConfig.catalogRoutes ?? [], internalViewer, {
+    llm:text.map((m,i)=>({...m,mappedTargetModelKey:textModels[i].mappedTargetModelKey})),
+    image:image.map((m,i)=>({...m,mappedTargetModelKey:imageModels[i].mappedTargetModelKey})),
+    video:video.map((m,i)=>({...m,mappedTargetModelKey:videoModels[i].mappedTargetModelKey})),
+    vision:videoUnderstandingModels,
+  })
   return NextResponse.json({
     modelViewMode: internalViewer ? 'internal' : 'customer',
+    ...(scope === 'workflow' ? {workflowDefaults:selected} : {}),
     videoUnderstandingModels,
-    textModels: mapModels('llm', textModels),
-    imageModels: mapModels('image', imageModels),
-    videoModels: mapModels('video', videoModels),
+    textModels: text,
+    imageModels: image,
+    videoModels: video,
     audioModels,
     modelAliases: listSelectableModelAliasesForViewer(platformConfig, viewer),
     modelDisplayNames: buildViewerModelDisplayNameMap(platformConfig, viewer),
@@ -250,6 +263,7 @@ export const GET = apiHandler(async (request: NextRequest) => {
       model3dModel: model3dAvailability.modelKey,
       aspectRatio: 'videoRatio' in defaults ? defaults.videoRatio : '16:9',
       resolution: 'videoResolution' in defaults ? defaults.videoResolution : null,
+      ...(scope === 'production' ? {} : selected),
     },
   })
 })

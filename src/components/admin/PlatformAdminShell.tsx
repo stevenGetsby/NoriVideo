@@ -23,7 +23,7 @@ interface NavItem {
 
 const NAV: NavItem[] = [
   { key: 'services', href: 'services', label: '模型供应商', caption: 'API 密钥、采购折扣与健康', icon: 'unplug', group: 'compute' },
-  { key: 'models', href: 'models', label: '对外模型与定价', caption: '全站路由、倍率与 OpenLux 报价', icon: 'cpu', group: 'compute' },
+  { key: 'models', href: 'models', label: '对外模型与定价', caption: '模块默认模型、全站路由与报价', icon: 'cpu', group: 'compute' },
   { key: 'customer-models', href: 'customer-models', label: '单客例外与白名单', caption: '大客定制通道与内部调试', icon: 'userRoundCog', group: 'compute' },
   { key: 'accounts', href: 'accounts', label: '账号与积分', caption: '客户主账号、个人号与算力充值', icon: 'usersRound', group: 'finance' },
   { key: 'payments', href: 'payments', label: '支付与订单', caption: '支付宝/微信热配置与充值流水', icon: 'receipt', group: 'finance' },

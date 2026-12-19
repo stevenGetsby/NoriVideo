@@ -414,9 +414,8 @@ export function FosToolbox({ initialTab }: { projectName?: string; initialTab?: 
     setConfigLoading(true)
     setConfig(null)
     setError(null)
-    const endpoint = projectId
-      ? `/api/frameos/generation-config?projectId=${encodeURIComponent(projectId)}`
-      : '/api/frameos/generation-config'
+    const base = '/api/frameos/generation-config'
+    const endpoint = `${base}?module=toolbox${projectId ? `&projectId=${encodeURIComponent(projectId)}` : ''}`
     void apiFetch(endpoint, { signal: controller.signal }).then(async (response) => {
       if (!response.ok) throw new Error(await readApiErrorMessage(response, '加载生成配置失败'))
       return await response.json() as GenerationConfig

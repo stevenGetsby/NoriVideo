@@ -20,7 +20,7 @@ export const POST = apiHandler(async (request: NextRequest) => {
     throw new ApiError('INVALID_PARAMS')
   }
 
-  const userConfig = await getUserModelConfig(session.user.id)
+  const userConfig = await getUserModelConfig(session.user.id, 'assets')
   if (!userConfig.analysisModel) {
     throw new ApiError('MISSING_CONFIG')
   }

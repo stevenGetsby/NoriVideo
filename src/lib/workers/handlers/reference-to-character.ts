@@ -129,7 +129,7 @@ export async function handleReferenceToCharacterTask(job: Job<TaskJobData>) {
     await initializeFonts()
   }
 
-  const userConfig = await getUserModelConfig(job.data.userId)
+  const userConfig = await getUserModelConfig(job.data.userId, 'assets')
   const imageModel = readString(userConfig.characterModel)
   const analysisModel = readString(userConfig.analysisModel)
   if (!imageModel && !extractOnly) {

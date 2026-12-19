@@ -37,7 +37,7 @@ function parseJsonPrompt(responseText: string): {
 
 export async function handleAssetHubAIModifyTask(job: Job<TaskJobData>) {
   const payload = (job.data.payload || {}) as Record<string, unknown>
-  const userConfig = await getUserModelConfig(job.data.userId)
+  const userConfig = await getUserModelConfig(job.data.userId, 'assets')
   if (!userConfig.analysisModel) {
     throw new Error('请先在用户配置中设置分析模型')
   }

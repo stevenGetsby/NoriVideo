@@ -96,6 +96,7 @@ export interface ModelDraft {
 }
 
 export interface ServiceConfig {
+  moduleDefaults?: Record<string,string>
   sourceFile: string
   updatedAt: string | null
   providers: ProviderDraft[]

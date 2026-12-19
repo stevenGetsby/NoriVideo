@@ -29,7 +29,7 @@ export async function handleAssetHubAIDesignTask(job: Job<TaskJobData>) {
     throw new Error(`Unsupported asset hub ai design task type: ${job.data.type}`)
   }
 
-  const userConfig = await getUserModelConfig(job.data.userId)
+  const userConfig = await getUserModelConfig(job.data.userId, 'assets')
   const analysisModelFromPayload =
     typeof payload.analysisModel === 'string' && payload.analysisModel.trim()
       ? payload.analysisModel.trim()

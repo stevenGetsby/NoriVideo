@@ -182,19 +182,21 @@ export async function getUserWorkflowConcurrencyConfig(
 export async function getProjectModelConfig(
   projectId: string,
   userId: string,
+  production = true,
 ): Promise<ProjectModelConfig> {
   const [projectData, userPref] = await Promise.all([
     prisma.novelPromotionProject.findUnique({ where: { projectId } }),
     prisma.userPreference.findUnique({ where: { userId } }),
   ])
 
+  const fallback = (field: Parameters<typeof getServiceDefaultModel>[0]) => getServiceDefaultModel(field, production ? 'production' : undefined)
   return {
-    analysisModel: normalizeProjectBusinessModelKey(projectData?.analysisModel || userPref?.analysisModel || getServiceDefaultModel('analysisModel'), 'llm'),
-    characterModel: normalizeProjectBusinessModelKey(projectData?.characterModel || userPref?.characterModel || getServiceDefaultModel('characterModel'), 'image'),
-    locationModel: normalizeProjectBusinessModelKey(projectData?.locationModel || userPref?.locationModel || getServiceDefaultModel('locationModel'), 'image'),
-    storyboardModel: normalizeProjectBusinessModelKey(projectData?.storyboardModel || userPref?.storyboardModel || getServiceDefaultModel('storyboardModel'), 'image'),
-    editModel: normalizeProjectBusinessModelKey(projectData?.editModel || userPref?.editModel || getServiceDefaultModel('editModel'), 'image'),
-    videoModel: normalizeProjectBusinessModelKey(projectData?.videoModel || userPref?.videoModel || getServiceDefaultModel('videoModel'), 'video'),
+    analysisModel: normalizeProjectBusinessModelKey(projectData?.analysisModel || userPref?.analysisModel || fallback('analysisModel'), 'llm'),
+    characterModel: normalizeProjectBusinessModelKey(projectData?.characterModel || userPref?.characterModel || fallback('characterModel'), 'image'),
+    locationModel: normalizeProjectBusinessModelKey(projectData?.locationModel || userPref?.locationModel || fallback('locationModel'), 'image'),
+    storyboardModel: normalizeProjectBusinessModelKey(projectData?.storyboardModel || userPref?.storyboardModel || fallback('storyboardModel'), 'image'),
+    editModel: normalizeProjectBusinessModelKey(projectData?.editModel || userPref?.editModel || fallback('editModel'), 'image'),
+    videoModel: normalizeProjectBusinessModelKey(projectData?.videoModel || userPref?.videoModel || fallback('videoModel'), 'video'),
     audioModel: extractModelKey(projectData?.audioModel) || extractModelKey(userPref?.audioModel) || extractModelKey(getServiceDefaultModel('audioModel')) || null,
     projectLevel: projectData?.projectLevel || PROJECT_LEVEL,
     projectStyle: projectData?.projectStyle || 'live-action',
@@ -218,17 +220,17 @@ export async function getProjectModelConfig(
 /**
  * 获取用户级模型配置（无项目时使用）
  */
-export async function getUserModelConfig(userId: string): Promise<UserModelConfig> {
+export async function getUserModelConfig(userId: string, scope?: 'assets' | 'writing' | 'style'): Promise<UserModelConfig> {
   const userPref = await prisma.userPreference.findUnique({
     where: { userId },
   })
 
   return {
-    analysisModel: normalizeProjectBusinessModelKey(userPref?.analysisModel || getServiceDefaultModel('analysisModel'), 'llm'),
-    characterModel: normalizeProjectBusinessModelKey(userPref?.characterModel || getServiceDefaultModel('characterModel'), 'image'),
-    locationModel: normalizeProjectBusinessModelKey(userPref?.locationModel || getServiceDefaultModel('locationModel'), 'image'),
+    analysisModel: normalizeProjectBusinessModelKey(userPref?.analysisModel || getServiceDefaultModel('analysisModel',scope), 'llm'),
+    characterModel: normalizeProjectBusinessModelKey(userPref?.characterModel || getServiceDefaultModel('characterModel',scope), 'image'),
+    locationModel: normalizeProjectBusinessModelKey(userPref?.locationModel || getServiceDefaultModel('locationModel',scope), 'image'),
     storyboardModel: normalizeProjectBusinessModelKey(userPref?.storyboardModel || getServiceDefaultModel('storyboardModel'), 'image'),
-    editModel: normalizeProjectBusinessModelKey(userPref?.editModel || getServiceDefaultModel('editModel'), 'image'),
+    editModel: normalizeProjectBusinessModelKey(userPref?.editModel || getServiceDefaultModel('editModel',scope), 'image'),
     videoModel: normalizeProjectBusinessModelKey(userPref?.videoModel || getServiceDefaultModel('videoModel'), 'video'),
     audioModel: extractModelKey(userPref?.audioModel) || extractModelKey(getServiceDefaultModel('audioModel')) || null,
     capabilityDefaults: parseCapabilitySelections(userPref?.capabilityDefaults),
