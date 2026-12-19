@@ -102,6 +102,8 @@ import {
   resolveStageQcReport,
   createInFlightKeyGuard,
   expectedRevisionFor,
+  stageSkillOverride,
+  syncWorkflowSelection,
   flushWorkflowDraft,
   getApprovalBlockReason,
   getAutoWaitingReviewMessage,
@@ -942,17 +944,8 @@ export function BatchWorkflowClient({
       const exists = prev.some((r) => r.id === merged.id)
       return exists ? prev.map((r) => (r.id === merged.id ? { ...r, ...merged } : r)) : [merged, ...prev]
     })
-    const items = merged.items || []
-    setSelectedItemId((cur) => {
-      const next = preferredItemId && items.some((i) => i.id === preferredItemId)
-        ? preferredItemId
-        : cur && items.some((i) => i.id === cur)
-          ? cur
-          : items[0]?.id || null
-      activeItemIdRef.current = next
-      activeRevisionItemRef.current = items.find((item) => item.id === next) || null
-      return next
-    })
+    const next = syncWorkflowSelection(merged.items || [], preferredItemId, activeItemIdRef, activeRevisionItemRef)
+    setSelectedItemId(next)
     return true
   }, [])
 
@@ -1224,10 +1217,13 @@ export function BatchWorkflowClient({
         if (loadAllSeqRef.current !== loadSeq) return
         selectedRunIdRef.current = targetId
         setSelectedRunId(targetId)
+        // loadRunDetail synchronously selects the first item on initial entry.
+        // Only a selection that predates this load should preserve the open stage.
+        const previousItemId = switchingRun ? null : activeItemIdRef.current
         const detailed = await loadRunDetail(targetId)
         if (loadAllSeqRef.current !== loadSeq) return
-        const preservedItem = activeItemIdRef.current
-          ? detailed?.items?.find((it) => it.id === activeItemIdRef.current) || null
+        const preservedItem = previousItemId
+          ? detailed?.items?.find((it) => it.id === previousItemId) || null
           : null
         const firstItem = preservedItem || detailed?.items?.[0]
         if (firstItem) {
@@ -1982,6 +1978,7 @@ export function BatchWorkflowClient({
       sourceVideoDurationSec?: number | null
       jumpAfterRun?: WorkflowStage
       silentToast?: boolean
+      approvedItem?: BatchItemDTO
     },
   ) => {
     if (!activeRun || !activeItem) throw new Error('当前没有可执行的工作流条目。')
@@ -2045,6 +2042,11 @@ export function BatchWorkflowClient({
     let autoChainPayload: { runId: string; itemId: string; run: BatchRunDTO } | null = null
     try {
       if (flushInFlightRef.current) await flushInFlightRef.current
+      const revisionItem = activeRevisionItemRef.current
+      if (activeRunRef.current?.id !== activeRun.id || revisionItem?.id !== activeItem.id ||
+          (opts?.approvedItem && (opts.approvedItem.id !== activeItem.id || revisionItem.revision !== opts.approvedItem.revision))) {
+        throw new Error('工作流条目已切换或更新，本次未启动生成，请核对当前内容。')
+      }
       mutationSeqRef.current += 1
       requestSeq = mutationSeqRef.current
       const response = await apiFetch(
@@ -2054,7 +2056,7 @@ export function BatchWorkflowClient({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(withExpectedRevision({
             stage,
-            ...(opts?.skillIdOverride ? { skillIdOverride: opts.skillIdOverride } : {}),
+            ...stageSkillOverride(canManageSkills, opts?.skillIdOverride),
             ...(opts?.stageParamsOverride ? { stageParamsOverride: opts.stageParamsOverride } : {}),
             ...(opts?.forceRerun ? { forceRerun: true } : {}),
             ...(opts?.shotIds ? { shotIds: opts.shotIds } : {}),
@@ -2064,7 +2066,7 @@ export function BatchWorkflowClient({
             ...(opts?.sourceVideoUrl !== undefined ? { sourceVideoUrl: opts.sourceVideoUrl } : {}),
             ...(opts?.sourceVideoFileName !== undefined ? { sourceVideoFileName: opts.sourceVideoFileName } : {}),
             ...(opts?.sourceVideoDurationSec !== undefined ? { sourceVideoDurationSec: opts.sourceVideoDurationSec } : {}),
-          }, activeRevisionItemRef.current || activeItem)),
+          }, revisionItem)),
         },
       )
       if (!response.ok) {
@@ -2073,6 +2075,10 @@ export function BatchWorkflowClient({
           `执行「${WORKFLOW_STAGE_META[stage].label}」失败`,
           isTargetedVideoShots ? 'shot' : 'generic',
         )
+        if (isStaleRevisionError(mutationError) && activeRunRef.current?.id === activeRun.id && activeItemIdRef.current === activeItem.id) {
+          // A real concurrent edit still stops the paid step. Refresh once, never replay it.
+          await loadRunDetail(activeRun.id, true, undefined, true)
+        }
         if (mutationError.code === 'STAGE_ALREADY_RUNNING') {
           notify(mutationError.message, 'info')
           if (!isTargetedVideoShots || inFlightVideoRequestsRef.current === 0) {
@@ -2196,7 +2202,7 @@ export function BatchWorkflowClient({
         { silentStart: true },
       )
     }
-  }, [acquireVideoShotSubmissionKeys, activeItem, activeRun, flushDirtyDraftBeforeSwitch, loadRunDetail, notify, syncRunState, trialState?.stage])
+  }, [acquireVideoShotSubmissionKeys, activeItem, activeRun, canManageSkills, flushDirtyDraftBeforeSwitch, loadRunDetail, notify, syncRunState, trialState?.stage])
 
   const reviewStageInternal = useCallback(async (
     stage: WorkflowStage,
@@ -2266,6 +2272,11 @@ export function BatchWorkflowClient({
       }
       activeStageDirtyRef.current = false
       if (payload.run) syncRunState(payload.run, payload.item?.id || requestItemId, { requestSeq })
+      if (action === 'approve' && silent && (!payload.item || payload.item.id !== requestItemId ||
+          activeRevisionItemRef.current?.revision !== payload.item.revision)) {
+        notify('审核已保存，条目有其他更新，请核对后继续。', 'info')
+        return false
+      }
       if (activeStageRef.current === stage) {
         setDraftSyncNonce((n) => n + 1)
       }
@@ -2327,8 +2338,10 @@ export function BatchWorkflowClient({
     if (!activeRun || !activeItem) return
     setGeneratingAssets(true)
     try {
-      if (flushInFlightRef.current) {
-        await flushInFlightRef.current
+      if (flushInFlightRef.current) await flushInFlightRef.current
+      const revisionItem = activeRevisionItemRef.current
+      if (activeRunRef.current?.id !== activeRun.id || revisionItem?.id !== activeItem.id) {
+        throw new Error('工作流条目已切换，本次未提交出图。')
       }
       mutationSeqRef.current += 1
       const requestSeq = mutationSeqRef.current
@@ -2340,7 +2353,7 @@ export function BatchWorkflowClient({
           body: JSON.stringify(withExpectedRevision({
             action: 'generate',
             ...(assetItemIds && assetItemIds.length > 0 ? { assetItemIds } : {}),
-          }, activeRevisionItemRef.current || activeItem)),
+          }, revisionItem)),
         },
       )
       if (!response.ok) throw await readWorkflowMutationError(response, '提交资产出图失败', 'asset')
@@ -2348,12 +2361,15 @@ export function BatchWorkflowClient({
       if (payload.run) syncRunState(payload.run, payload.item?.id || activeItem.id, { requestSeq })
       notify(assetItemIds?.length ? '已提交单卡资产重新出图，自动轮询进度…' : '已批量提交缺失资产出图任务…', 'success')
     } catch (err) {
+      if (isStaleRevisionError(err) && activeRunRef.current?.id === activeRun.id && activeItemIdRef.current === activeItem.id) {
+        await loadRunDetail(activeRun.id, true, undefined, true)
+      }
       notify(err instanceof Error ? err.message : '资产出图失败', 'error')
       throw err
     } finally {
       setGeneratingAssets(false)
     }
-  }, [activeItem, activeRun, notify, syncRunState])
+  }, [activeItem, activeRun, loadRunDetail, notify, syncRunState])
 
   const handleGenerateReverseAngleAsset = useCallback(async (sourceAssetItemId: string) => {
     if (!activeRun || !activeItem) return
@@ -3818,7 +3834,8 @@ export function BatchWorkflowClient({
     activeStageSkill: effectiveActiveStageSkill,
     storyboardSkill: resolvedStoryboardSkill,
     dismissedKeys: dismissedStaleKeys,
-  }), [activeItem, activeStage, dismissedStaleKeys, effectiveActiveStageSkill, resolvedStoryboardSkill])
+    canManageSkills,
+  }), [activeItem, activeStage, canManageSkills, dismissedStaleKeys, effectiveActiveStageSkill, resolvedStoryboardSkill])
   const autoWaitingReviewMessage = activeRun && activeItem ? getAutoWaitingReviewMessage(activeRun, activeItem) : null
 
   const mergedModelDisplayNames = useMemo(
@@ -4056,14 +4073,18 @@ export function BatchWorkflowClient({
           return
         }
         if (!approved) return
-        const fresh = activeRevisionItemRef.current || activeItem
+        const fresh = activeRevisionItemRef.current
+        if (!fresh || fresh.id !== activeItem.id || fresh.currentStage !== chainInto || expectedRevisionFor(fresh) <= expectedRevisionFor(activeItem)) {
+          notify('已保存审核，请核对当前环节后继续。', 'info')
+          return
+        }
         const canStart = !hasMeaningfulStageOutput(fresh, chainInto) && !getStageRunBlockReason(fresh, chainInto)
         if (!canStart) {
           notify(`已进入「${STAGE_VERB[chainInto]}」`, 'success')
           return
         }
         try {
-          await handleRunStage(chainInto, { silentToast: true })
+          await handleRunStage(chainInto, { silentToast: true, approvedItem: fresh })
           notify(`已进入「${STAGE_VERB[chainInto]}」，正在生成`, 'success')
         } catch {
           // handleRunStage already surfaced the error; the bar now shows the retry state.
