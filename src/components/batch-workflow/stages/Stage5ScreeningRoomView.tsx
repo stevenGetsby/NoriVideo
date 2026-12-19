@@ -54,6 +54,7 @@ import { useStuckToolbar } from './useStuckToolbar'
 import { ShotPicker } from './ShotPicker'
 import { takeMatch, usableMatch } from '@/lib/batch-workflow/video-version'
 import { MediaStageProgress, StageCostMeta, type StageCostInfo } from './StageProgress'
+import { ShotVoiceClipDialog, type VoiceClipResult, type VoiceClipSelection } from './ShotVoiceClipDialog'
 import { Stage5ExportModal } from './Stage5ExportModal'
 import {
   MentionPromptEditor,
@@ -97,6 +98,8 @@ export interface Stage5ScreeningRoomViewProps {
     shotOverrides?: Record<string, VideoGenShotOverride>
     stageParamsOverride?: VideoGenStageParams | null
   }) => Promise<void>
+  onExtractVoiceClip?: (selection: VoiceClipSelection) => Promise<VoiceClipResult>
+  onBindVoiceClip?: (payload: { assetItemId: string; voiceMaterialId: string }) => Promise<void>
   onUpdateShotDuration?: (shotId: string, durationSec: number) => Promise<void>
   onSelectTake: (shotId: string, takeIndex: number) => Promise<void>
   onMaterializeCanvas: (forceNew?: boolean) => Promise<void>
@@ -187,6 +190,8 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
   taskCosts,
   expectedTakeSeconds = DEFAULT_VIDEO_TAKE_SECONDS,
   onGenerateVideos,
+  onExtractVoiceClip,
+  onBindVoiceClip,
   onUpdateShotDuration,
   onSelectTake,
   onMaterializeCanvas,
@@ -202,6 +207,7 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
   simpleMode = false,
 }: Stage5ScreeningRoomViewProps) {
   const shotLabel = (index: number): string => (simpleMode ? String(index + 1) : `S${String(index + 1).padStart(2, '0')}`)
+  const [voiceSource, setVoiceSource] = useState<{ shotId: string; title: string; take: VideoShotTake; videoUrl: string } | null>(null)
   const [measured,setMeasured] = useState<{url:string;seconds:number}>()
   const playerRef = useRef<HTMLVideoElement>(null)
   const pendingAutoplayRef = useRef(false)
@@ -1227,6 +1233,13 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
               >
                 <AppIcon name={isMuted ? 'volumeOff' : 'volume'} className="h-3.5 w-3.5" />
               </button>
+              {activeVideoUrl && activeShot && activePlayableTake && onExtractVoiceClip && onBindVoiceClip ? (
+                <button type="button" className="wf-btn wf-btn-ghost wf-btn-sm"
+                  onClick={() => {
+                    playerRef.current?.pause()
+                    setVoiceSource({ shotId: activeShot.shotId, title: activeShot.title, take: activePlayableTake, videoUrl: activeVideoUrl })
+                  }}>截取声音</button>
+              ) : null}
               {activeVideoUrl ? (
                 <a
                   href={toPlayableVideoUrl(activeVideoUrl, { sameOrigin: true }) || activeVideoUrl}
@@ -1656,6 +1669,11 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
         />
       ) : null}
 
+      {voiceSource && onExtractVoiceClip && onBindVoiceClip ? (
+        <ShotVoiceClipDialog {...voiceSource}
+          characters={(assetsArtifact?.items || []).filter((a) => a.kind === 'character')}
+          onExtract={onExtractVoiceClip} onBind={onBindVoiceClip} onClose={() => setVoiceSource(null)} />
+      ) : null}
       {promptModalOpen && editingShot ? (
         <ViewportDialogLayer>
           <div

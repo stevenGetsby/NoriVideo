@@ -137,6 +137,7 @@ import {
   uploadStage3AssetImageToProject,
 } from './stages/_helpers'
 import { Stage4StoryboardView } from './stages/Stage4StoryboardView'
+import type { VoiceClipResult, VoiceClipSelection } from './stages/ShotVoiceClipDialog'
 import { Stage5ScreeningRoomView } from './stages/Stage5ScreeningRoomView'
 import {
   OPAQUE_TEAM_ALIAS_FALLBACK_LABEL,
@@ -2439,6 +2440,20 @@ export function BatchWorkflowClient({
       setGeneratingAssets(false)
     }
   }, [activeItem, activeRun, notify, syncRunState])
+
+  const handleExtractVoiceClip = useCallback(async (selection: VoiceClipSelection): Promise<VoiceClipResult> => {
+    if (!activeRun || !activeItem) throw new Error('请先选择工作流条目。')
+    if (flushInFlightRef.current) await flushInFlightRef.current
+    const response = await apiFetch(
+      `/api/batch-workflow/runs/${encodeURIComponent(activeRun.id)}/items/${encodeURIComponent(activeItem.id)}/voice-clips`,
+      {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(withExpectedRevision({ ...selection }, activeRevisionItemRef.current || activeItem)),
+      },
+    )
+    if (!response.ok) throw await readWorkflowMutationError(response, '截取声音失败', 'asset')
+    return await response.json() as VoiceClipResult
+  }, [activeItem, activeRun])
 
   const handleBindAssetMaterial = useCallback(async (bindPayload: {
     assetItemId: string
@@ -5323,6 +5338,7 @@ export function BatchWorkflowClient({
                       </WithElapsedSeconds>
                     ) : (
                       <Stage5ScreeningRoomView
+                        key={activeItem.id}
                         item={activeItem}
                         assetsArtifact={activeItem.stageOutputs.asset_extraction || null}
                         storyboardArtifact={activeItem.stageOutputs.storyboard || null}
@@ -5336,6 +5352,8 @@ export function BatchWorkflowClient({
                         expectedTakeSeconds={takeExpectedSeconds}
                         onGenerateVideos={handleGenerateVideos}
                         onUpdateShotDuration={handleUpdateS5ShotDuration}
+                        onExtractVoiceClip={handleExtractVoiceClip}
+                        onBindVoiceClip={handleBindAssetMaterial}
                         onSelectTake={handleSelectShotTake}
                         onMaterializeCanvas={handleMaterializeCanvas}
                         onJumpToStoryboard={() => { void switchActiveStage('storyboard').catch(() => {}) }}
