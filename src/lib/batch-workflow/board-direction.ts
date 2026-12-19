@@ -1,3 +1,5 @@
+import type { PackageSession } from './package-agent'
+import { parseArtifact } from './skill-artifact'
 import type { BatchItemDTO, StoryboardArtifact } from './types'
 import { boardFindings, boardScenes } from './board-source'
 import { spokenText } from '../skill-agent/shot-timeline.mjs'
@@ -39,15 +41,51 @@ export function boardKey(item:BatchItemDTO, shots = item.stageOutputs.storyboard
 export const directionRules = '逐镜承接地点、轴线、视线、时段光源、姿势、左右手、物品状态与去向。跳时或反打须有明确剪辑依据。一次动作只发生一次。区分固定机位、摇摄、变焦和移动。按对白实际时长给动作、反应与收尾留时间，多人接触分步拍，必要时拆镜。按情绪节拍设计景别、细节和声音桥，避免连续同构口播。对白逐字保留，禁止新增剧情或商业承诺。'
 export const planRule = '本次只做全剧预规划。按 ranges 原顺序每段一项，start/end 照抄。opening/closing 描述首尾人物位置、左右手道具和姿态，前后段互相衔接。design 说明机位轴线、情绪、节奏、声音及动作时间安排。quote 引用本段剧本连续原文至少4字。只返回 JSON {"plan":[{"start":1,"end":4,"opening":"...","closing":"...","design":"...","quote":"..."}]}。'
 const valid = (s:unknown,min=4,max=600):s is string => typeof s==='string' && s.trim().length>=min && s.length<=max
-export function readDirections(raw:Record<string,unknown>, ranges:{start:number;end:number;units:Record<string,unknown>[]}[]):Direction[] {
+type PlanRange = { start: number; end: number; units: Record<string, unknown>[] }
+const directionFields = [
+  ['opening', '开场交接', 2000], ['closing', '收尾交接', 2000],
+  ['design', '镜头设计', 4000], ['quote', '原文引用', 600],
+] as const
+
+function containsQuote(unit: Record<string, unknown>, quote: string) {
+  const matches = (v: unknown) => typeof v === 'string' && v.includes(quote)
+  if (Object.values(unit).flat().some(matches)) return true
+  // Grouped scripts put the actual dialogue and action inside individual cuts.
+  return Array.isArray(unit.cuts) && unit.cuts.some(c => matches(c?.line) || matches(c?.action))
+}
+
+export function readDirections(raw: Record<string, unknown>, ranges: PlanRange[]): Direction[] {
   const rows = raw.plan
-  if (!Array.isArray(rows) || rows.length!==ranges.length) throw Error('预规划未完整覆盖全部分段。')
-  return ranges.map(({start,end,units},i)=>{
+  if (!Array.isArray(rows) || rows.length !== ranges.length) throw Error('预规划未完整覆盖全部分段。')
+  return ranges.map(({ start, end, units }, i) => {
     const row = rows[i]
-    if (!row || row.start!==start || row.end!==end || ![row.opening,row.closing,row.design,row.quote].every(x=>valid(x)) ||
-        !units.some(u=>Object.values(u).flat().some(v=>typeof v==='string' && v.includes(row.quote)))) throw Error(`第 ${i+1} 段预规划缺少可核对的原文或交接状态。`)
-    return {start,end,opening:row.opening,closing:row.closing,design:row.design,quote:row.quote}
+    const at = `第 ${i + 1} 段预规划`
+    if (!row || row.start !== start || row.end !== end) throw Error(`${at}场次范围不符，应为第 ${start} 至 ${end} 场。`)
+    for (const [key, label, max] of directionFields) {
+      const text = row[key]
+      if (typeof text !== 'string' || text.trim().length < 4) throw Error(`${at}的${label}缺失或不足 4 字。`)
+      if (text.length > max) throw Error(`${at}的${label}共 ${text.length} 字，超过 ${max} 字上限。`)
+    }
+    if (!units.some(u => containsQuote(u, row.quote))) throw Error(`${at}的引用未在本段剧本中逐字找到。`)
+    return { start, end, opening: row.opening, closing: row.closing, design: row.design, quote: row.quote }
   })
+}
+
+// A failed plan normally bypasses the cache. Only reconsider a single complete
+// response that now passes validation. runPackageRequest still checks the full input hash.
+export function recheckDirectionPlan(session: PackageSession, action: string, ranges: PlanRange[]) {
+  if (!session.audit.resumedFrom || !session.audit.contextKey || session.audit.segmentCount) return
+  const turns = session.audit.turns.filter(t => t.action === action)
+  const turn = turns[0]
+  if (turns.length !== 1 || turn.truncated || !session.replay?.get(action)?.has(turn.inputHash) || session.cache.has(turn.inputHash)) return
+  try {
+    const { value, change } = parseArtifact(turn.text)
+    if (change || Object.keys(value).length !== 1) return
+    readDirections(value, ranges)
+  } catch {
+    return
+  }
+  session.cache.set(turn.inputHash, turn)
 }
 
 // These are cues for an editor. A reverse angle, cutaway or change of subject can be intentional.

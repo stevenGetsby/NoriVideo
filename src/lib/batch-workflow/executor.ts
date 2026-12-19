@@ -36,7 +36,7 @@ import { stagedChecks } from './rewrite-gates'
 import { cleanDialogueTags, outlineWarnings } from './rewrite-continuity'
 import { archiveRewrite, revisionPlan, type RevisionResult } from './rewrite-revision'
 import { compareDialogue, continuityPlan, parseReview, reviewKey, reviewPrompt, sourceText, type RewriteReview } from './rewrite-review'
-import { boardHistory, boardKey, currentBoardWarnings, checkBoardRequest, checkRule, directionRules, fixRule, patchedShots, planRule, readChecks, readDirections, readFixes, type BoardReview } from './board-direction'
+import { boardHistory, boardKey, currentBoardWarnings, checkBoardRequest, checkRule, directionRules, fixRule, patchedShots, planRule, readChecks, readDirections, recheckDirectionPlan, readFixes, type BoardReview } from './board-direction'
 import { verifyPackageShots } from './board-speech'
 import { PackageFormatError } from './skill-output'
 import { boardContract } from './skill-guide'
@@ -4841,6 +4841,7 @@ async function executeStage4StoryboardCore(params: {
     const priority = resolveStageLlmModelPriority({stageModelOverride:params.stageModelOverride,userSelectedTextModelKey:params.modelConfig.textModelKey,
       platformDefaultLlmModelKey:resolvePlatformDefaultForExecutor(getPlatformServiceConfigResponse(),'llm',{userId:params.actorId,actorId:params.actorId,workspaceOwnerId:params.workspaceOwnerId}),skillLlmModelKey:params.skill.modelPreferences?.llmModelKey})
     const action='batch-workflow.storyboard.direction_plan'
+    recheckDirectionPlan(session, action, ranges)
     session.audit.failedAction=action
     const response=await callWorkflowLlmJson({workspaceOwnerId:params.workspaceOwnerId,actorId:params.actorId,projectId:params.projectId,skill:params.skill,action,
       modelKey:priority.requestedModelKey,explicitModel:priority.explicitRequested,temperature:0.2,maxTokens:14000,
