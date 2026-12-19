@@ -1,5 +1,7 @@
 'use client'
-import { boardKey, boardWarnings } from '@/lib/batch-workflow/board-direction'
+import { planReferences, suggestReferences } from '@/lib/batch-workflow/reference-plan'
+import { repairPlan } from '@/lib/batch-workflow/board-repair'
+import { boardKey, currentBoardWarnings } from '@/lib/batch-workflow/board-direction'
 import { discoverSteps } from '@/lib/batch-workflow/skill-steps'
 import { activeRewrite, stageConflict, shotWarnings, type AssetReuse } from '@/lib/batch-workflow/stage-integrity'
 import { currentWarnings, estimatedCharge } from '@/lib/batch-workflow/rewrite-revision'
@@ -42,6 +44,7 @@ export function PackageStageControl({
   const [targets,setTargets]=useState<number[]>([])
   const [staged, setStaged] = useState(false)
   const [limit, setLimit] = useState(16)
+  const [smart, setSmart] = useState(false)
   const [paths, setPaths] = useState<string[]>(required)
   const candidates = useMemo(()=>discoverSteps(instructions),[instructions])
   const [steps,setSteps] = useState<string[]>([])
@@ -52,10 +55,11 @@ export function PackageStageControl({
     const shots = item.stageOutputs.storyboard?.shots
     if (!open || skill.stage !== 'storyboard' || !shots?.length) return []
     const audit = item.stageOutputs.packageReports?.storyboard
-    return [...shotWarnings(item,shots,audit?.reuse),...boardWarnings(shots)].filter(line=>!audit?.issues.includes(line))
+    return [...new Set([...currentBoardWarnings(item,shots),...shotWarnings(item,shots,audit?.reuse)])]
   },[item,open,skill.stage])
   const warning = stageConflict(item,skill.stage)
   useEffect(() => {
+    setSmart(false)
     setPaths(required)
     setPlanBoard(false)
     setTargets([])
@@ -72,6 +76,13 @@ export function PackageStageControl({
     const script=skill.stage==='storyboard' && open ? activeRewrite(item) : undefined
     return script?.scenes?.length ? currentWarnings(item,script).scenes : []
   },[open,skill.stage,item])
+  const suggestions = useMemo(() => {
+    if (!open || !files) return []
+    const rewrite = skill.stage !== 'script_rewrite' && activeRewrite(item)
+    const source = rewrite && Array.isArray(rewrite.scenes) && rewrite.scenes.length ? rewrite.scenes.map(s=>[s.beat,s.visualAction,s.dialogue].join(' ')).join('\n') :
+      item.stageOutputs.script_analysis?.fullScriptText || item.inputPayload?.pastedScript || ''
+    return suggestReferences(instructions,files,required,source)
+  },[open,files,instructions,required,skill.stage,item])
   if (!pkg || stageEngine(skill,skill.stage,skill.executionSource,manual) !== 'package_agent') return null
   const existing = item.stageOutputs.packageReports?.[skill.stage]
   const report = existing?.skillId === skill.id && existing.version === skill.version ? existing : null
@@ -82,7 +93,8 @@ export function PackageStageControl({
   const failure = lastFailure?.skillId === skill.id && lastFailure.version === skill.version ? lastFailure : undefined
   const saved = new Set(failure?.segments?.map(s=>s.index))
   const missing = Array.from({length:failure?.segmentCount || 0},(_,i)=>i+1).filter(n=>!saved.has(n))
-  const assemble = !!failure?.segmentCount && !!failure.segmentPlanKey && !missing.length
+  const repair = skill.stage==='storyboard' ? repairPlan(failure, item) : undefined
+  const assemble = !!failure?.segmentCount && !!failure.segmentPlanKey && (!missing.length || repair)
   const remaining = limit - (failure?.requests || 0)
   const failureLabel = typeof failure?.failureCostCny === 'number' ? `本次失败记录费用 ¥${failure.failureCostCny.toFixed(4)}。` : ''
   const question = report?.question
@@ -90,7 +102,7 @@ export function PackageStageControl({
     if (!failure || busy || active || (!assemble && remaining <= 0)) return
     setBusy(true)
     try {
-      if (!await confirmAction(assemble ? {title:'重新合并已保存分镜？',message:'将重新核对输入与全部分段。不会发起新模型请求，校验失败会停止。',confirmLabel:'免费重新合并'} : { title:'继续上次安装包任务？',
+      if (!await confirmAction(assemble ? {title:'重新合并已保存分镜？',message:[...(repair?.notes ?? []),'将重新核对输入与全部分段。不会发起新模型请求，校验失败会停止。'].join('\n'),confirmLabel:'免费重新合并'} : { title:'继续上次安装包任务？',
         message:`将沿用原有资料、补充要求和${failure.planBoard?'全剧预规划与逐段交接':failure.stagedReview ? '分阶段审核' : '普通生成'}模式。上次已用 ${failure.requests} 次，最多再请求 ${remaining} 次。匹配的有效返回会重新校验，复用不扣费。新请求按量计费，失败也可能产生费用。`,
         confirmLabel:'确认继续并按量计费' })) return
       await onRun({ packageAgentV2:{ id:skill.id,version:skill.version,limit:assemble ? failure.requests : limit,paths:failure.preloaded,
@@ -100,9 +112,11 @@ export function PackageStageControl({
   }
   const canStage = skill.stage === 'script_rewrite' && /G1/.test(instructions) && /G4/.test(instructions)
   const stagedReview = question ? !!report?.stagedReview : canStage && staged
-  const validSelectedPaths = paths.filter(
+  const selected = paths.filter(
     (path) => Boolean(files && Object.hasOwn(files, path) && files[path]?.trim()),
   )
+  const plan = planReferences(pkg.files,selected,suggestions)
+  const validSelectedPaths = smart && !question ? [...selected,...plan.paths] : selected
   const preloadSize = ['SKILL.md', ...validSelectedPaths].map(p => `【${p}】\n${pkg.files[p]}`).join('\n').length
   const board=item.stageOutputs.boardReview
   const currentKey=skill.stage==='storyboard' && item.stageOutputs.storyboard?.shots?.length ? boardKey(item) : ''
@@ -161,7 +175,7 @@ export function PackageStageControl({
       <button type="button" className={`wf-ctrl-chip is-package-report${question || failure || report?.issues.length ? ' needs-review' : ''}`}
         aria-haspopup="dialog" aria-expanded={open} title="查看核对提示、选择参考资料或运行安装包" onClick={() => setOpen(true)}>
         <AppIcon name={question || failure || report?.issues.length ? 'alert' : 'folder'} className="h-3.5 w-3.5" />
-        {question ? '回答问题' : failure ? '上次执行失败' : report?.issues.length ? `${report.issues.length} 项待核对` : report ? '执行记录' : '资料与执行'}
+        {repair ? '免费修复分镜' : question ? '回答问题' : failure ? '上次执行失败' : report?.issues.length && skill.stage !== 'storyboard' ? `${report.issues.length} 项待核对` : report ? '执行记录' : '资料与执行'}
       </button>
       {open && (
         <ViewportDialogLayer>
@@ -188,6 +202,11 @@ export function PackageStageControl({
                   <strong>上次执行失败{state.status === 'waiting_review' ? ' · 已保留待审成果' : ''}</strong>
                   <p>{failure.failure || state.error}</p>
                   {!!failure.segmentCount && <p>已保存 {saved.size}/{failure.segmentCount} 段分镜。{missing.length ? `待补第 ${missing.join('、')} 段。` : '全部分段已保存。'}</p>}
+                  {repair && <div className="wf-engine-summary">
+                    <strong>可免费修复 · 第 {missing.join('、')} 段</strong>
+                    {repair.notes.map((note,i)=><p key={i}>{note}</p>)}
+                    <p>保留模型原始返回。全稿校验通过后生成新的待审稿，失败保留原稿。请在生成视频前核对剪辑点和对白。</p>
+                  </div>}
                   {assemble ? <p>{failureLabel}重新合并不调用模型。</p> : <p>{failureLabel}累计已用 {failure.requests} 次请求。{remaining > 0 ? `按下方上限，最多再请求 ${remaining} 次。` : '如需继续，请先调整下方请求上限。'}续跑沿用上次设置，下方资料选择和补充要求只用于重新生成。</p>}
                   {failure !== report && <details><summary>失败任务原始返回（{failure.turns.length}）</summary>
                     {failure.turns.map((t,i)=><details key={i}><summary>{t.action}</summary><pre className="whitespace-pre-wrap break-all">{t.text}</pre></details>)}
@@ -238,6 +257,20 @@ export function PackageStageControl({
                     {report.requests > 0 && <div className="wf-engine-summary">
                       <strong>执行步骤</strong>
                       {[...new Set(report.turns.map(turn => turn.action))].map(action => <p key={action}>{action} · {report.turns.filter(turn => turn.action === action).length} 次返回</p>)}
+                      {report.guide ? <details>
+                        <summary>资料记录 · 预载 {report.preloaded.length} 份 · 按需送达 {new Set(report.guide.deliveries.flatMap(row=>row.paths)).size} 份</summary>
+                        <p>仅记录已加入模型请求并收到返回的文件，不代表模型采纳了其中的规则。</p>
+                        {report.guide.responses && <>
+                          <p>累计收到模型返回 {report.guide.responses.length} 次，覆盖 {new Set(report.guide.responses).size} 个执行环节。缓存复用不重复计数，收到返回不代表已采纳资料。</p>
+                          <p className="break-all">自动预载 · {report.guide.required?.join('、') || '仅主文件'}</p>
+                          {!!report.guide.missing?.length && <p className="break-all">声明缺失 · {report.guide.missing.join('、')}</p>}
+                          <p className="break-all">返回记录 · {report.guide.responses.join('、') || '暂无'}</p>
+                        </>}
+                        <p className="break-all">预载文件 · {report.preloaded.join('、')}</p>
+                        {report.guide.deliveries.map((row,i)=><p key={i}>{row.action} · {row.paths.join('、')}</p>)}
+                        {report.guide.linked.filter(path=>!report.guide?.deliveries.some(row=>row.paths.includes(path))).map(path=><p key={path}>主文件引用，未见全文送达记录 · {path}</p>)}
+                        {!!report.guide.steps.length && <p>主文件流程线索（仅供核对） · {report.guide.steps.join(' / ')}</p>}
+                      </details> : <p>预载 {report.preloaded.length} 份文件 · 工具读取 {report.events.filter(e=>e.includes(' · read_skill_file ')).length} 次。预载仅表示已提供给模型。</p>}
                       {report.events.map((event, index) => <p key={index}>{event}</p>)}
                       {report.gates?.length ? <>
                         <p>同一模型分次审核，摘录已与相应输入文本核对。结论仍需人工判断。</p>
@@ -249,9 +282,11 @@ export function PackageStageControl({
                       </> : canStage && <p>暂无 G1–G4 审核证据。成稿复核请查看剧本上方的「对白核对」。</p>}
                     </div>}
                     {report.stepResults?.map((r,i)=><details key={i}><summary>准备 {i+1} · {r.step}</summary><p>{r.finding}</p><p>原文　{r.quote}</p></details>)}
-                    {report.issues.map((line, i) => (
-                      <p key={i}>{line}</p>
-                    ))}
+                    {skill.stage === 'storyboard' && report.issues.length > 0 ? <details>
+                      <summary>生成时的检查记录 · {report.issues.length} 条</summary>
+                      <p>保留当时的检查结果。当前稿请查看「分镜核对」。</p>
+                      {report.issues.map((line,i)=><p className="break-words" key={i}>{line}</p>)}
+                    </details> : report.issues.map((line,i)=><p key={i}>{line}</p>)}
                     <details>
                       <summary>读取与转换记录</summary>
                       <pre className="whitespace-pre-wrap break-all">
@@ -283,8 +318,21 @@ export function PackageStageControl({
                     )}
                   </div>
                 ) : (
+                  <div>
+                    {suggestions.length > 0 && <div className="wf-engine-summary">
+                      <strong>按稿件推荐资料</strong>
+                      <p>按主文件用途与稿件中的相同词语推荐，最多 4 份。未勾选的资料仍可按需读取。</p>
+                      <label className="block py-1"><input type="checkbox" className="wf-agent-check" checked={smart} onChange={e=>setSmart(e.target.checked)}/> 智能预载 · 自动加入匹配资料及其必读依赖</label>
+                      <p>每次请求{smart?'已选':'预计'}增加 {plan.paths.length} 份，共 {plan.chars.toLocaleString('zh-CN')} 字符。最多额外 2 万字符，会增加输入费用。关闭可恢复手选清单。</p>
+                      {smart && plan.paths.map(path=><p className="break-all" key={path}>自动加入 · {path}</p>)}
+                      {smart && plan.skipped.map(reason=><p className="break-all" key={reason}>已跳过 · {reason}</p>)}
+                      {suggestions.map(({path,hits,chars})=><label key={path} className="block break-all py-1">
+                        <input type="checkbox" className="wf-agent-check" disabled={smart} checked={validSelectedPaths.includes(path)} onChange={e=>setPaths(e.target.checked?[...validSelectedPaths,path]:validSelectedPaths.filter(p=>p!==path))}/> {path} · {chars.toLocaleString('zh-CN')} 字符 · 匹配「{hits.join('、')}」
+                      </label>)}
+                    </div>}
                   <details>
                     <summary>随主指令预载 {validSelectedPaths.length} 份资料</summary>
+                    <p>新任务按安装包决定创作方法。模型可按需批量读取包内文件，续答计入请求上限。正文支持阶段 JSON、单条对象、同字段数组、单张 Markdown 表格或编号分节（每行一个字段）。</p>
                     <p>已自动加入 {required.length} 份资料{routed.length ? `，其中洗稿路径 ${routed.filter(p => required.includes(p)).length}/${routed.length} 份（含条件资料）` : ''}。可手选补充，脚本不会执行。</p>
                     {missingRequired.length > 0 && (
                       <p role="alert" className="py-1 text-xs text-[var(--fos-danger-text,#f59e0b)]">
@@ -302,7 +350,7 @@ export function PackageStageControl({
                             <input
                               type="checkbox"
                               className="wf-agent-check"
-                              disabled={isRequired || !nonEmpty}
+                              disabled={isRequired || !nonEmpty || smart}
                               checked={nonEmpty && validSelectedPaths.includes(path)}
                               onChange={(e) =>
                                 setPaths(
@@ -318,6 +366,7 @@ export function PackageStageControl({
                         )
                       })}
                   </details>
+                  </div>
                 )}
                 {!question && <p role={preloadSize > 200000 ? 'alert' : undefined}>
                   每次请求预载约 {preloadSize.toLocaleString('zh-CN')} 字符，{preloadSize > 200000 ? '超过 20 万上限，请减少选读资料。' : '资料越多，输入费用越高。'}

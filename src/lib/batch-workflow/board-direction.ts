@@ -1,4 +1,6 @@
 import type { BatchItemDTO, StoryboardArtifact } from './types'
+import { boardFindings, boardScenes } from './board-source'
+import { spokenText } from '../skill-agent/shot-timeline.mjs'
 import { activeRewrite, assetIdentities, identity, scriptIdentity } from './stage-integrity'
 import { safeRewriteChange } from './product-protection'
 import { revisionProducts } from './revision-fields'
@@ -59,18 +61,8 @@ function hands(text:string) {
 }
 export function dialogueWarnings(shots:Shots, item:BatchItemDTO) {
   const warnings:string[]=[]
-  const clean=(s:string)=>s.replace(/[^\p{L}\p{N}]/gu,'')
-  const lines=(text:string)=>{
-    let value=''
-    for (const m of text.matchAll(/“([^”]*)”|"([^"\n]*)"/g)) {
-      const line=clean(m[1]??m[2])
-      const prefix=text.slice(Math.max(0,m.index!-12),m.index)
-      if (/听到|听见|说到|听完/.test(prefix) && value.includes(line)) continue
-      value+=line
-    }
-    return value
-  }
-  const sources=activeRewrite(item)?.scenes || []
+  const lines = spokenText
+  const sources=boardScenes(item) || []
   for (const scene of sources) {
     const relevant=shots.filter(s=>s.sceneIndex===scene.sceneIndex)
     if (!relevant.length || relevant.some(s=>s.sceneEndIndex && s.sceneEndIndex!==s.sceneIndex)) continue
@@ -78,7 +70,11 @@ export function dialogueWarnings(shots:Shots, item:BatchItemDTO) {
     if (!expected) continue
     const actual=relevant.map(s=>lines(s.videoPrompt || ''))
     const joined=actual.join('')
-    if (!joined || expected===joined) continue
+    if (expected===joined) continue
+    if (!joined) {
+      warnings.push(`第 ${relevant[0].shotIndex} 镜未找到原稿对白的对应引语，请核对口播。`)
+      continue
+    }
     let i=0,offset=0
     while(i<expected.length && joined[i]===expected[i]) i++
     while(offset<actual.length-1 && i>=actual.slice(0,offset+1).join('').length) offset++
@@ -87,6 +83,34 @@ export function dialogueWarnings(shots:Shots, item:BatchItemDTO) {
   }
   return warnings
 }
+export function currentBoardWarnings(item:BatchItemDTO, shots:Shots, tracks?:Parameters<typeof boardFindings>[2]) {
+  const cast = new Map((item.stageOutputs.asset_extraction?.items ?? []).filter(a=>a.kind==='character').map(a=>[a.id,a]))
+  const references = new Map<string,number[]>()
+  for (const shot of shots) {
+    for (const id of new Set(shot.referencedAssetIds ?? [])) {
+      if (!cast.has(id)) continue
+      const indices = references.get(id) ?? []
+      indices.push(shot.shotIndex)
+      references.set(id,indices)
+    }
+  }
+  const voiceNotes:string[]=[]
+  for(const [id,indices] of references){
+    const actor=cast.get(id)!
+    const voice=actor.voiceProfile || ''
+    const description=actor.description || ''
+    const at=`${actor.name}（第 ${indices.slice(0,4).join('、')} 镜${indices.length>4?`等 ${indices.length} 镜`:''}）`
+    if ((/女性外形|女性角色|女演员/.test(description) && /男音|男声/.test(voice)) ||
+        (/男性外形|男性角色|男演员/.test(description) && /女音|女声/.test(voice))) {
+      voiceNotes.push(`${at} 的外形与文字声线设定不同，请确认是否为有意配音。`)
+    }
+    if(indices.length>1 && voice && !actor.voiceMaterialId && !actor.voiceMaterialUrl) {
+      voiceNotes.push(`${at} 仅见声线描述，未在此角色直接绑定音色。请核对素材关联音色和视频模型的音频支持。`)
+    }
+  }
+  return [...new Set([...boardFindings(item,shots,tracks), ...dialogueWarnings(shots,item), ...voiceNotes, ...boardWarnings(shots)])]
+}
+
 export function boardHistory(outputs:BatchItemDTO['stageOutputs']) {
   const previous=outputs.boardReview
   const history=outputs.boardReviewHistory || []
@@ -106,7 +130,7 @@ export function boardWarnings(shots:Shots) {
     const actions = text.replace(/“[^”]*”/g,'').split(/镜尾/)[0]
     if (/固定机位/.test(camera) && /横移|后拉|手持跟|跟拍/.test(camera) && !/起幅|随后|切|先固定/.test(camera)) warnings.push(`${at}固定机位与移动指令并存，请注明切点或移动起点。`)
     const count = (actions.match(/跑回|跑到|小跑|扑到|转身|站起|起身|坐下|走回|走到|推开|放下|拿起|抓起|抱出|举过|举杯|抱住|接稳|蹲下|夹菜|拽起|塞进|伸手|坐进|拉开|扶起|搂住|摔开|转向|绕过|跪下|跪在|关上|开门|转头/g)||[]).length
-    const speech = [...text.matchAll(/“([^”]+)”/g)].reduce((n,m)=>n+m[1].replace(/[^\p{L}\p{N}]/gu,'').length,0)
+    const speech = spokenText(text).length
     const budget = Math.ceil(count*1.4 + speech/5)
     if (count>=4 && budget>s.durationSec) warnings.push(`${at}约 ${count} 个动作、${speech} 字引语共用 ${s.durationSec} 秒，若依次演完粗估需 ${budget} 秒。可将主要动作和反应收尾分开，或在总时长内调配约 ${budget-s.durationSec} 秒。请核对可并行动作再决定是否拆镜。`)
     if ((actions.match(/抱住|搂住|抱进|揽住|扶起|拥抱|插到|拍了拍|扑进|搭在|按住|抓住|拉住|解她|拽起/g)||[]).length>=3) warnings.push(`${at}连续多人接触，请分清手部归属与遮挡顺序。`)

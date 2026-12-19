@@ -36,7 +36,11 @@ import { stagedChecks } from './rewrite-gates'
 import { cleanDialogueTags, continuityWarnings, outlineWarnings } from './rewrite-continuity'
 import { archiveRewrite, revisionPlan, type RevisionResult } from './rewrite-revision'
 import { compareDialogue, continuityPlan, parseReview, reviewKey, reviewPrompt, sourceText, type RewriteReview } from './rewrite-review'
-import { boardHistory, boardKey, boardWarnings, dialogueWarnings, checkBoardRequest, checkRule, directionRules, fixRule, patchedShots, planRule, readChecks, readDirections, readFixes, type BoardReview } from './board-direction'
+import { boardHistory, boardKey, currentBoardWarnings, checkBoardRequest, checkRule, directionRules, fixRule, patchedShots, planRule, readChecks, readDirections, readFixes, type BoardReview } from './board-direction'
+import { verifyPackageShots } from './board-speech'
+import { PackageFormatError } from './skill-output'
+import { boardContract } from './skill-guide'
+import { StrictBoardError, groupedConflict, boardSource, fitTime, modeFor, modeInstruction, modes, promptCamera, verifyStrictShots } from './board-source'
 import { activeRewrite, assetIdentities, resolveReuse, scriptIdentity } from './stage-integrity'
 import { runSteps } from './skill-steps'
 import { stageEngine, requiredReferences } from './stage-engine'
@@ -271,6 +275,17 @@ function buildSystemPromptWithExamples(
   options: { mode?: SkillPromptBuildMode } = {},
 ): string {
   const pkg = skill.skillPackage
+  if (currentPackageSession(skill as WorkflowSkillDTO)?.audit.contractVersion) {
+    // The session appends the original package once, with the actual read-only tool set.
+    return [
+      `当前阶段：${skill.stage}`,
+      skill.stage==='script_rewrite' ? '改编正文交付 scenes，每行使用 sceneIndex、location、beat、visualAction、dialogue、voiceover、durationSec，保留来源编号 sourceBeatId。本轮若为总纲或审核，以该步骤的专用字段为准。' : '',
+      skill.stage==='asset_extraction' ? '资产交付 items，每行使用 id、kind（character/location/prop）、name 和 imagePrompt。衍生形态引用主体 sourceAssetId。角色可填写 voiceProfile。' : '',
+      skill.outputSchema ? `安装包输出结构：${JSON.stringify(skill.outputSchema)}` : '',
+      skill.qcRules?.checklist?.length ? `交付前自查：${JSON.stringify(skill.qcRules.checklist)}` : '',
+      skill.fewShotExamples?.length && !pkg?.files['assets/few-shot-examples.json'] ? `包内示例仅供参考：${JSON.stringify(skill.fewShotExamples)}` : '',
+    ].filter(Boolean).join('\n')
+  }
   if (skill.executionSource !== 'system_prompt' && (pkg || (options.mode && skill.slug && skill.stage))) {
     const fullSkill = {
       slug: skill.slug || 'custom-skill',
@@ -1685,8 +1700,8 @@ export function normalizeStage4Storyboard(params: {
       ...(sceneEndIndex !== undefined ? { sceneEndIndex } : {}),
       title: shotTitle,
       durationSec,
-      shotType: cleanText(obj.shotType, '中景'),
-      cameraMovement: cleanText(obj.cameraMovement, '固定镜头'),
+      shotType: cleanText(obj.shotType) || promptCamera(videoPrompt).shotType || '待核对',
+      cameraMovement: cleanText(obj.cameraMovement) || promptCamera(videoPrompt).cameraMovement || '待核对',
       visualDescription: derivedVisualSummary,
       ...(cleanText(obj.firstFramePrompt) ? { firstFramePrompt: cleanText(obj.firstFramePrompt) } : {}),
       videoPrompt,
@@ -2143,6 +2158,7 @@ async function generateStageLlmArtifactWithQc<T>(params: {
       artifact = params.normalize(json)
       params.validateNormalized?.(artifact)
     } catch (error) {
+      if (error instanceof StrictBoardError) throw new ApiError('QC_FAILED',{message:error.message})
       const isProductProtection = error instanceof ProductProtectionError
       if (isProductProtection && retryCount >= 1) throw error
       const report = evaluateWorkflowQuality({ stage: params.stage, artifact: json, qcRules: null, retryCount })
@@ -2847,6 +2863,7 @@ async function executeStage2LongFormParallelCore(params: {
     '【长剧并行改编 · 阶段二：分段场次精写】',
     '你正在负责整部长剧中的其中一个连续段落，必须严格沿用已锁定的全剧角色名、人设、画风与冲突弧线，确保前后无缝衔接。',
     '严格要求：',
+    rewriteSession?.audit.contractVersion ? '本轮仅交付 scenes 行，场号从 1 起算，sourceBeatId 对应 S1 节拍编号。按安装包设计正文，保留总纲与交接。' :
     '1. 只输出 JSON 对象 `{ "scenes": [ ... ] }`，**不要**输出 fullScriptText / characters / conflictArc 等重复字段。',
     '2. 每条 scene 必须包含：`sceneIndex`（本段从 1 起算）、`sourceBeatId`（对应 S1 节拍 beatIndex 字符串）、`location`、`beat`、`visualAction`、`dialogue`、`voiceover`、`onscreenText`、`highlightNote`、`durationSec`（10-60 秒整数，视对白密度合理分配）。',
     '3. 完整保留本段的核心剧情、人物对手戏与对白体量，各场 durationSec 之和必须贴近本段目标时长，严禁压缩跳戏！',
@@ -2870,6 +2887,7 @@ async function executeStage2LongFormParallelCore(params: {
       rewriteSession ? '发声方式 dialogue 不得写入对白，注意留言前后的知情变化、楼层和时间跳转，语速尽量不超过每秒 5.5 字。' : '',
       `正在改编全剧第 ${chunk.chunkIndex + 1}/${chunks.length} 段（${chunk.label}）：`,
       `洗稿强度：${params.intensityLabel}`,
+      rewriteSession?.audit.contractVersion ? `本段目标时长约 ${chunk.targetSec} 秒，允许偏差 ±15%。在本段内容与时长限制内按安装包决定场次。` :
       `本段目标时长：约 ${chunk.targetSec} 秒，请展开为 ${lower}-${upper} 场（各场 durationSec 之和应落在 ${Math.round(chunk.targetSec * 0.85)}-${Math.round(chunk.targetSec * 1.15)} 秒之间）。`,
       params.hasStructuredDialogueLines
         ? '台词结构说明：本段 beats 中的 dialogueLines 已区分说话人（speaker）、发声方式（dialogue/offscreen/voiceover/inner_monologue/group）及跨镜衔接（span），请忠实承接。'
@@ -3141,6 +3159,7 @@ async function executeStage2ScriptRewriteCore(params: {
     : ''
 
   const userPrompt = [
+    currentPackageSession(params.skill)?.audit.contractVersion ? '按安装包方法、选定的改编强度和以下剧本内容交付 S2。人物、场景和道具命名保持一致。' :
     '请基于以下上游【S1 原剧本解析】与编导洗稿参数，输出严格 JSON 格式的 S2【洗稿新剧本】（洗出来的每段都必须是可直接开拍的实拍剧本：全片统一换皮人物/场景/道具零旧名回流，visualAction 采用「地点建立+景别动作链」写法，dialogue 逐句口语短台词每句一行）：',
     s1 && s1.beats.length > 0
       ? '对齐要求：若某场次改编自 S1 原剧本的某个节拍，请在对应 scene 对象中填写 "sourceBeatId"（字符串形式的对应 beatIndex，例如 "1"）；若是全新新增场次则省略或填 null。'
@@ -3239,7 +3258,7 @@ async function executeStage3AssetExtractLlmCore(params: {
   executionMeta?: WorkflowStageExecutionMeta
 }): Promise<AssetsArtifact> {
   const s2 = activeRewrite(params.item)
-  const s1 = params.item.stageOutputs.script_analysis
+  const s1 = boardSource(params.item)
   if (!s2 && !s1 && !cleanText(params.item.inputPayload.pastedScript)) {
     throw new ApiError('INVALID_PARAMS', { message: '请先完成 S2 剧本洗稿（或导入原剧本），再执行 S3 资产解析。' })
   }
@@ -3268,8 +3287,12 @@ async function executeStage3AssetExtractLlmCore(params: {
       ? `项目锁定画面风格（${visualStyle.name || '指定画风'}，必须严格写入 styleBible 并落实到每条资产的 imagePrompt 中）：${visualStyle.prompt}`
       : '',
     params.stageParams.artStyle ? `目标美术风格：${params.stageParams.artStyle}` : '',
+    ...(currentPackageSession(params.skill)?.audit.contractVersion ? [
+      '按安装包的提取方法确定角色、地点、道具及变体。保持身份和造型连续性，主体先于衍生形态，避免给同一实体重复分配 ID。声线与外形如有差异，应有原稿依据。',
+    ] : [
     '资产提取数量要求：不限制角色（character）、场景（location）、道具/商品（prop）的提取数量，请完整提取剧本中所有出场的独立角色、出现的独立场景以及关键道具/商品，禁止因数量限制遗漏任何角色、场景或道具；仅对同一实体同一视觉阶段的不同称呼/别名做去重合并。',
     '人物、物品与环境三类因果变体及先主后变体要求（防后续视频穿帮）：人物除年龄阶段与变身形态外，凡因剧本明确事件产生持续性外貌/身体/服饰变化（如受伤前与受伤后、换装前与换装后、战损/落水/康复前后）；物品凡因明确动作/事件产生持续性物理变化（如完好→破损/碎裂/捏皱/裂口/溅满泡沫/点亮）；环境/场景凡因昼夜/天气/破坏/改造产生持续性形态变化（如白天→暴雨夜、整洁→砸乱/漫水、停产蒙布→通电开工），三类资产都必须按因果先后拆分独立资产。同一实体先输出 1 个无 sourceAssetId 的主体基础资产（文生图定脸/定形/定空间），所有同实体因果衍生变体排在主体之后并强制填写 sourceAssetId 指向主体或直接前置阶段资产 id（由系统强制先出主图再走图生图锁定一致）；因前态严禁提前混入后期伤痕/破损/污渍，并在 roleOrUsage 写明所处阶段区间。有台词的主要角色请尽量填写简洁准确的 voiceProfile 供 S4 声线绑定。',
+    ]),
     params.stageParams.customInstruction ? `美术指导补充要求：${params.stageParams.customInstruction}` : '',
     existingCatalogHint.length > 0
       ? `当前工作区已有素材参考名称（若角色/场景/商品定位匹配，可沿用相同简洁名称以便自动复用）：\n${JSON.stringify(existingCatalogHint, null, 2)}`
@@ -3756,6 +3779,11 @@ export function compactStage4UnitPayload(unit: Stage4UpstreamUnit): Record<strin
   const out: Record<string, unknown> = {}
   const numericSceneIndex = Number(rec.sceneIndex)
   out.sceneIndex = Number.isFinite(numericSceneIndex) && numericSceneIndex >= 1 ? Math.floor(numericSceneIndex) : unit.unitIndex
+  if ('cuts' in unit.payload && unit.payload.cuts?.length) {
+    const start=unit.payload.cuts[0].start
+    return {...out,sceneHeading:unit.label,durationSec:unit.durationSec,cuts:unit.payload.cuts.map(c=>({...c,start:Number((c.start-start).toFixed(3)),end:Number((c.end-start).toFixed(3))}))}
+  }
+  if (rec.directions) out.directions = rec.directions
   if (rec.beatIndex !== undefined) out.beatIndex = rec.beatIndex
   if (cleanText(rec.location)) out.location = cleanText(rec.location)
   else if (cleanText(rec.sceneHeading)) out.sceneHeading = cleanText(rec.sceneHeading)
@@ -3913,7 +3941,8 @@ export function partitionUpstreamUnitsForParallelStoryboard(params: {
   }
 
   // Step 2: Determine balanced chunk count (cap at 8 for <900s dramas -> 1 single parallel wave!).
-  const targetChunkCount = Math.min(
+  const grouped=units.every(u=>'cuts' in u.payload && u.payload.cuts?.length)
+  const targetChunkCount = grouped ? units.length : Math.min(
     14,
     Math.max(2, Math.min(units.length, Math.ceil(totalDurationSec / 110))),
   )
@@ -3965,8 +3994,8 @@ export function partitionUpstreamUnitsForParallelStoryboard(params: {
     if (
       accUnits.length > 0
       && chunksLeft > 1
-      && accDur + blk.durationSec * 0.5 > dynamicTarget
-      && accDur >= dynamicTarget * 0.5
+      && (grouped || (accDur + blk.durationSec * 0.5 > dynamicTarget
+      && accDur >= dynamicTarget * 0.5))
     ) {
       rawSlices.push(accUnits)
       unallocatedDur -= accDur
@@ -4169,7 +4198,7 @@ export function buildStage4UpstreamUnits(params: {
       }))
     : (s1?.beats || []).map((beat, idx) => ({
         unitIndex: beat.beatIndex > 0 ? beat.beatIndex : idx + 1,
-        durationSec: resolveSingleBeatDurationSec(beat),
+        durationSec: beat.explicitTiming && Number(beat.endSec)>Number(beat.startSec) ? Number((Number(beat.endSec)-Number(beat.startSec)).toFixed(3)) : resolveSingleBeatDurationSec(beat),
         label: beat.sceneHeading || `节拍${idx + 1}`,
         payload: beat,
       }))
@@ -4239,7 +4268,7 @@ export function buildStage4ParallelChunkPrompts(params: {
   videoCaps: Pick<VideoCapabilitiesSummary, 'durationRange' | 'supportsFirstLastFrame'>
   aspectRatio: string
   visualStyle: { name?: string | null; prompt?: string | null }
-  stageParams: Pick<StoryboardStageParams, 'pacingStyle' | 'customInstruction'>
+  stageParams: Pick<StoryboardStageParams, 'pacingStyle' | 'customInstruction' | 'boardMode'>
   upstreamTitle: string
   upstreamSourceKind: 'scenes' | 'beats'
   chunk: Stage4StoryboardChunk
@@ -4257,6 +4286,7 @@ export function buildStage4ParallelChunkPrompts(params: {
   const allowedDurationsLabel = (allowedDurations.length > 0 ? allowedDurations : [params.maxShotDuration]).join(', ')
   const unitNoun = params.upstreamSourceKind === 'scenes' ? '场次' : '节拍'
   const budget = formatStage4DurationBudgetRange(params.chunk.targetSec)
+  const native = currentPackageSession(params.skill as WorkflowSkillDTO)?.audit.contractVersion
   const skillUsesSixSectionTemplate =
     (params.skill.systemPrompt || '').includes('[出镜角色-物品-场景]')
     || (params.skill.skillPackage?.skillMd || '').includes('[出镜角色-物品-场景]')
@@ -4265,21 +4295,27 @@ export function buildStage4ParallelChunkPrompts(params: {
     buildSystemPromptWithExamples(params.skill),
     '---',
     cleanVideoRule,
-    directionRules,
+    native ? boardContract : directionRules,
+    modeInstruction(params.stageParams.boardMode || 'director'),
+    ...(native ? [] : [
+    ...(params.stageParams.boardMode==='strict' ? [] : [
     '【长剧并行分镜 · 结合单镜上限按场景与景别切镜硬性要求】',
     `当前为中长剧并行分镜的一个连续场景段落，单镜时长上限为 ${params.maxShotDuration} 秒（常规参考 ${durationGuide.preferredRange}，镜头较多时优先 ${compactRange}，内部按景别编排 ${durationGuide.subCutRange}），只需为本段指定的剧本内容编排连贯分镜，完整覆盖至本段结尾且严禁细碎拆镜，同时严格守住本段总时长预算。`,
+    ]),
     '严格要求：',
     '1. 仅输出紧凑合法 JSON：`{ "pacingStyle": "按场景与景别连贯切镜", "shots": [ ... ] }`，不输出多余解释。',
     skillUsesSixSectionTemplate
       ? `2. 每条 shot 只需输出核心字段：shotId、shotIndex、sceneIndex（必须直接抄写下方每条 JSON 对象的 \`sceneIndex\` 数值，严禁从 sceneHeading 文字如“场景2”中另行取号）、sceneEndIndex（若合并了连续多条，填结束对象的 \`sceneIndex\` 数值）、title、durationSec（不超过 ${params.maxShotDuration} 秒，常规参考 ${durationGuide.preferredRange}，需要更多镜头时选用 ${compactRange}，确保全段 sum(durationSec) 贴近目标总时长 targetSec ±15%）、shotType、cameraMovement、videoPrompt（按六段式无穿帮结构撰写：[出镜角色-物品-场景]与角色-声线绑定 → 【素材与场景状态】锁定画面左右站位与上段【关键锁定】承接 → ｜镜头1｜…多切镜含单人运动隔离与逐字台词音效 → 【表演】 → 【关键锁定】 → 【视觉风格】；引号外每次提及已绑定资产都用裸 @完整资产名）、referencedAssetIds（无资产引用填 []，仅填 S3 清单合法 id）、inputMode；严禁输出 onscreenText、dialogue、firstFramePrompt、visualDescription、negativeConstraints 等冗余字段。`
       : `2. 每条 shot 输出核心字段：shotId、shotIndex、sceneIndex（必须直接抄写下方每条 JSON 对象的 \`sceneIndex\` 数值，严禁从 sceneHeading 文字如“场景2”中另行取号）、sceneEndIndex（若合并了连续多条，填结束对象的 \`sceneIndex\` 数值）、title、durationSec（不超过 ${params.maxShotDuration} 秒，常规参考 ${durationGuide.preferredRange}，需要更多镜头时选用 ${compactRange}，确保全段 sum(durationSec) 贴近目标总时长 targetSec ±15%）、shotType、cameraMovement、videoPrompt（严格遵循上方 Skill 系统提示词规定的结构、景别与写实表达，引号外每次提及已绑定资产都用裸 @完整资产名）、referencedAssetIds（无资产引用填 []，仅填 S3 清单合法 id）、inputMode，以及（若需要防穿帮禁忌）negativeConstraints；严禁输出 onscreenText、dialogue、firstFramePrompt、visualDescription 等冗余字段。`,
-    `3. **结合单镜上限合并短拍、严禁细碎**：连续多条 3–7 秒短场/细拍必须合并进同一条 ${durationGuide.preferredRange} 多切镜片段，严格控制在每段指定的建议镜数区间内，绝不允许把每个 3–5 秒细拍拆成独立分镜！`,
+    params.stageParams.boardMode==='strict' ? '严格按每条 durationSec 原值输出。' : `3. **结合单镜上限合并短拍、严禁细碎**：连续多条 3–7 秒短场/细拍必须合并进同一条 ${durationGuide.preferredRange} 多切镜片段，严格控制在每段指定的建议镜数区间内，绝不允许把每个 3–5 秒细拍拆成独立分镜！`,
     `4. **总时长守恒硬约束（严禁时长膨胀）**：本段全部 shot 的 \`durationSec\` 累加总和必须贴近本段目标总时长（严格控制在 \`targetSec ±15%\` 区间内）；需要更多镜头数来覆盖剧情时，请主动选用 ${compactRange} 的紧凑片段搭配组合，绝不可每条都顶满 ${params.maxShotDuration} 秒！`,
+    ]),
   ].join('\n\n')
 
   const userPrompt = [
     `正在生成《${params.upstreamTitle}》S4 分镜：${params.totalChunkLabel}（${params.chunk.label}，共 ${params.chunk.units.length} 条上游${unitNoun}，本段目标总时长约 ${budget.targetSec} 秒）。`,
-    `本段覆盖与节奏要求：必须完整覆盖第 ${params.chunk.startUnitIndex}–${params.chunk.endUnitIndex} ${unitNoun}（sceneIndex 必须落在 ${params.chunk.startUnitIndex}–${params.chunk.endUnitIndex} 之间，切勿填 sceneHeading 文本里的章节场次号），**严格控制在 ${params.chunk.recommendedMinShots}–${params.chunk.recommendedMaxShots} 条连贯分镜内**，且**本段全部 shot 的 durationSec 累加总和必须守恒在 ${budget.targetSec} 秒左右（允许误差 ±15%，即 ${budget.minTotalSec}–${budget.maxTotalSec} 秒）**。当镜头数较多时请选用 ${compactRange} 片段组合拼齐总时长，切勿每条都顶满 ${params.maxShotDuration} 秒（合并连续短拍为 ${durationGuide.preferredRange} 多切镜片段时内部按景别切换 ${durationGuide.subCutRange}，填写 sceneIndex 与 sceneEndIndex，第一条从 ${params.chunk.startUnitIndex} 开始，最后一条必须覆盖至 ${params.chunk.endUnitIndex}）。`,
+    native && params.stageParams.boardMode!=='strict' ? `完整覆盖第 ${params.chunk.startUnitIndex}–${params.chunk.endUnitIndex} 条来源，依照安装包安排镜数和节奏。` :
+    params.stageParams.boardMode==='strict' ? `按原顺序逐条生成 ${params.chunk.units.length} 镜。` : `本段覆盖与节奏要求：必须完整覆盖第 ${params.chunk.startUnitIndex}–${params.chunk.endUnitIndex} ${unitNoun}（sceneIndex 必须落在 ${params.chunk.startUnitIndex}–${params.chunk.endUnitIndex} 之间，切勿填 sceneHeading 文本里的章节场次号），**严格控制在 ${params.chunk.recommendedMinShots}–${params.chunk.recommendedMaxShots} 条连贯分镜内**，且**本段全部 shot 的 durationSec 累加总和必须守恒在 ${budget.targetSec} 秒左右（允许误差 ±15%，即 ${budget.minTotalSec}–${budget.maxTotalSec} 秒）**。当镜头数较多时请选用 ${compactRange} 片段组合拼齐总时长，切勿每条都顶满 ${params.maxShotDuration} 秒（合并连续短拍为 ${durationGuide.preferredRange} 多切镜片段时内部按景别切换 ${durationGuide.subCutRange}，填写 sceneIndex 与 sceneEndIndex，第一条从 ${params.chunk.startUnitIndex} 开始，最后一条必须覆盖至 ${params.chunk.endUnitIndex}）。`,
     `目标视频模型：${params.videoModelKey}（原生支持单镜时长 ${params.videoCaps.durationRange.min}–${params.videoCaps.durationRange.max} 秒）`,
     `画幅比例：${params.aspectRatio}`,
     `模型允许单镜时长：${params.videoCaps.durationRange.min}–${params.maxShotDuration} 秒（可选值：${allowedDurationsLabel}；不超过单镜上限 ${params.maxShotDuration} 秒，且全段 durationSec 总和须控制在 ${budget.minTotalSec}–${budget.maxTotalSec} 秒（±15%）内，由你根据 Skill 与场景台词节奏设定 durationSec）`,
@@ -4290,6 +4326,7 @@ export function buildStage4ParallelChunkPrompts(params: {
     params.stageParams.pacingStyle ? `期望剪辑节奏：${params.stageParams.pacingStyle}` : '',
     params.stageParams.customInstruction ? `导演分镜特别指示：${params.stageParams.customInstruction}` : '',
     `S3 资产清单（仅可用以下精确 @name 并在 referencedAssetIds 填对应 id，无引用填 []）：\n${params.assetContextJson}`,
+    params.chunk.units.some(u=>'cuts' in u.payload && u.payload.cuts?.length) ? '每个 cuts 数组对应一个大镜头内部的剪辑时间线。以组内 start/end 秒为准，按序在 videoPrompt 写出每个小镜的时间段、画面动作、景别和运镜，保留全部 line 中的原声和口音；carry 仅续音，不重复起句。禁止为片名、目录、说明、分组标题、备注增加镜头。多出的尾帧时间用作收尾。' : '',
     params.prevUnitSummary ? `上一段结尾衔接（仅供参考，勿重复拆分）：${params.prevUnitSummary}` : '',
     params.nextUnitSummary ? `下一段开头走向（仅供参考，勿提前拆分）：${params.nextUnitSummary}` : '',
     `本段必须完整拆分的上游${unitNoun}（共 ${params.chunk.units.length} 条，每条 shot 的 sceneIndex/sceneEndIndex 必须直接取下方对象的 \`sceneIndex\` 值 ${params.chunk.startUnitIndex}–${params.chunk.endUnitIndex}）：\n${JSON.stringify(
@@ -4307,7 +4344,7 @@ export function buildStage4SingleStoryboardPrompts(params: {
   videoCaps: Pick<VideoCapabilitiesSummary, 'durationRange' | 'supportsFirstLastFrame'>
   aspectRatio: string
   visualStyle: { name?: string | null; prompt?: string | null }
-  stageParams: Pick<StoryboardStageParams, 'pacingStyle' | 'customInstruction'>
+  stageParams: Pick<StoryboardStageParams, 'pacingStyle' | 'customInstruction' | 'boardMode'>
   upstreamUnitCount: number
   upstreamDurationSec: number
   expectedShots: number
@@ -4324,13 +4361,15 @@ export function buildStage4SingleStoryboardPrompts(params: {
   const allowedLabel = (allowedDurations.length > 0 ? allowedDurations : [params.maxShotDuration]).join(', ')
   const budget = formatStage4DurationBudgetRange(params.upstreamDurationSec)
   const hasBudget = budget.targetSec > 0
+  const native = currentPackageSession(params.skill as WorkflowSkillDTO)?.audit.contractVersion
 
   const systemPrompt = [
     buildSystemPromptWithExamples(params.skill),
     cleanVideoRule,
-    directionRules,
+    native ? boardContract : directionRules,
+    modeInstruction(params.stageParams.boardMode || 'director'),
     '不输出 onscreenText 字段。',
-    ...(hasBudget
+    ...(hasBudget && !native
       ? [
           '---',
           `【分镜总时长守恒硬要求】所有 shot 的 durationSec 累加总和必须贴近目标总时长 ${budget.targetSec} 秒（严格控制在 ±15%，即 ${budget.minTotalSec}–${budget.maxTotalSec} 秒内）；需要较多镜头时请灵活选用 ${compactRange} 紧凑片段搭配组合，严禁每条都顶满单镜上限 ${params.maxShotDuration} 秒导致成片膨胀。`,
@@ -4343,14 +4382,17 @@ export function buildStage4SingleStoryboardPrompts(params: {
     : ''
 
   const userPrompt = [
+    native ? '请按安装包编排本次分镜，台词直接写在 videoPrompt 中。' :
     '请基于以下上游剧本、【S3 资产清单】与【目标视频模型能力】，按场景与景别切镜输出紧凑合法 JSON 格式的 S4【分镜提示词脚本】（台词直接写在 videoPrompt 中，不输出花字）：',
     `目标视频模型：${params.videoModelKey}（原生支持单镜时长 ${params.videoCaps.durationRange.min}–${params.videoCaps.durationRange.max} 秒）`,
     `画幅比例：${params.aspectRatio}`,
+    native ? `单镜可选秒数：${allowedLabel}。${budgetInstruction}` :
     `模型允许单镜时长：${params.videoCaps.durationRange.min}–${params.maxShotDuration} 秒（可选值：${allowedLabel}；不超过单镜上限 ${params.maxShotDuration} 秒，常规优先 ${durationGuide.preferredRange}，镜头较多时选用 ${compactRange}${budgetInstruction ? `，${budgetInstruction}` : ''}，由你根据 Skill 与场景台词节奏自主设定 durationSec）`,
     `是否支持首尾帧模式（firstlastframe）：${params.videoCaps.supportsFirstLastFrame ? '支持（多资产引用优先用 text 全能参考）' : '不支持（全部使用 inputMode="text"）'}`,
     params.visualStyle.prompt
       ? `项目锁定画面风格（${params.visualStyle.name || '指定画风'}）：${params.visualStyle.prompt}`
       : '',
+    native ? (params.effectiveRequestedShotCount ? `目标镜数：${params.effectiveRequestedShotCount}。` : '镜数和剪辑节奏由安装包按当前模式决定。') :
     params.effectiveRequestedShotCount
       ? hasBudget
         ? `期望镜头总数与总时长预算：约 ${params.effectiveRequestedShotCount} 条，所有镜头 durationSec 累加总和必须控制在约 ${budget.targetSec} 秒（±15%，即 ${budget.minTotalSec}–${budget.maxTotalSec} 秒）；需要更多镜头时请选用 ${compactRange} 紧凑片段，切勿每条都顶满 ${params.maxShotDuration} 秒。`
@@ -4443,7 +4485,7 @@ async function executeStage4LongFormParallelCore(params: {
   if (progress) {
     const planKey = packageContextKey([progress.contextKey,boardSession?.prompt,modelKey,temperature,params.maxShotDuration,params.videoModelKey,params.aspectRatio,params.visualStyle,params.assetSummaryForPrompt,chunks])
     if (resumingSegments && progress.segmentPlanKey!==planKey) throw new PackageResumeError('分镜模型、素材或分段已变化，无法续跑。')
-    if (resumingSegments && progress.segments?.length===chunks.length && params.executionMeta && !params.executionMeta.usage?.calls) {
+    if (resumingSegments && (progress.segments?.length===chunks.length || progress.requests===progress.limit) && params.executionMeta && !params.executionMeta.usage?.calls) {
       params.executionMeta.chargedCostCny ??= 0
     }
     progress.segmentPlanKey = planKey
@@ -4479,7 +4521,7 @@ async function executeStage4LongFormParallelCore(params: {
     })
 
     const baseUserPrompt = segmentPrompt + handoff(previousShot)
-    const chunkMaxTokens = Math.min(20000, Math.max(8000, 2500 + chunk.recommendedMaxShots * 900))
+    const chunkMaxTokens = chunk.units.some(u=>'cuts' in u.payload && u.payload.cuts?.length) ? 20000 : Math.min(20000, Math.max(8000, 2500 + chunk.recommendedMaxShots * 900))
     const key = packageContextKey([progress?.contextKey,boardSession?.prompt,modelKey,temperature,chunkSystemPrompt,baseUserPrompt,chunkMaxTokens])
     if (progress && depth === 0) {
       const saved = progress.segments?.find(s => s.index === chunk.chunkIndex + 1)
@@ -4526,11 +4568,22 @@ async function executeStage4LongFormParallelCore(params: {
           truncated: res.truncated,
           contextLabel: chunk.label,
         })
+        if (params.stageParams.boardMode === 'strict') {
+          if (progress) verifyPackageShots(remappedShots, chunk.units, progress.events)
+          else verifyStrictShots(remappedShots, chunk.units)
+        }
         const fragmentationRetryCap = Math.max(
           chunk.recommendedMaxShots + 4,
           Math.ceil(chunk.recommendedMaxShots * 1.6),
         )
-        if (attempt === 0 && remappedShots.length > fragmentationRetryCap) {
+        if (progress?.contractVersion && params.stageParams.boardMode!=='strict' && chunk.targetSec>0) {
+          const total = remappedShots.reduce((sum,shot)=>sum+Number(shot.durationSec),0)
+          const budget = formatStage4DurationBudgetRange(chunk.targetSec)
+          if (total > budget.maxTotalSec && remappedShots.length > fragmentationRetryCap) {
+            throw new PackageFormatError(`第 ${chunk.chunkIndex+1} 段共 ${remappedShots.length} 镜、${total} 秒，超过本段预算 ${budget.maxTotalSec} 秒。已保留原文，请核对分段和时长。`)
+          }
+        }
+        if (!progress?.contractVersion && params.stageParams.boardMode!=='strict' && attempt === 0 && remappedShots.length > fragmentationRetryCap) {
           const retryBudget = formatStage4DurationBudgetRange(chunk.targetSec)
           throw new Error(
             `本段产出 ${remappedShots.length} 条分镜过于细碎（超过建议上限 ${chunk.recommendedMaxShots} 条），请结合模型时长上限 ${params.maxShotDuration} 秒把相邻短拍合并为 ${durationGuide.preferredRange} 连贯多切镜片段，严格控制在 ${chunk.recommendedMinShots}–${chunk.recommendedMaxShots} 条内，且本段总时长守恒在 ${retryBudget.minTotalSec}–${retryBudget.maxTotalSec} 秒（目标约 ${retryBudget.targetSec} 秒，±15%）内。`,
@@ -4543,6 +4596,7 @@ async function executeStage4LongFormParallelCore(params: {
         if (isNonRetryablePackageError(err)) throw err
         lastError = err
         const msg = err instanceof Error ? err.message : String(err)
+        if (err instanceof StrictBoardError) throw new ApiError('QC_FAILED',{message:`第 ${chunk.chunkIndex+1} 段未通过。${err.message}`})
         if (progress) progress.events.push(`第 ${chunk.chunkIndex+1} 段 · 第 ${attempt+1} 次未通过 · ${msg.slice(0,300)}`)
         const isTruncationOrCoverage =
           msg.includes('截断') || msg.includes('未覆盖') || msg.includes('覆盖率过低')
@@ -4629,6 +4683,7 @@ async function executeStage4LongFormParallelCore(params: {
     params.effectiveSkillForQc.qcRules?.requiredKeywords?.some((kw) => kw.toLowerCase().includes('no subtitles')),
   )
 
+  if(params.stageParams.boardMode==='strict') verifyStrictShots(combinedRaw.shots,params.upstreamUnits)
   assertStrictWorkflowArtifact('storyboard', combinedRaw, availableAssetIds)
   const artifact = normalizeStage4Storyboard({
     raw: combinedRaw,
@@ -4675,7 +4730,9 @@ async function executeStage4StoryboardCore(params: {
   executionMeta?: WorkflowStageExecutionMeta
 }): Promise<StoryboardArtifact> {
   const s2 = activeRewrite(params.item)
-  const s1 = params.item.stageOutputs.script_analysis
+  const s1 = boardSource(params.item)
+  const boardMode = modeFor(params.item,params.stageParams.boardMode,s1)
+  const stageParams = {...params.stageParams,boardMode}
   if (!s2 && !s1) {
     throw new ApiError('INVALID_PARAMS', { message: '请先完成 S2 洗稿剧本（或 S1 剧本解析），再执行 S4 处理分镜。' })
   }
@@ -4718,7 +4775,24 @@ async function executeStage4StoryboardCore(params: {
   // Resolve effective single-shot ceiling (单镜上限): explicit stageParams > Skill guardrail > 15s default.
   const maxShotDuration = resolveSkillAwareStage4MaxShotDuration(videoCaps, params.stageParams, params.skill)
 
-  const { upstreamSourceKind, upstreamUnits, upstreamDurationSec } = buildStage4UpstreamUnits({ s2, s1 })
+  const grouped = !s2 && !!s1?.beats.some(b=>b.cuts?.length)
+  const conflict = !s2 && groupedConflict(s1,maxShotDuration)
+  if(conflict) throw new ApiError('INVALID_PARAMS',{message:conflict})
+  const source = buildStage4UpstreamUnits({s2,s1})
+  const { upstreamSourceKind, upstreamUnits } = source
+  let upstreamDurationSec = source.upstreamDurationSec
+  session?.audit.events.push(`分镜模式 · ${modes[boardMode]} · ${upstreamUnits.length} 条来源`)
+  if(boardMode==='strict') {
+    if(!upstreamUnits.length || upstreamUnits.length>WORKFLOW_MAX_SHOTS) throw new ApiError('INVALID_PARAMS',{message:'严格还原需要有效且不超过镜数上限的剧本。'})
+    const allowed=videoCaps.durationRange.allowed.filter(d=>d<=maxShotDuration)
+    for(const unit of upstreamUnits){
+      const prev=unit.durationSec
+      if(prev>maxShotDuration) throw new ApiError('INVALID_PARAMS',{message:`第 ${unit.unitIndex} 条原稿 ${prev} 秒超过上限 ${maxShotDuration} 秒，请提高上限或改用导演优化拆镜。`})
+      unit.durationSec=fitTime(prev,grouped?allowed.filter(d=>d>=prev):allowed)
+      if(prev!==unit.durationSec) session?.audit.issues.push(`第 ${unit.unitIndex} 条受模型时长限制，${prev} 秒调整为 ${unit.durationSec} 秒。`)
+    }
+    upstreamDurationSec=upstreamUnits.reduce((n,u)=>n+u.durationSec,0)
+  }
   const upstreamUnitCount = upstreamUnits.length
 
   const isLongFormStoryboard = upstreamDurationSec > 90 || upstreamUnitCount > 10
@@ -4726,7 +4800,7 @@ async function executeStage4StoryboardCore(params: {
     ? Math.round(params.stageParams.targetShotCount)
     : 0
   // Avoid letting a legacy 5/6-shot template default crush a long-form (>90s / >10 scenes) storyboard
-  const effectiveRequestedShotCount = isLongFormStoryboard && requestedShotCount <= 6 ? 0 : requestedShotCount
+  const effectiveRequestedShotCount = boardMode==='strict' ? upstreamUnitCount : isLongFormStoryboard && requestedShotCount <= 6 ? 0 : requestedShotCount
   const idealClipDuration = Math.max(7, Math.min(maxShotDuration, Math.round(maxShotDuration * 0.85)))
   const autoShotEstimate = upstreamDurationSec > 0
     ? Math.max(
@@ -4756,7 +4830,7 @@ async function executeStage4StoryboardCore(params: {
       : params.skill
 
   if (session?.audit.planBoard) {
-    const split = upstreamUnits.length >= 10 || (upstreamUnits.length >= 8 && upstreamDurationSec >= 100)
+    const split = grouped || upstreamUnits.length >= 10 || (upstreamUnits.length >= 8 && upstreamDurationSec >= 100)
     const segments = split ? partitionUpstreamUnitsForParallelStoryboard({ sourceKind:upstreamSourceKind,units:upstreamUnits,maxShotDuration,requestedTotalShots:effectiveRequestedShotCount || undefined }).map(c=>c.units) : [upstreamUnits]
     if (!upstreamUnits.length || (!session.audit.resumedFrom && !session.audit.answers && session.audit.requests+segments.length+1>session.audit.limit)) throw Error(`请确认分场完整，并为预规划与 ${segments.length} 段生成留足请求次数。`)
     const ranges=segments.map(units=>({start:units[0].unitIndex,end:units[units.length-1].unitIndex,units:units.map(compactStage4UnitPayload)}))
@@ -4780,7 +4854,7 @@ async function executeStage4StoryboardCore(params: {
 
   // Parallel chunked storyboard generation for mid/long-form scripts (>= 10 scenes/beats or >= 8 units & >= 100s)
   // Runs up to STAGE4_PARALLEL_CHUNK_CONCURRENCY chunks concurrently for fast full-story coverage.
-  if (upstreamUnits.length >= 10 || (upstreamUnits.length >= 8 && upstreamDurationSec >= 100)) {
+  if (grouped || upstreamUnits.length >= 10 || (upstreamUnits.length >= 8 && upstreamDurationSec >= 100)) {
     return await executeStage4LongFormParallelCore({
       workspaceOwnerId: params.workspaceOwnerId,
       actorId: params.actorId,
@@ -4789,7 +4863,7 @@ async function executeStage4StoryboardCore(params: {
       item: storyboardItem,
       skill: params.skill,
       effectiveSkillForQc,
-      stageParams: params.stageParams,
+      stageParams,
       stageModelOverride: params.stageModelOverride,
       videoModelKey: videoResolved.modelKey,
       videoCaps,
@@ -4818,7 +4892,7 @@ async function executeStage4StoryboardCore(params: {
           title: s1.title,
           estimatedDurationSec: upstreamDurationSec,
           beats: upstreamUnits.map((u) => compactStage4UnitPayload(u)),
-          scriptText: s1.editedScriptText ?? s1.fullScriptText,
+          ...(s1.sourceMode==='pasted_script' && s1.beats.some(b=>b.explicitTiming) ? {} : {scriptText: s1.editedScriptText ?? s1.fullScriptText}),
         }
       : null
   const requireNoSubtitles = Boolean(
@@ -4831,7 +4905,7 @@ async function executeStage4StoryboardCore(params: {
     videoCaps,
     aspectRatio: params.modelConfig.videoAspectRatio || params.item.inputPayload.aspectRatio || '9:16',
     visualStyle,
-    stageParams: params.stageParams,
+    stageParams,
     upstreamUnitCount,
     upstreamDurationSec,
     expectedShots,
@@ -4878,10 +4952,15 @@ async function executeStage4StoryboardCore(params: {
     },
     validateRaw: (json, meta) => {
       assertStrictWorkflowArtifact('storyboard', json, s3?.items.map((asset) => asset.id))
+      if (boardMode === 'strict') {
+        if (session) verifyPackageShots(json.shots, upstreamUnits, session.audit.events)
+        else verifyStrictShots(json.shots, upstreamUnits)
+      }
       if (expectedUnitIndices.length > 0 && Array.isArray(json.shots)) {
         assertStoryboardCoverage({
           shots: json.shots as Array<{ sceneIndex?: unknown; sceneEndIndex?: unknown; durationSec?: unknown }>,
           expectedUnitIndices,
+          requireExplicitCoverage: !!session && s1?.sourceMode==='pasted_script' && !s2,
           truncated: meta?.truncated,
         })
       }
@@ -7839,7 +7918,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
       throw new ApiError('INVALID_PARAMS', { message: '安装包试用仅支持人工审核阶段。' })
     }
     try {
-      const prepared = preparePackageSession(skill, params.stage, packageRequest, params.actorId, previousPackage)
+      const prepared = preparePackageSession(skill, params.stage, packageRequest, params.actorId, previousPackage, item)
       if (prepared?.audit.reuse) resolveReuse(item,prepared.audit.reuse)
       if (prepared?.audit.steps && reviewOnly) throw Error('复核不能同时启动准备步骤。')
     }
@@ -7851,7 +7930,22 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
     ...asRecord(run.templateSnapshot.stageParams?.[params.stage]),
     ...asRecord(params.stageParamsOverride),
   }
+  if(params.stage==='storyboard' && mergedStageParams.boardMode!==undefined && !['strict','director','free'].some(mode=>mode===mergedStageParams.boardMode)) throw new ApiError('INVALID_PARAMS',{message:'无效的分镜编排模式。'})
   delete mergedStageParams.packageAgentV2
+  // Check the exact runtime model before queueing, preparation, or any billable request.
+  if(params.stage==='storyboard' && !reviewOnly && !activeRewrite(item)) {
+    const src=boardSource(item)
+    if(src?.groupIssue) throw new ApiError('INVALID_PARAMS',{message:src.groupIssue})
+    if(src?.beats?.some(b=>b.cuts?.length)) {
+      const viewer={workspaceOwnerId:params.workspaceOwnerId,actorId:params.actorId,userId:params.actorId}
+      const resolved=await resolveValidatedModelForStage({...viewer,requestedModelKey:run.modelConfig.videoModelKey,type:'video'})
+      const caps=resolveVideoCapabilitiesSummary(resolveEffectiveRuntimeVideoModelKey(resolved,viewer))
+      const ceiling=resolveSkillAwareStage4MaxShotDuration(caps,mergedStageParams as StoryboardStageParams,skill)
+      const available=caps.durationRange.allowed.filter(d=>d<=ceiling)
+      const conflict=groupedConflict(src,Math.max(0,...available))
+      if(conflict) throw new ApiError('INVALID_PARAMS',{message:conflict})
+    }
+  }
   const contextKey = packageRequest !== undefined && !reviewOnly ? packageContextKey({
     actor:params.actorId, item:item.id, stage:params.stage, params:mergedStageParams,
     models:run.modelConfig, stageModel:stageConfig.modelKey, preferences:skill?.modelPreferences,
@@ -8069,7 +8163,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
     if (packageRequest !== undefined && (run.runMode !== 'gated' || stageConfig.gateMode !== 'manual_review')) {
       throw new Error('阶段审核模式已变化，安装包任务已停止。')
     }
-    const session = preparePackageSession(skill, params.stage, packageRequest, params.actorId, previousPackage)
+    const session = preparePackageSession(skill, params.stage, packageRequest, params.actorId, previousPackage, item)
     if (session) {
       if (resume && session.audit.contextKey && session.audit.contextKey !== contextKey) throw Error('输入或配置发生变化，已停止续跑。')
       session.audit.contextKey = contextKey
@@ -8117,7 +8211,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
       try {
         const request=checkBoardRequest(boardInput,item,skill.id,skill.version,true)
         const shots=item.stageOutputs.storyboard!.shots
-        const source=buildStage4UpstreamUnits({s2:activeRewrite(item),s1:item.stageOutputs.script_analysis}).upstreamUnits.map(compactStage4UnitPayload)
+        const source=buildStage4UpstreamUnits({s2:activeRewrite(item),s1:boardSource(item)}).upstreamUnits.map(compactStage4UnitPayload)
         if (!source.length) throw Error('没有可核对的上游分场。')
         const generation=item.stageOutputs.packageReports?.storyboard
         const {selected,config}=resolveReuse(item,generation?.reuse)
@@ -8126,7 +8220,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
           platformDefaultLlmModelKey:resolvePlatformDefaultForExecutor(getPlatformServiceConfigResponse(),'llm',{userId:params.actorId,actorId:params.actorId,workspaceOwnerId:params.workspaceOwnerId}),skillLlmModelKey:skill.modelPreferences?.llmModelKey})
         const call=async (step:string,rule:string,board:typeof shots,targets?:unknown)=>{
           const systemPrompt=[session.prompt,cleanVideoRule,'本轮只做分镜审核或修订，禁止调用工具。仅按以下 JSON 契约返回。',rule].join('\n')
-          const userPrompt=JSON.stringify({source,assets,targets,plan:generation?.directions,boundaries:generation?.boundaries,warnings:[...boardWarnings(board),...dialogueWarnings(board,item)],
+          const userPrompt=JSON.stringify({source,assets,targets,plan:generation?.directions,boundaries:generation?.boundaries,warnings:currentBoardWarnings(item,board),
             shots:board.map(({shotIndex,sceneIndex,sceneEndIndex,durationSec,shotType,cameraMovement,videoPrompt,referencedAssetIds,negativeConstraints})=>({shotIndex,sceneIndex,sceneEndIndex,durationSec,shotType,cameraMovement,videoPrompt,referencedAssetIds,negativeConstraints}))})
           if (review.calls>=session.audit.limit || systemPrompt.length+userPrompt.length>400000) throw Error('分镜复核超过请求或上下文上限，未发送本次请求。')
           const action=`batch-workflow.storyboard.${step}`
@@ -8271,7 +8365,10 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
     if (session?.audit.steps && skill) {
       const rewrite = params.stage === 'script_rewrite' ? undefined : activeRewrite(item)
       // S2 全文含后期花字，S4 准备步骤与正式分镜共用同一字段白名单。
-      const source = params.stage === 'storyboard' && rewrite
+      const imported = params.stage === 'storyboard' && !rewrite ? boardSource(item) : undefined
+      const source = imported?.sourceMode==='pasted_script' && imported.beats.some(b=>b.explicitTiming)
+        ? JSON.stringify(buildStage4UpstreamUnits({s1:imported}).upstreamUnits.map(compactStage4UnitPayload))
+        : params.stage === 'storyboard' && rewrite
         ? rewrite.scenes?.length ? JSON.stringify(rewrite.scenes.map((payload, i) => compactStage4UnitPayload({
             payload, unitIndex: i + 1, durationSec: payload.durationSec, label: payload.location,
           }))) : ''
