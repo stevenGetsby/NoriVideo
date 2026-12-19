@@ -34,7 +34,7 @@
   --fos-gradient-brand: var(--fos-brand-solid);
   --fos-gradient-cta: var(--fos-cta);
   --fos-gradient-cta-hover: var(--fos-cta-hover);
-  --fos-cta-shadow: 0 8px 24px -10px rgba(108, 92, 255, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  --fos-cta-shadow: 0 8px 24px -10px rgb(0 0 0 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.2);
   --fos-on-cta: #ffffff;
   --fos-success: #34d399;
   --fos-success-soft: rgba(52, 211, 153, 0.14);
@@ -65,7 +65,7 @@
   --fos-shadow-pop: 0 24px 64px -16px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.05);
   --fos-ambient: none;
   --fos-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
-  --fos-focus-ring: 0 0 0 2px var(--fos-bg-1), 0 0 0 4px rgba(124, 102, 255, 0.9);
+  --fos-focus-ring: 0 0 0 2px var(--fos-bg-1), 0 0 0 4px rgb(var(--nori-brand));
   --fos-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --fos-font: var(--font-geist-sans), "HarmonyOS Sans SC", "MiSans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
   --fos-font-mono: var(--font-geist-mono), ui-monospace, "SF Mono", Menlo, monospace;
@@ -103,7 +103,7 @@ html[data-nori-theme="light"] :is(.fos-app, .fos-viewport-theme, .nori-admin):no
   --fos-border-soft: rgb(23 24 28 / .08);
   --fos-border-mid: rgb(23 24 28 / .08);
   --fos-border-strong: rgb(23 24 28 / .14);
-  --fos-focus-ring: 0 0 0 2px rgb(42 111 191 / .28);
+  --fos-focus-ring: 0 0 0 2px var(--fos-bg-1), 0 0 0 4px rgb(var(--nori-brand));
   --fos-shadow-card: 0 1px 2px rgb(23 24 28 / .04), 0 8px 24px -14px rgb(23 24 28 / .10);
   --fos-shadow-pop: 0 20px 48px -16px rgb(23 24 28 / .22), 0 0 0 1px rgb(23 24 28 / .06);
   --fos-grain: none;
@@ -737,7 +737,7 @@ select.fos-input option:disabled { color: rgb(var(--nori-t-797a8c)); }
   --fos-primary-text: rgb(var(--nori-primary-text));
   --fos-primary-soft: rgb(var(--nori-primary) / .14);
   --fos-primary-border: rgb(var(--nori-primary) / .4);
-  --fos-focus-ring: 0 0 0 2px var(--fos-bg-1, rgb(var(--nori-bg-1))), 0 0 0 4px rgba(124, 102, 255, 0.9);
+  --fos-focus-ring: 0 0 0 2px var(--fos-bg-1, rgb(var(--nori-bg-1))), 0 0 0 4px rgb(var(--nori-brand));
   --fos-shadow-pop: 0 18px 54px rgba(0, 0, 0, .5), 0 0 0 1px rgb(var(--nori-ink) / 0.035);
   color-scheme: var(--nori-color-scheme);
   border: 1px solid rgb(var(--nori-t-434451));
@@ -819,7 +819,7 @@ select.fos-input option:disabled { color: rgb(var(--nori-t-797a8c)); }
   --fos-primary-text: rgb(var(--nori-primary-text));
   --fos-primary-soft: rgb(var(--nori-primary) / .14);
   --fos-primary-border: rgb(var(--nori-primary) / .4);
-  --fos-focus-ring: 0 0 0 2px rgb(42 111 191 / .28);
+  --fos-focus-ring: 0 0 0 2px var(--fos-bg-1), 0 0 0 4px rgb(var(--nori-brand));
   --fos-shadow-pop: 0 20px 48px -16px rgb(23 24 28 / .22), 0 0 0 1px rgb(23 24 28 / .06);
   border-color: var(--fos-border-mid);
   background: var(--fos-bg-3);
@@ -5105,7 +5105,7 @@ html[data-nori-theme="light"] :is(.fos-app, .fos-viewport-theme, .nori-admin):no
   color: var(--fos-text-4);
 }
 html[data-nori-theme="light"] :is(.fos-app, .fos-viewport-theme, .nori-admin):not(.nori-force-dark) .fac-video-shade {
-  background: linear-gradient(180deg, rgb(255 255 255 / 0.10), rgb(255 255 255 / 0.88));
+  background: rgb(255 255 255 / 0.55);
 }
 html[data-nori-theme="light"] :is(.fos-app, .fos-viewport-theme, .nori-admin):not(.nori-force-dark) .fac-video-grip,
 html[data-nori-theme="light"] :is(.fos-app, .fos-viewport-theme, .nori-admin):not(.nori-force-dark) .fac-video-index {

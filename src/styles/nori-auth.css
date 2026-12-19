@@ -17,7 +17,7 @@
   overflow: clip;
   background: var(--auth-bg);
   color: var(--auth-text);
-  font: 14px/1.62 var(--font-geist-sans), "HarmonyOS Sans SC", "MiSans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+  font: 14px/1.62 var(--font-geist-sans);
   -webkit-font-smoothing:antialiased;
 }
 .nori-auth *, .nori-auth *::before, .nori-auth *::after,

@@ -8,7 +8,7 @@
   unicode-range: U+0000-00FF, U+2000-206F, U+20AC, U+2122, U+2190-2199, U+2212;
 }
 :root {
-  --interface-font: -apple-system, BlinkMacSystemFont, 'Lanmiao Inter', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
+  --interface-font: 'Lanmiao Inter', -apple-system, BlinkMacSystemFont, 'HarmonyOS Sans SC', 'MiSans', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
   /* Legacy screens still read this name directly. */
   --font-geist-sans: var(--interface-font);
   --ui-heading-size: 22px;

@@ -102,7 +102,7 @@ function CanvasProjectChooser({
       actions={<Link href={{pathname:'/projects'}}>管理项目</Link>}
       empty={error ? <section><strong>画布加载失败</strong><p role="alert">{error}</p><button type="button" onClick={onRetry}>重新加载</button></section>
         : selectedWork && !directProjects.length ? <section>
-          <strong>这个项目还没有可用作品</strong>
+          <strong className="fos-display">这个项目还没有可用作品</strong>
           <p>切换到全部项目，查看其他可进入的作品。</p>
           <button type="button" onClick={() => onSelectWork('')}>查看全部项目</button>
         </section> : !directProjects.length ? <section>

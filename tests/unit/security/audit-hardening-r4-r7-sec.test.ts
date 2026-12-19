@@ -321,7 +321,8 @@ describe('Section A/B/C Security, Day Mode v2 & Typography verification', () => 
       const css = readRepoFile(path.join('src/styles', file))
       const lightBlocks = css.match(/html\[data-nori-theme="light"\][^{]*\{[^}]*\}/g) ?? []
       for (const block of lightBlocks) {
-        expect(block).not.toContain('linear-gradient')
+        // Repeating ruler ticks are functional (same exception as scripts/guards/no-decorative-gradients-guard.mjs).
+        expect(block.replace(/repeating-linear-gradient\(/g, '')).not.toContain('linear-gradient')
       }
     }
 
@@ -339,7 +340,7 @@ describe('Section A/B/C Security, Day Mode v2 & Typography verification', () => 
     expect(readRepoFile('src/components/home/HomeHeadline.tsx')).toContain('lm-headline fos-display')
     expect(readRepoFile('src/components/frameos/FosAuthShell.tsx')).toContain('id="nori-auth-story-title" className="fos-display"')
     expect(readRepoFile('src/components/frameos/FosProjectsClient.tsx')).toContain('<h2 className="fos-display">暂无项目</h2>')
-    expect(readRepoFile('src/components/frameos/FosCanvasHubClient.tsx')).toContain('<strong className="fos-display">这个项目还没有作品</strong>')
+    expect(readRepoFile('src/components/frameos/FosCanvasHubClient.tsx')).toContain('<strong className="fos-display">这个项目还没有可用作品</strong>')
     expect(readRepoFile('src/components/frameos/views/FosWriterWorkspace.tsx')).toContain('<h2 className="fos-display">')
     expect(readRepoFile('src/features/interactive/InteractiveHub.tsx')).toContain('<strong className="fos-display">还没有影游</strong>')
     expect(readRepoFile('src/components/frameos/works/FosWorksDialogs.tsx')).toContain("titleClassName={danger ? 'fos-display' : undefined}")
