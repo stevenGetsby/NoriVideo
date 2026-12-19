@@ -45,7 +45,7 @@ export function boardScenes(item: BatchItemDTO) {
       cuts: b.cuts,
       dialogue: b.dialogue,
       voiceover: b.voiceover,
-      durationSec: Number(b.endSec) - Number(b.startSec),
+      durationSec: Number((Number(b.endSec) - Number(b.startSec)).toFixed(3)),
     }))
   )
 }
@@ -62,7 +62,7 @@ export function modeFor(item: BatchItemDTO, mode?: StoryboardMode, src = boardSo
 export function groupedConflict(src: ReturnType<typeof boardSource>, max: number) {
   if (src?.groupIssue) return src.groupIssue
   if (!src?.beats?.some((b) => b.cuts)) return
-  const required = Math.max(...src.beats.map((b) => Number(b.endSec) - Number(b.startSec)))
+  const required = Math.max(...src.beats.map((b) => Number((Number(b.endSec) - Number(b.startSec)).toFixed(3))))
   if (required > max)
     return `原稿共 ${src.beats.length} 个镜组，最长 ${required} 秒，超过当前单镜上限 ${max} 秒。请提高上限或选择支持更长时长的模型。`
 }
@@ -105,8 +105,8 @@ export function alignedSpeechTrack(text: string, duration: number, source: Cut[]
   if (
     tail &&
     (tail.id ||
-      tail.start !== cuts[source.length - 1].end ||
-      tail.end !== duration ||
+      Math.abs(tail.start - cuts[source.length - 1].end) > 0.001 ||
+      Math.abs(tail.end - duration) > 0.001 ||
       tail.start >= tail.end ||
       tail.lines.length ||
       !/(?:不新增|无新|无新增|没有新)(?:台词|对白|旁白|原声)|no new (?:dialogue|speech)/i.test(tail.body))
@@ -168,7 +168,7 @@ export function verifyStrictShots(
     if (
       Number(s?.sceneIndex) !== unitIndex ||
       Number(s?.sceneEndIndex ?? unitIndex) !== unitIndex ||
-      Number(s?.durationSec) !== durationSec
+      !Number.isFinite(Number(s?.durationSec)) || Math.abs(Number(s?.durationSec) - durationSec) > 0.001
     )
       throw new StrictBoardError(
         `严格还原第 ${unitIndex} 条应单独对应一镜，时长 ${durationSec} 秒，请核对编号和时长。`,
@@ -213,7 +213,7 @@ export function boardFindings(
     notices.push(`原稿为 ${beats.length} 个镜组，当前 ${shots.length} 镜，请核对分组后再生成视频。`)
   if (!expected.length) notices.push('未取得可核对的剧本，覆盖和对白未检查。')
   const target = rewrite?.estimatedDurationSec ?? source?.estimatedDurationSec
-  const total = shots.reduce((sum, s) => sum + s.durationSec, 0)
+  const total = Number(shots.reduce((sum, s) => sum + s.durationSec, 0).toFixed(3))
   if (target && Math.abs(total - target) > target * 0.15)
     notices.push(`分镜 ${total} 秒，剧本 ${target} 秒，偏差超过 15%。`)
   const covered = new Set<number>()

@@ -70,7 +70,7 @@ describe('shared shot timeline', () => {
     const run = (prompt: string, type: string) =>
       currentBoardWarnings(item, [
         { ...shot, videoPrompt: prompt, shotType: type },
-      ] as StoryboardArtifact['shots']).join()
+      ] as unknown as StoryboardArtifact['shots']).join()
     expect(run(text.replace('她说', '近景，跟拍，她说'), shot.shotType)).not.toContain('可能不一致')
     expect(run('近景，固定机位。她说“今天可以出发了。”', '全景')).toContain('可能不一致')
   })

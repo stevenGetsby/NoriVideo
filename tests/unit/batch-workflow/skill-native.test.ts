@@ -19,7 +19,7 @@ function open(limit = 4) {
     systemPrompt: '[出镜角色-物品-场景]',
     skillPackage: { files },
     persistedPackage: true,
-  } as WorkflowSkillDTO
+  } as unknown as WorkflowSkillDTO
   const s = preparePackageSession(skill, 'storyboard', { ...opts, limit }, 'tester')!
   return { s, skill }
 }

@@ -45,7 +45,7 @@ it('rechecks the original return under the exact request hash without a payable 
     stage: 'storyboard',
     skillPackage: { files: { 'SKILL.md': 'Shots' } },
     persistedPackage: true,
-  } as WorkflowSkillDTO
+  } as unknown as WorkflowSkillDTO
   const opts = { id: 'custom', version: 1, limit: 1, instruction: '', paths: [] }
   const item = {
     stageOutputs: { script_analysis: { beats: [{ cuts }] } },

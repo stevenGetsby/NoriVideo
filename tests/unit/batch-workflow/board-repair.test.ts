@@ -24,7 +24,7 @@ it('recovers original response before retry, replays only identical input and ca
       stage: 'storyboard',
       skillPackage: { files: { 'SKILL.md': 'Make shots.' } },
       persistedPackage: true,
-    } as WorkflowSkillDTO
+    } as unknown as WorkflowSkillDTO
     const opts = { id: 'custom', version: 1, limit: 16, instruction: '', paths: [] }
     const session = preparePackageSession(skill, 'storyboard', opts, 'tester')!
     const action = 'batch-workflow.storyboard.chunk_2'

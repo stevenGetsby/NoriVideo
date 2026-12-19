@@ -116,7 +116,7 @@ export function shotTimeline(text, duration, source = []) {
       let last = start
       while (
         last + 1 < source.length &&
-        source[last].end === source[last + 1].start &&
+        Math.abs(source[last].end - source[last + 1].start) <= 0.001 &&
         remaining.has(source[last + 1].id) &&
         source[last + 1].end - first <= cut.end + 0.00001
       )
@@ -126,7 +126,7 @@ export function shotTimeline(text, duration, source = []) {
           `小镜 ${source[start].id} 至 ${source[last].id} 共用 ${cut.start}–${cut.end} 秒，未单列内部切点，请核对。`,
         )
         for (let i = start; i <= last; i++) remaining.delete(source[i].id)
-      } else if (start === source.length - 1 && cut.end === duration && cut.end > source[start].end - first) {
+      } else if (start === source.length - 1 && Math.abs(cut.end - duration) <= 0.001 && cut.end > source[start].end - first + 0.001) {
         issues.push(
           `末镜 ${source[start].id} 从原定 ${Number((source[start].end - first).toFixed(3))} 秒延至 ${cut.end} 秒，请核对收尾。`,
         )
@@ -142,13 +142,13 @@ export function shotTimeline(text, duration, source = []) {
   if (intro.length) issues.push('首个时间段之前还有引语，请核对口播时间。')
   const windows = []
   for (const [i, c] of cuts.entries()) {
-    if (c.start >= c.end || c.end > duration) {
+    if (!Number.isFinite(c.start) || !Number.isFinite(c.end) || c.start >= c.end || c.end > duration + 0.001) {
       issues.push(`时间码越界 · ${c.start}–${c.end} 秒`)
       continue
     }
-    if (i && c.start < cuts[i - 1].end) issues.push(`时间段重叠或倒序 · ${c.start}–${c.end} 秒`)
+    if (i && c.start < cuts[i - 1].end - 0.001) issues.push(`时间段重叠或倒序 · ${c.start}–${c.end} 秒`)
     const prev = windows.at(-1)
-    if (c.carry && prev && prev.end === c.start) prev.end = c.end
+    if (c.carry && prev && Math.abs(prev.end - c.start) <= 0.001) prev.end = c.end
     if (c.lines.length)
       windows.push({
         start: c.start,

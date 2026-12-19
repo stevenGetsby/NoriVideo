@@ -119,13 +119,13 @@ export function groupedScript(
     if (ids.has(Number(g.id))) problem(`镜组 ${g.id} 重复，请核对目录与正文。`)
     ids.add(Number(g.id))
     if (g.count !== undefined && g.count !== g.cuts.length) problem(`镜组 ${g.id} 的子镜头数量不符。`)
-    if (g.span && (first.start !== g.span.startSec || end !== g.span.endSec))
+    if (g.span && (Math.abs(first.start - g.span.startSec) > 0.001 || Math.abs(end - g.span.endSec) > 0.001))
       problem(`镜组 ${g.id} 与子镜头起止时间不符。`)
     if (g.seconds !== undefined && Math.abs(end - first.start - g.seconds) > 0.001)
       problem(`镜组 ${g.id} 的时长不符。`)
     const seen = new Set<string>()
     for (const c of g.cuts) {
-      if (seen.has(c.id) || !(c.end > c.start) || !c.action || (last !== undefined && last !== c.start))
+      if (seen.has(c.id) || !(c.end > c.start) || !c.action.trim() || (last !== undefined && Math.abs(last - c.start) > 0.001))
         problem(`小镜 ${c.id} 重复、缺少画面或时间码不连续。`)
       seen.add(c.id)
       last = c.end

@@ -31,7 +31,7 @@ it('sends only the previewed paths after opt-in and preserves manual settings wh
     version: 1,
     persistedPackage: true,
     skillPackage: { files },
-  } as WorkflowSkillDTO
+  } as unknown as WorkflowSkillDTO
   const item = {
     stageOutputs: {},
     stageStates: {},

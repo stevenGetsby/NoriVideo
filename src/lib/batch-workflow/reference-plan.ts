@@ -70,8 +70,8 @@ export function planReferences(
   budget = 20000,
 ) {
   const initial = new Set(['SKILL.md', ...selected])
-  const cost = (path: string) => `【${path}】\n${files[path]}\n`.length
-  const available = Math.min(budget, 200000 - ([...initial].reduce((n, p) => n + cost(p), 0) - 1))
+  const cost = (path: string) => (Object.hasOwn(files, path) && typeof files[path] === 'string' ? `【${path}】\n${files[path]}\n`.length : 0)
+  const available = Math.max(0, Math.min(budget, 200000 - [...initial].reduce((n, p) => n + cost(p), 0)))
   const added = new Set<string>()
   const skipped: string[] = []
   let chars = 0
