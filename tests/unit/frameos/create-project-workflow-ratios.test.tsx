@@ -535,6 +535,27 @@ describe('CreateProjectDialog S2 stageSkillOverrides RBAC & fallback->live sync'
     expect((onCreate.mock.calls[2]?.[0] as CreateProjectDraft).batchWorkflow?.stageSkillOverrides).toBeUndefined()
   })
 
+  it('prefills all four workflow choices while retaining a manual video change', async () => {
+    const workflowDefaults={textModel:'nori::other',imageModel:'bopbop::gpt-image-2.5',videoModel:'bopbop::seedance2.5',videoUnderstandingModel:'gemini-3.8-flash'}
+    apiFetchMock.mockImplementation(async (url:string)=>{
+      if(url.includes('generation-config?module=workflow')) return jsonResponse({...GEN_CONFIG_PAYLOAD,workflowDefaults,
+        textModels:[...GEN_CONFIG_PAYLOAD.textModels,{modelKey:'nori::other',name:'Text',available:true}],
+        videoUnderstandingModels:[...GEN_CONFIG_PAYLOAD.videoUnderstandingModels,{modelKey:'gemini-3.8-flash',name:'Vision',available:true}]})
+      if(url.includes('/templates'))return jsonResponse(TEMPLATES_PAYLOAD)
+      return jsonResponse({skills:[]})
+    })
+    const onCreate=vi.fn<(draft:CreateProjectDraft)=>Promise<boolean>>(async()=>false)
+    await act(async()=>root.render(<CreateProjectDialog workName="测试" onClose={vi.fn()} onCreate={onCreate}/>))
+    await flushRender()
+    setInputValue(host.querySelector<HTMLInputElement>('input[aria-label="作品名称"]')!, '模块默认模型')
+    await submitForm()
+    expect(onCreate.mock.calls[0]?.[0].batchWorkflow?.modelConfig).toMatchObject({textModelKey:workflowDefaults.textModel,imageModelKey:workflowDefaults.imageModel,videoModelKey:workflowDefaults.videoModel,videoUnderstandingModel:workflowDefaults.videoUnderstandingModel})
+    openAdvancedDetails()
+    changeSelect(host.querySelector<HTMLSelectElement>('select[data-testid="cpd-video-model"]')!, 'nori::wan3.0')
+    await submitForm()
+    expect(onCreate.mock.calls[1]?.[0].batchWorkflow?.modelConfig?.videoModelKey).toBe('nori::wan3.0')
+  })
+
   it('defaults videoGenerateAudio: true when model metadata omits audio flag and disables it for bopbop::*', async () => {
     const onCreate = vi.fn<(draft: CreateProjectDraft) => Promise<boolean>>(async () => false)
     await act(async () => {

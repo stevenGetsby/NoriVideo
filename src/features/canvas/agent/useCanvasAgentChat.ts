@@ -214,7 +214,7 @@ export function useCanvasAgentChat({ bridge, threadId, initialMessages, title, m
     const tools = createGenerationTools({
       bridge, turn, stopped, settings: turn.settings,
       loadConfig: async () => {
-        const response = await apiFetch(`/api/frameos/generation-config?projectId=${encodeURIComponent(bridge.projectId)}`, { cache: 'no-store' })
+        const response = await apiFetch(`/api/frameos/generation-config?module=canvas&projectId=${encodeURIComponent(bridge.projectId)}`, { cache: 'no-store' })
         if (!response.ok) throw new Error('MODEL_UNAVAILABLE')
         return await response.json() as CanvasGenerationServiceConfig
       },

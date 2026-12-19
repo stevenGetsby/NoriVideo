@@ -283,7 +283,7 @@ async function submitGlobalAssetGenerateTask(input: AssetGenerateInput) {
       locationId: input.assetId,
     })
 
-  const userModelConfig = await getUserModelConfig(input.access.userId)
+  const userModelConfig = await getUserModelConfig(input.access.userId, 'assets')
   const imageModel = input.kind === 'character'
     ? userModelConfig.characterModel
     : userModelConfig.locationModel
@@ -546,7 +546,7 @@ async function submitGlobalAssetModifyTask(input: AssetModifyInput) {
       },
     },
   }
-  const userModelConfig = await getUserModelConfig(input.access.userId)
+  const userModelConfig = await getUserModelConfig(input.access.userId, 'assets')
   const imageModel = userModelConfig.editModel
   let billingPayload: Record<string, unknown>
   try {

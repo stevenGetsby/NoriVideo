@@ -166,7 +166,7 @@ export function FosProductionShot({
 
   useEffect(() => { void loadShots(false) }, [loadShots])
   useEffect(() => {
-    void apiFetch(`/api/frameos/generation-config?projectId=${encodeURIComponent(data.projectId)}`).then(async (response) => {
+    void apiFetch(`/api/frameos/generation-config?module=production&projectId=${encodeURIComponent(data.projectId)}`).then(async (response) => {
       if (!response.ok) throw new Error(await readApiErrorMessage(response, '加载视频模型失败'))
       return await response.json() as GenerationConfig
     }).then((next) => {

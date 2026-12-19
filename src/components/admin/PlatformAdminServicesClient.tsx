@@ -119,6 +119,7 @@ function computeConfigDiffCount(
   }
   count += countRecordDiffs(baseline.customerRouteOverrides, current.customerRouteOverrides)
   count += countRecordDiffs(baseline.modelEnabled, current.modelEnabled)
+  count += countRecordDiffs(baseline.moduleDefaults, current.moduleDefaults)
   count += countRecordDiffs(baseline.modelRouting, current.modelRouting)
   count += countRecordDiffs(baseline.customerVisibleModels, current.customerVisibleModels)
   count += countRecordDiffs(baseline.customerModelOverrides, current.customerModelOverrides)
@@ -253,10 +254,16 @@ export function PlatformAdminServicesClient({ section = 'providers' }: { section
     setNotice('')
     try {
       const availableKeys = new Set(config.models.map(modelKey))
+      const defaultsChanged = countRecordDiffs(savedConfig?.moduleDefaults, config.moduleDefaults)
+      const onlyDefaults = defaultsChanged > 0 && changeCount === defaultsChanged && savedConfig &&
+        JSON.stringify({...savedConfig,moduleDefaults:null}) === JSON.stringify({...config,moduleDefaults:null})
       const response = await apiFetch('/api/admin/services', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: JSON.stringify(onlyDefaults ? {
+          defaultsOnly:true, moduleDefaults:config.moduleDefaults, expectedUpdatedAt:savedConfig.updatedAt,
+        } : {
+          expectedUpdatedAt:savedConfig?.updatedAt,
           providers: config.providers.map((provider) => ({
             ...provider,
             // ADM-007: Explicitly serialize clearable fields as null so JSON.stringify doesn't drop them
@@ -266,6 +273,7 @@ export function PlatformAdminServicesClient({ section = 'providers' }: { section
             ...(provider.id === 'openlux' && hasPendingOpenluxGroups ? { groupApiKeys: pendingOpenluxGroups } : {}),
           })),
           models: config.models,
+          ...(defaultsChanged ? {moduleDefaults:config.moduleDefaults} : {}),
           ...(Array.isArray(config.catalogRoutes) && config.catalogRoutes.length > 0
             ? {
                 catalogRoutes: config.catalogRoutes,

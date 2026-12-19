@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { resetServiceConfigCache } from '@/lib/service-config'
+import { getServiceDefaultModel, resetServiceConfigCache } from '@/lib/service-config'
 import { getPlatformServiceConfigResponse, savePlatformServiceConfig } from '@/lib/platform-services/config'
 
 function fixturePath() {
@@ -44,6 +44,34 @@ describe('platform service config', () => {
   afterEach(() => {
     vi.unstubAllEnvs()
     resetServiceConfigCache()
+  })
+
+  it('keeps production, asset and writing choices independent of the global fallback', () => {
+    const filePath = fixturePath()
+    vi.stubEnv('NORI_SERVICE_CONFIG', filePath)
+    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'))
+    const scopes = ['assets', 'production', 'writing'] as const
+    raw.llm.catalogRoutes = scopes.map(scope => ({key:`nori::${scope}`,type:'llm',enabled:true,displayName:scope, targetModelKey:'openlux::gemini-3.6-flash'}))
+    raw.llm.moduleDefaults = Object.fromEntries(scopes.map(scope => [`${scope}.analysisModel`, `nori::${scope}`]))
+    fs.writeFileSync(filePath, JSON.stringify(raw))
+    resetServiceConfigCache()
+    for (const scope of scopes) expect(getServiceDefaultModel('analysisModel',scope)).toBe(`nori::${scope}`)
+    expect(getServiceDefaultModel('analysisModel')).toBe(raw.llm.defaultModels.analysisModel)
+  })
+
+  it('updates only module defaults and rejects a stale settings page', async () => {
+    const filePath = fixturePath()
+    vi.stubEnv('NORI_SERVICE_CONFIG', filePath)
+    stubPlatformEnv()
+    const raw=JSON.parse(fs.readFileSync(filePath,'utf8'))
+    const before=getPlatformServiceConfigResponse()
+    const moduleDefaults={'workflow.videoUnderstandingModel':'gemini-3.8-flash'}
+    const saved=await savePlatformServiceConfig({defaultsOnly:true,moduleDefaults,expectedUpdatedAt:before.updatedAt})
+    expect(saved.moduleDefaults).toEqual(moduleDefaults)
+    expect(JSON.parse(fs.readFileSync(filePath,'utf8'))).toEqual({...raw,llm:{...raw.llm,moduleDefaults}})
+    await expect(savePlatformServiceConfig({defaultsOnly:true,moduleDefaults:{},expectedUpdatedAt:'stale'})).rejects.toThrow('已被更新')
+    expect(getPlatformServiceConfigResponse().moduleDefaults).toEqual(moduleDefaults)
+    expect((await savePlatformServiceConfig({defaultsOnly:true,moduleDefaults:{},expectedUpdatedAt:saved.updatedAt})).moduleDefaults).toEqual({})
   })
 
   it('publishes configured providers, removes retired fallbacks and masks secrets', () => {

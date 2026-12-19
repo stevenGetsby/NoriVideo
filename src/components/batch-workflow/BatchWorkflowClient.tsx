@@ -195,6 +195,7 @@ interface RawGenerationModel {
 }
 
 interface GenerationConfigState {
+  workflowDefaults?: Record<string,string>
   videoUnderstandingModels: GenerationConfigOption[]
   textModels: GenerationConfigOption[]
   imageModels: GenerationConfigOption[]
@@ -732,9 +733,8 @@ export function BatchWorkflowClient({
   const [newRunTemplateId, setNewRunTemplateId] = useState('')
   const [newRunMode, setNewRunMode] = useState<BatchRunMode>('gated')
   const [newSkillSource, setNewSkillSource] = useState<SkillSourceMode>('skill_package')
-  const [newRunVideoUnderstandingModel, setNewRunVideoUnderstandingModel] = useState<VideoUnderstandingModelId>(
-    DEFAULT_WORKFLOW_MODEL_CONFIG.videoUnderstandingModel,
-  )
+  const [visionChoice, setNewRunVideoUnderstandingModel] = useState<VideoUnderstandingModelId>()
+  const newRunVideoUnderstandingModel = visionChoice ?? VIDEO_UNDERSTANDING_MODEL_OPTIONS.find(opt=>opt.id===genConfig.workflowDefaults?.videoUnderstandingModel)?.id ?? DEFAULT_WORKFLOW_MODEL_CONFIG.videoUnderstandingModel
   const [newRunVisualStyle, setNewRunVisualStyle] = useState<{
     visualStyleId: string | null
     visualStyleName: string | null
@@ -1029,7 +1029,7 @@ export function BatchWorkflowClient({
     }
     try {
       const runsQuery = projectId ? `?projectId=${encodeURIComponent(projectId)}&limit=50` : '?scope=mine&limit=50'
-      const genConfigQuery = projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''
+      const genConfigQuery = `?module=workflow${projectId ? `&projectId=${encodeURIComponent(projectId)}` : ''}`
 
       const [skillsRes, templatesRes, runsRes, genConfigRes, projectRes, worksDirectory] = await Promise.all([
         apiFetch(`/api/batch-workflow/skills${canManageSkills ? '' : '?view=summary'}`, { cache: 'no-store' }),
@@ -1081,6 +1081,7 @@ export function BatchWorkflowClient({
 
       if (genConfigRes && genConfigRes.ok) {
         const gp = await genConfigRes.json() as {
+          workflowDefaults?: Record<string,string>
           videoUnderstandingModels?: RawGenerationModel[]
           textModels?: RawGenerationModel[]
           imageModels?: RawGenerationModel[]
@@ -1105,6 +1106,7 @@ export function BatchWorkflowClient({
           }
         }
         setGenConfig({
+          workflowDefaults: gp.workflowDefaults,
           videoUnderstandingModels: rawVu,
           textModels: mappedText,
           imageModels: mappedImage,
@@ -1115,10 +1117,10 @@ export function BatchWorkflowClient({
           modelDisplayNames: rawDisplayNames,
         })
         if (mappedImage.length > 0) {
-          setNewRunImageModelKey((cur) => cur || pickCreateWorkflowDefaultImageModelKey(mappedImage))
+          setNewRunImageModelKey((cur) => cur || gp.workflowDefaults?.imageModel || pickCreateWorkflowDefaultImageModelKey(mappedImage))
         }
         if (mappedVideo.length > 0) {
-          setNewRunVideoModelKey((cur) => cur || pickCreateWorkflowDefaultVideoModelKey(mappedVideo))
+          setNewRunVideoModelKey((cur) => cur || gp.workflowDefaults?.videoModel || pickCreateWorkflowDefaultVideoModelKey(mappedVideo))
         }
       }
 
@@ -3251,7 +3253,7 @@ export function BatchWorkflowClient({
         : null
 
     const buildNewRunModelConfig = (): Partial<WorkflowModelConfig> => {
-      const effectiveTextModelKey = pickCreateWorkflowDefaultTextModelKey(genConfig.textModels)
+      const effectiveTextModelKey = genConfig.workflowDefaults?.textModel || pickCreateWorkflowDefaultTextModelKey(genConfig.textModels)
       const effectiveImageModelKey = newRunImageModelKey || pickCreateWorkflowDefaultImageModelKey(genConfig.imageModels)
       const effectiveVideoModelKey = newRunVideoModelKey || pickCreateWorkflowDefaultVideoModelKey(genConfig.videoModels)
       const effectiveImageOpt = genConfig.imageModels.find((m) => m.modelKey === effectiveImageModelKey)

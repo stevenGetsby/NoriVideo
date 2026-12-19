@@ -94,6 +94,7 @@ interface WriterScript {
 }
 
 interface GenerationConfigResponse {
+  workflowDefaults?: Record<string,string>
   videoUnderstandingModels?: GenerationConfigOption[]
   textModels?: GenerationConfigOption[]
   imageModels?: GenerationConfigOption[]
@@ -485,7 +486,7 @@ export function CreateProjectDialog({
       apiFetch('/api/batch-workflow/skills', { cache: 'no-store' })
         .then((res) => (res.ok ? res.json() : { skills: [], canManageSkills: false }))
         .catch(() => ({ skills: [], canManageSkills: false })),
-      apiFetch('/api/frameos/generation-config', { cache: 'no-store' })
+      apiFetch('/api/frameos/generation-config?module=workflow', { cache: 'no-store' })
         .then((res) => (res.ok ? res.json() : {}))
         .catch(() => ({})),
     ])
@@ -520,9 +521,10 @@ export function CreateProjectDialog({
         setImageModels(nextImage)
         setVideoModels(nextVideo)
 
-        const resolvedText = pickCreateWorkflowDefaultTextModelKey(nextText, genConfig.defaults?.textModel)
-        const resolvedImage = pickCreateWorkflowDefaultImageModelKey(nextImage, genConfig.defaults?.imageModel)
-        const resolvedVideo = pickCreateWorkflowDefaultVideoModelKey(nextVideo, genConfig.defaults?.videoModel)
+        const preferred = genConfig.workflowDefaults
+        const resolvedText = preferred?.textModel || pickCreateWorkflowDefaultTextModelKey(nextText, genConfig.defaults?.textModel)
+        const resolvedImage = preferred?.imageModel || pickCreateWorkflowDefaultImageModelKey(nextImage, genConfig.defaults?.imageModel)
+        const resolvedVideo = preferred?.videoModel || pickCreateWorkflowDefaultVideoModelKey(nextVideo, genConfig.defaults?.videoModel)
         const resolvedImageOption = nextImage.find((m) => m.modelKey === resolvedImage) ?? (resolvedImage ? { modelKey: resolvedImage } : null)
         const resolvedVideoOption = nextVideo.find((m) => m.modelKey === resolvedVideo) ?? (resolvedVideo ? { modelKey: resolvedVideo } : null)
         const nextImageRatioOptions = resolveImageAspectRatioOptions(resolvedImageOption)
@@ -539,6 +541,7 @@ export function CreateProjectDialog({
           )
           return {
             ...prev,
+            videoUnderstandingModel: normalizeVideoUnderstandingModel(preferred?.videoUnderstandingModel, prev.videoUnderstandingModel),
             textModelKey: resolvedText || prev.textModelKey,
             imageModelKey: resolvedImage || prev.imageModelKey,
             imageAspectRatio: normalizeImageAspectRatioForOptions(prev.imageAspectRatio, nextImageRatioOptions, { allowAuto: false }),

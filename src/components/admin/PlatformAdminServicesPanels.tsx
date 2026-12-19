@@ -2,6 +2,7 @@
 
 import type { Dispatch, SetStateAction } from 'react'
 import { useEffect, useMemo, useState } from 'react'
+import { ModuleDefaultsPanel } from './ModuleDefaultsPanel'
 import { PlatformAdminCatalogRoutesPanel } from './PlatformAdminCatalogRoutesPanel'
 import { PlatformAdminCustomerOverridesPanel } from './PlatformAdminCustomerOverridesPanel'
 import { AppIcon } from '@/components/ui/icons'
@@ -467,6 +468,7 @@ export function PlatformAdminServicesPanels(props: PanelsProps) {
         </section>
       ) : null}
 
+      {showModels && <ModuleDefaultsPanel config={config} markConfig={props.markConfig} />}
       {/* 02 Unified Catalog Routes Table */}
       {showModels ? (
         <PlatformAdminCatalogRoutesPanel

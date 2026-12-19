@@ -937,6 +937,6 @@ export async function getProjectModels(projectId: string, userId: string) {
   return await getProjectModelConfig(projectId, userId)
 }
 
-export async function getUserModels(userId: string) {
-  return await getUserModelConfig(userId)
+export async function getUserModels(userId: string, scope?: 'assets') {
+  return await getUserModelConfig(userId, scope)
 }
