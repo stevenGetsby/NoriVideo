@@ -23,7 +23,6 @@
   --fos-primary-text: rgb(var(--nori-primary-text));
   --fos-primary-soft: rgb(var(--nori-primary) / .14);
   --fos-primary-border: rgb(var(--nori-primary) / .4);
-  --fos-indigo: #8b5cf6;
   /* Flat brand tokens replace the former aurora gradients. Legacy names are
    * kept as aliases because feature stylesheets outside this file still
    * reference them; every alias resolves to a solid colour. */
