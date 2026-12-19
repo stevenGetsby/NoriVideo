@@ -1,5 +1,6 @@
 'use client'
 import type { BatchItemDTO, WorkflowSkillDTO } from '@/lib/batch-workflow/types'
+import { directionNotices } from '@/lib/batch-workflow/direction-notices'
 import { inspectRequiredReferences } from '@/lib/batch-workflow/stage-engine'
 
 export type ExecutionChoices = { smart: boolean; stagedReview: boolean; planBoard: boolean; limit: number }
@@ -43,6 +44,10 @@ export function ExecutionBar({
 }) {
   const { value, change } = control
   const report = item.stageOutputs.packageFailures?.[skill.stage] ?? item.stageOutputs.packageReports?.[skill.stage]
+  const notices =
+    skill.stage === 'storyboard' && report?.skillId === skill.id && report.version === skill.version
+      ? (report.directionNotices ?? directionNotices(report.directions))
+      : []
   const locked = item.stageStates[skill.stage]?.status === 'running'
   const option = (key: 'smart' | 'stagedReview' | 'planBoard', label: string, detail: string) => (
     <label>
@@ -70,6 +75,14 @@ export function ExecutionBar({
         <small>
           最近执行 · 预载 {report.preloadCount ?? report.preloaded?.length ?? 0} 份 · 请求 {report.requests} 次
         </small>
+      )}
+      {notices.length > 0 && (
+        <details className="w-full min-w-0 break-words" key={`${item.id}:${report?.requests}`}>
+          <summary className="cursor-pointer">预规划提醒 · {notices.length} 项，不影响继续生成</summary>
+          {notices.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </details>
       )}
     </div>
   )

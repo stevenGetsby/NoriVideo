@@ -25,6 +25,7 @@ export type PackageAudit = {
   checkpointExecution?: string
   planBoard?: boolean
   directions?: Direction[]
+  directionNotices?: string[]
   boundaries?: number[]
   steps?: string[]
   stepResults?: StepResult[]

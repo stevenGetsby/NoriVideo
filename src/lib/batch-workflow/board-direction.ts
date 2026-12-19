@@ -1,3 +1,4 @@
+import { directionFields } from './direction-notices'
 import type { PackageSession } from './package-agent'
 import { parseArtifact } from './skill-artifact'
 import type { BatchItemDTO, StoryboardArtifact } from './types'
@@ -42,10 +43,6 @@ export const directionRules = '逐镜承接地点、轴线、视线、时段光�
 export const planRule = '本次只做全剧预规划。按 ranges 原顺序每段一项，start/end 照抄。opening/closing 描述首尾人物位置、左右手道具和姿态，前后段互相衔接。design 说明机位轴线、情绪、节奏、声音及动作时间安排。quote 引用本段剧本连续原文至少4字。只返回 JSON {"plan":[{"start":1,"end":4,"opening":"...","closing":"...","design":"...","quote":"..."}]}。'
 const valid = (s:unknown,min=4,max=600):s is string => typeof s==='string' && s.trim().length>=min && s.length<=max
 type PlanRange = { start: number; end: number; units: Record<string, unknown>[] }
-const directionFields = [
-  ['opening', '开场交接', 2000], ['closing', '收尾交接', 2000],
-  ['design', '镜头设计', 4000], ['quote', '原文引用', 600],
-] as const
 
 function containsQuote(unit: Record<string, unknown>, quote: string) {
   const matches = (v: unknown) => typeof v === 'string' && v.includes(quote)
@@ -61,10 +58,10 @@ export function readDirections(raw: Record<string, unknown>, ranges: PlanRange[]
     const row = rows[i]
     const at = `第 ${i + 1} 段预规划`
     if (!row || row.start !== start || row.end !== end) throw Error(`${at}场次范围不符，应为第 ${start} 至 ${end} 场。`)
-    for (const [key, label, max] of directionFields) {
+    for (const [key, label] of directionFields) {
       const text = row[key]
-      if (typeof text !== 'string' || text.trim().length < 4) throw Error(`${at}的${label}缺失或不足 4 字。`)
-      if (text.length > max) throw Error(`${at}的${label}共 ${text.length} 字，超过 ${max} 字上限。`)
+      if (typeof text !== 'string' || !text.trim()) throw Error(`${at}的${label}缺失。`)
+      if (key === 'quote' && text.trim().length < 4) throw Error(`${at}的原文引用不足 4 字。`)
     }
     if (!units.some(u => containsQuote(u, row.quote))) throw Error(`${at}的引用未在本段剧本中逐字找到。`)
     return { start, end, opening: row.opening, closing: row.closing, design: row.design, quote: row.quote }
