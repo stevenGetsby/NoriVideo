@@ -1,4 +1,5 @@
 'use client'
+import type { ExecutionControl } from './ExecutionBar'
 import { MemberAgentControl } from './MemberAgentControl'
 import { planReferences, suggestReferences } from '@/lib/batch-workflow/reference-plan'
 import { repairPlan } from '@/lib/batch-workflow/board-repair'
@@ -17,8 +18,10 @@ export function PackageStageControl({
   skill,
   item,
   manual,
+  control,
   onRun,
 }: {
+  control?: ExecutionControl
   skill: WorkflowSkillDTO
   item: BatchItemDTO
   manual: boolean
@@ -41,11 +44,12 @@ export function PackageStageControl({
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [instruction, setInstruction] = useState('')
-  const [planBoard,setPlanBoard]=useState(false)
-  const [targets,setTargets]=useState<number[]>([])
-  const [staged, setStaged] = useState(false)
-  const [limit, setLimit] = useState(16)
-  const [smart, setSmart] = useState(false)
+  const [localPlan,setPlanBoard]=useState(false)
+  const [customTargets,setTargets]=useState<number[] | undefined>()
+  const [localStaged, setStaged] = useState(false)
+  const [localLimit, setLimit] = useState(16)
+  const [localSmart, setSmart] = useState(false)
+  const {smart, stagedReview: staged, planBoard, limit} = control?.value ?? {smart:localSmart,stagedReview:localStaged,planBoard:localPlan,limit:localLimit}
   const [paths, setPaths] = useState<string[]>(required)
   const candidates = useMemo(()=>discoverSteps(instructions),[instructions])
   const [steps,setSteps] = useState<string[]>([])
@@ -63,7 +67,7 @@ export function PackageStageControl({
     setSmart(false)
     setPaths(required)
     setPlanBoard(false)
-    setTargets([])
+    setTargets(undefined)
     setSteps([])
     setReuse({excluded:[],roles:{}})
     setInstruction('')
@@ -85,7 +89,7 @@ export function PackageStageControl({
     return suggestReferences(instructions,files,required,source)
   },[open,files,instructions,required,skill.stage,item])
   if (stageEngine(skill,skill.stage,skill.executionSource,manual) !== 'package_agent') return null
-  if (!pkg) return <MemberAgentControl skill={skill} item={item} onRun={onRun} />
+  if (!pkg) return <MemberAgentControl control={control} skill={skill} item={item} onRun={onRun} />
   const existing = item.stageOutputs.packageReports?.[skill.stage]
   const report = existing?.skillId === skill.id && existing.version === skill.version ? existing : null
   const state = item.stageStates[skill.stage]
@@ -123,6 +127,7 @@ export function PackageStageControl({
   const board=item.stageOutputs.boardReview
   const currentKey=skill.stage==='storyboard' && item.stageOutputs.storyboard?.shots?.length ? boardKey(item) : ''
   const checked=board && board.key===currentKey && board.skillId===skill.id && board.version===skill.version ? board : null
+  const targets = customTargets ?? checked?.checks.filter(c=>c.result==='issue').slice(0,12).map(c=>c.shot) ?? []
   const reviewBoard=async (repair:boolean)=>{
     const calls=repair?2:1
     setBusy(true)
@@ -131,7 +136,7 @@ export function PackageStageControl({
         message:`${repair?`仅为第 ${targets.join('、')} 镜提出局部动作修订，再复查整稿，最多 2 次模型请求。`:'按当前安装包复核整稿，1 次模型请求。'}按量计费，失败也可能收费。更新上一次复核结果，保留原分镜和生成记录，不会生成视频。`,confirmLabel:'确认按量计费'})) return
       await onRun({packageAgentV2:{id:skill.id,version:skill.version,paths:validSelectedPaths,instruction,limit:calls,
         boardCheck:{key:currentKey,...(repair?{targets,review:checked?.createdAt}:{})}}} as StageParams)
-      setTargets([])
+      setTargets(undefined)
       setOpen(false)
     } catch {
       // The stage runner displays the submission error.
@@ -140,6 +145,7 @@ export function PackageStageControl({
   const submit = async () => {
     setBusy(true)
     try {
+      if (!question && !stagedReview && !planBoard && !steps.length && smart && plan.chars && !await confirmAction({title:'按设置生成？',message:`智能预载每次新增 ${plan.chars} 字符，上限 ${limit} 次请求，按实际用量收费。`,confirmLabel:'确认生成',focusCancel:true})) return
       if (stagedReview && !await confirmAction({ title: question ? '继续付费审核？' : '生成并分阶段审核？',
         message: `在总纲及正文之外，增加 4 次模型审核，最多 2 轮局部修订和复查。工具续读和重试也会计费。整个阶段最多 ${limit} 次请求，按实际用量结算。审核未通过仍会收取已用费用，保留原稿。${estimatedCharge(item,question ? limit-(report?.requests || 0) : limit)}`,
         confirmLabel: '确认按量计费' })) return
@@ -177,7 +183,7 @@ export function PackageStageControl({
       <button type="button" className={`wf-ctrl-chip is-package-report${question || failure || report?.issues.length ? ' needs-review' : ''}`}
         aria-haspopup="dialog" aria-expanded={open} title="查看核对提示、选择参考资料或运行安装包" onClick={() => setOpen(true)}>
         <AppIcon name={question || failure || report?.issues.length ? 'alert' : 'folder'} className="h-3.5 w-3.5" />
-        {repair ? '免费修复分镜' : question ? '回答问题' : failure ? '上次执行失败' : report?.issues.length && skill.stage !== 'storyboard' ? `${report.issues.length} 项待核对` : report ? '执行记录' : '资料与执行'}
+        {control && '执行设置 · '}{repair ? '免费修复分镜' : question ? '回答问题' : failure ? '上次执行失败' : report?.issues.length && skill.stage !== 'storyboard' ? `${report.issues.length} 项待核对` : report ? '执行记录' : '资料与执行'}
       </button>
       {open && (
         <ViewportDialogLayer>
@@ -244,7 +250,7 @@ export function PackageStageControl({
                   </>}
                   {report.directions?.length && <details><summary>全剧预规划与分段交接</summary>{report.directions.map(d=><p key={d.start} className="break-words">第 {d.start}–{d.end} 场　{d.design}　{d.opening} → {d.closing}　原文「{d.quote}」</p>)}</details>}
                 </div>}
-                {skill.stage==='storyboard' && !question && <label className="block break-words"><input type="checkbox" className="wf-agent-check" checked={planBoard} disabled={busy||active} onChange={e=>setPlanBoard(e.target.checked)}/> 下次生成前规划全剧 · 额外计费 1 次。分批时逐段传入上一段实际末镜，耗时更长。</label>}
+                {skill.stage==='storyboard' && !question && <label className="block break-words"><input type="checkbox" className="wf-agent-check" checked={planBoard} disabled={busy||active} onChange={e=>control ? control.change({planBoard:e.target.checked}) : setPlanBoard(e.target.checked)}/> 下次生成前规划全剧 · 额外计费 1 次。分批时逐段传入上一段实际末镜，耗时更长。</label>}
                 {skill.stage === 'storyboard' && (warning || currentShotWarnings.length>0) && <details className="wf-engine-summary">
                   <summary>当前分镜与资产核对 · 只读，不收费</summary>
                   {warning && <p>{warning}</p>}
@@ -324,7 +330,7 @@ export function PackageStageControl({
                     {suggestions.length > 0 && <div className="wf-engine-summary">
                       <strong>按稿件推荐资料</strong>
                       <p>按主文件用途与稿件中的相同词语推荐，最多 4 份。未勾选的资料仍可按需读取。</p>
-                      <label className="block py-1"><input type="checkbox" className="wf-agent-check" checked={smart} onChange={e=>setSmart(e.target.checked)}/> 智能预载 · 自动加入匹配资料及其必读依赖</label>
+                      <label className="block py-1"><input type="checkbox" className="wf-agent-check" checked={smart} onChange={e=>control ? control.change({smart:e.target.checked}) : setSmart(e.target.checked)}/> 智能预载 · 自动加入匹配资料及其必读依赖</label>
                       <p>每次请求{smart?'已选':'预计'}增加 {plan.paths.length} 份，共 {plan.chars.toLocaleString('zh-CN')} 字符。最多额外 2 万字符，会增加输入费用。关闭可恢复手选清单。</p>
                       {smart && plan.paths.map(path=><p className="break-all" key={path}>自动加入 · {path}</p>)}
                       {smart && plan.skipped.map(reason=><p className="break-all" key={reason}>已跳过 · {reason}</p>)}
@@ -394,7 +400,7 @@ export function PackageStageControl({
                   {candidates.map(step=><label key={step} className="block break-words"><input type="checkbox" className="wf-agent-check" disabled={staged || (!steps.includes(step) && steps.length>=6)} checked={steps.includes(step)} onChange={e=>setSteps(e.target.checked?[...steps,step]:steps.filter(s=>s!==step))}/> {step}</label>)}
                 </details>}
                 {canStage && !question && <div className="wf-engine-summary">
-                  <label className="flex items-center gap-2"><input type="checkbox" className="wf-agent-check" checked={staged} disabled={!!steps.length || !!missingRequired.length || !item.stageOutputs.script_analysis?.beats?.length || busy || active} onChange={e => setStaged(e.target.checked)} />
+                  <label className="flex items-center gap-2"><input type="checkbox" className="wf-agent-check" checked={staged} disabled={!!steps.length || !!missingRequired.length || !item.stageOutputs.script_analysis?.beats?.length || busy || active} onChange={e => control ? control.change({stagedReview:e.target.checked}) : setStaged(e.target.checked)} />
                     <strong>分阶段审核与局部修订 · 额外计费</strong></label>
                   <p>{missingRequired.length ? '资料不完整，暂不能启用。' : !item.stageOutputs.script_analysis?.beats?.length ? '请先完成 S1 剧本解析。' : 'G1 核对源事实，G2 核对总纲，G3 逐场检查，G4 复核全稿。增加 4 次审核，最多再用 6 次请求修订和复查。'}</p>
                   {staged && <p>仅审核的 4 次基础调用，{estimatedCharge(item,4)} 另计生成、工具续读、返工和重试。</p>}
@@ -418,7 +424,7 @@ export function PackageStageControl({
                     min={1}
                     max={48}
                     value={limit}
-                    onChange={(e) => setLimit(Number(e.target.value))}
+                    onChange={(e) => control ? control.change({limit:Number(e.target.value)}) : setLimit(Number(e.target.value))}
                   />
                 </label>
                 <p>

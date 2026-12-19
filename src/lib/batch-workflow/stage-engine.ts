@@ -2,7 +2,7 @@ import type { WorkflowSkillDTO, WorkflowStage, SkillSourceMode } from './types'
 import { collectRequirements, collectSkillLinks } from './skill-references'
 
 export type StageEngine = 'package_agent' | 'system_prompt' | 'legacy'
-export const ENGINE_LABELS = { package_agent: '安装包 Agent', system_prompt: 'System Prompt', legacy: '旧版兼容模式' }
+export const ENGINE_LABELS = { package_agent: '安装包 Agent', system_prompt: 'System Prompt', legacy: '系统提示词' }
 
 // Summary readers only receive a capability flag. The executor separately checks
 // the actual workspace package, stage, actor, files and version on every request.

@@ -183,7 +183,7 @@ export const POST = apiHandler(async (
   if (body.action === 'generate') {
     let shotIds: string[] | undefined
     if (body.shotIds !== undefined) {
-      if (!Array.isArray(body.shotIds) || body.shotIds.some((id) => typeof id !== 'string' || !id.trim())) {
+      if (!Array.isArray(body.shotIds) || !body.shotIds.length || body.shotIds.some((id) => typeof id !== 'string' || !id.trim())) {
         throw new ApiError('INVALID_PARAMS', { message: 'shotIds 必须为非空字符串数组。' })
       }
       shotIds = body.shotIds.map((id) => (id as string).trim())
@@ -248,6 +248,7 @@ export const POST = apiHandler(async (
     }
 
     const result = await selectShotTake({
+      ...(typeof body.acceptVersion === 'string' ? {acceptVersion:body.acceptVersion} : {}),
       workspaceOwnerId: actor.workspaceOwnerId,
       batchRunId: trimmedRunId,
       itemId: trimmedItemId,

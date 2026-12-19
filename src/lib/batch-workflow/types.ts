@@ -406,10 +406,13 @@ export function pickCreateWorkflowDefaultImageModelKey(
  * to the viewer's configured default or first available model otherwise.
  */
 export function pickCreateWorkflowDefaultVideoModelKey(
-  models: ReadonlyArray<{ modelKey: string; name?: string | null; available?: boolean }>,
+  models: ReadonlyArray<{ modelKey: string; name?: string | null; available?: boolean; configured?: boolean; runtimeModelKey?: string | null }>,
   fallbackPreferred?: string | null,
 ): string {
-  const isAvailable = (model: { available?: boolean }) => model.available !== false
+  const isAvailable = (model: { available?: boolean; configured?: boolean }) => model.available !== false && model.configured !== false
+  const special = models.find(m => isAvailable(m) && /^(?:nori|bopbop)::happywan-nv$/i.test(m.runtimeModelKey || m.modelKey))
+    ?? models.find(m => isAvailable(m) && /happy\s*wan\s*[（(·-]?\s*特价版/i.test(m.name || ''))
+  if (special) return special.modelKey
   for (const key of PREFERRED_CREATE_WORKFLOW_VIDEO_MODEL_KEYS) {
     const exact = models.find((model) => model.modelKey === key && isAvailable(model))
     if (exact) return exact.modelKey
@@ -629,6 +632,7 @@ export interface WorkflowSkillDTO {
   modelPreferences: WorkflowSkillModelPreferences | null
   qcRules: WorkflowSkillQcRules | null
   skillPackage?: WorkflowSkillPackage | null
+  supportsStagedReview?: boolean
   persistedPackage?: boolean
   packageOrigin?: 'stored' | 'builtin' | 'generated'
   executionSource?: SkillSourceMode
@@ -1058,6 +1062,8 @@ export interface StoryboardArtifact {
 export type VideoTakeStatus = 'pending' | 'queued' | 'processing' | 'ready' | 'failed'
 
 export interface VideoShotTake {
+  sourceVersion?: string
+  acceptedVersion?: string
   takeIndex: number
   taskId?: string | null
   assetId?: string | null
@@ -1206,6 +1212,7 @@ export interface BatchItemEstimateDTO {
 }
 
 export interface BatchRunCostDTO {
+  rollbackTaskIds?: string[]
   currency: 'CNY'
   total: number
   byStage: Record<WorkflowStage, number>

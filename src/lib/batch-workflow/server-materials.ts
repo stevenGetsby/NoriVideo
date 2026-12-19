@@ -49,5 +49,7 @@ export function serverMaterials(
     ...(options.resume !== undefined ? { resume: options.resume, stagedReview: !!previous?.stagedReview } : {}),
     ...(options.assembleOnly !== undefined ? { assembleOnly: options.assembleOnly } : {}),
     ...(options.replyTo !== undefined ? { replyTo: options.replyTo } : {}),
+    ...(!continuing && options.stagedReview === true ? { stagedReview: true } : {}),
+    ...(!continuing && options.planBoard === true ? { planBoard: true } : {}),
   }
 }

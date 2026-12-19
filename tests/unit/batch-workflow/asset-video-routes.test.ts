@@ -54,6 +54,8 @@ describe('asset video route revision and trial contracts', () => {
     expect(badStageOverride.status).toBe(400)
     const badSyntax = await videosPOST(request({ action: 'generate', stageParamsOverride: { referenceSyntax: 'invalid' } }), context)
     expect(badSyntax.status).toBe(400)
+    const empty = await videosPOST(request({ action: 'generate', shotIds: [] }), context)
+    expect(empty.status).toBe(400)
     const badShotModel = await videosPOST(request({ action: 'generate', shotIds: ['s1'], shotOverrides: { s1: { videoModelKey: '' } } }), context)
     expect(badShotModel.status).toBe(400)
     const badShotAudio = await videosPOST(request({ action: 'generate', shotIds: ['s1'], shotOverrides: { s1: { generateAudio: 'yes' } } }), context)

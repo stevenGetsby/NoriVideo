@@ -30,6 +30,7 @@ import {
 } from '@/lib/frameos/multipart-upload-client'
 import { apiFetch } from '@/lib/api-fetch'
 import { readApiErrorMessage } from '@/lib/api/read-error-message'
+import { takeMatch, shotVersion, usableMatch } from '@/lib/batch-workflow/video-version'
 import { stageConflict } from '@/lib/batch-workflow/stage-integrity'
 import { currentBoardWarnings } from '@/lib/batch-workflow/board-direction'
 import { stage3Reminder } from '@/lib/batch-workflow/rewrite-revision'
@@ -95,6 +96,7 @@ import {
 } from './model-config-normalize'
 import { SkillRefinementDock } from './SkillRefinementDock'
 import { SkillLibraryModal } from './SkillLibraryModal'
+import { ExecutionBar, executionChoices, executionCharge, type ExecutionChoices } from './ExecutionBar'
 import { PackageStageControl } from './PackageStageControl'
 import {
   describeWorkflowApiError,
@@ -1431,6 +1433,15 @@ export function BatchWorkflowClient({
   const activeSource = stageSource(activeRun?.templateSnapshot.stageParams, activeStage)
   const manualStage = activeRun?.runMode === 'gated' && activeRun.templateSnapshot.stages.some(s => s.stage === activeStage && s.gateMode === 'manual_review')
   const nextEngine = stageEngine(activeStageSkill, activeStage, activeSource, manualStage)
+  const [executionSettings, setExecutionSettings] = useState<Record<string, Partial<ExecutionChoices>>>({})
+  const executionKeyFor = (item: BatchItemDTO, skill: WorkflowSkillDTO) => JSON.stringify([item.id,skill.stage,skill.id,skill.version])
+  const executionControl = activeItem && activeStageSkill && nextEngine === 'package_agent' ? {
+    value: executionChoices(activeStageSkill,activeItem,executionSettings[executionKeyFor(activeItem,activeStageSkill)]),
+    change: (patch: Partial<ExecutionChoices>) => {
+      const key = executionKeyFor(activeItem,activeStageSkill)
+      setExecutionSettings(prev => ({...prev,[key]:{...prev[key],...patch}}))
+    },
+  } : undefined
   const resolvedStoryboardSkill = useMemo(() => {
     const base = resolveStageSkill('storyboard')
     if (!base) return null
@@ -1979,6 +1990,7 @@ export function BatchWorkflowClient({
       jumpAfterRun?: WorkflowStage
       silentToast?: boolean
       approvedItem?: BatchItemDTO
+      onCancelled?: () => void
     },
   ) => {
     if (!activeRun || !activeItem) throw new Error('当前没有可执行的工作流条目。')
@@ -2010,8 +2022,25 @@ export function BatchWorkflowClient({
       const boardReviewOnly = stage === 'storyboard' && Boolean((opts?.stageParamsOverride as {packageAgentV2?:{boardCheck?:unknown}})?.packageAgentV2?.boardCheck)
       if (boardReviewOnly && activeStageDirtyRef.current) throw Error('请先保存当前分镜草稿，再复核或修订。')
       const reuseWarning = stage === 'storyboard' && !boardReviewOnly && stageConflict(itemForBlockCheck,stage)
-      if (!blockReason && reuseWarning && !await confirmAction({title:'沿用现有资产生成分镜？',message:`${reuseWarning} 本次按当前剧本生成并按量计费，不会重新出图。`,cancelLabel:'返回核对',confirmLabel:'沿用资产生成'})) return
+      if (!blockReason && reuseWarning && !await confirmAction({title:'沿用现有资产生成分镜？',message:`${reuseWarning} 本次按当前剧本生成并按量计费，不会重新出图。`,cancelLabel:'返回核对',confirmLabel:'沿用资产生成'})) { opts?.onCancelled?.(); return }
       if (blockReason) throw new Error(blockReason)
+      const params = (opts?.stageParamsOverride || {}) as Record<string, unknown>
+      const binding = resolveStageSkill(stage)
+      const source = stageSource(activeRun.templateSnapshot.stageParams, stage)
+      const manual = activeRun.runMode === 'gated' && activeRun.templateSnapshot.stages.some(s => s.stage === stage && s.gateMode === 'manual_review')
+      if (binding && (!canManageSkills || !opts?.skillIdOverride || opts.skillIdOverride === binding.id) &&
+          stageEngine(binding,stage,source,manual) === 'package_agent' && !params.packageAgentV2 && !params.reviewSavedRewrite && !params.reviseSavedRewrite) {
+        const choices = executionChoices(binding,baseItem,executionSettings[executionKeyFor(baseItem,binding)])
+        const min = choices.stagedReview ? 6 : choices.planBoard ? 2 : 1
+        if (!Number.isInteger(choices.limit) || choices.limit < min || choices.limit > 48) throw Error(`请在执行设置中将请求上限调至 ${min}–48 次。`)
+        const charge = executionCharge(choices)
+        if (charge && !await confirmAction({title:`${STAGE_VERB[stage]} · 确认执行设置`,message:`${charge}合计上限 ${choices.limit} 次请求，按实际用量收费，失败也可能计费。`,cancelLabel:'返回调整',confirmLabel:'确认按量生成',focusCancel:true})) {
+          if (opts?.approvedItem) { setActiveStage(stage); notify('已保存审核，可调整生成设置后继续。','info') }
+          opts?.onCancelled?.()
+          return
+        }
+        opts = {...opts, stageParamsOverride: {...params,packageAgentV2:{id:binding.id,version:binding.version,serverMaterials:true,instruction:'',...choices}} as StageParams}
+      }
       if (activeStageDirtyRef.current && opts?.forceRerun) {
         const ok = await confirmAction({
           title: '按已保存草稿重新运行？',
@@ -2044,6 +2073,7 @@ export function BatchWorkflowClient({
       if (flushInFlightRef.current) await flushInFlightRef.current
       const revisionItem = activeRevisionItemRef.current
       if (activeRunRef.current?.id !== activeRun.id || revisionItem?.id !== activeItem.id ||
+          ((opts?.stageParamsOverride as {packageAgentV2?:unknown})?.packageAgentV2 && revisionItem.revision !== (opts?.approvedItem ?? activeItem).revision) ||
           (opts?.approvedItem && (opts.approvedItem.id !== activeItem.id || revisionItem.revision !== opts.approvedItem.revision))) {
         throw new Error('工作流条目已切换或更新，本次未启动生成，请核对当前内容。')
       }
@@ -2202,7 +2232,8 @@ export function BatchWorkflowClient({
         { silentStart: true },
       )
     }
-  }, [acquireVideoShotSubmissionKeys, activeItem, activeRun, canManageSkills, flushDirtyDraftBeforeSwitch, loadRunDetail, notify, syncRunState, trialState?.stage])
+    return undefined
+  }, [executionSettings, resolveStageSkill, acquireVideoShotSubmissionKeys, activeItem, activeRun, canManageSkills, flushDirtyDraftBeforeSwitch, loadRunDetail, notify, syncRunState, trialState?.stage])
 
   const reviewStageInternal = useCallback(async (
     stage: WorkflowStage,
@@ -2499,6 +2530,9 @@ export function BatchWorkflowClient({
     const targetItemId = activeItem.id
     let revisionItem = activeRevisionItemRef.current?.id === targetItemId ? activeRevisionItemRef.current : activeItem
     const targetShotIds = Array.from(new Set((opts?.shotIds || []).map((id) => id.trim()).filter(Boolean)))
+    if (opts?.shotIds && !targetShotIds.length) throw Error('请先选择要生成的镜头。')
+    if (activeRunRef.current?.id !== activeRun.id || activeRevisionItemRef.current?.id !== targetItemId ||
+        (opts?.forceRerun && targetShotIds.length > 1 && revisionItem.revision !== activeItem.revision)) throw Error('条目已更新，请重新核对选镜。')
     const isTargetedShots = targetShotIds.length > 0
     const confirmation = opts?.forceRerun && !isTargetedShots
       ? getRegenerateAllCostConfirmation(revisionItem)
@@ -2644,6 +2678,11 @@ export function BatchWorkflowClient({
 
   const handleSelectShotTake = useCallback(async (shotId: string, takeIndex: number) => {
     if (!activeRun || !activeItem) return
+    const board = activeItem.stageOutputs.storyboard?.shots.find(s=>s.shotId===shotId)
+    const assets = activeItem.stageOutputs.asset_extraction?.items
+    const take = activeItem.stageOutputs.video_gen?.shots.find(s=>s.shotId===shotId)?.takes[takeIndex]
+    const acceptVersion = board && take && !usableMatch(takeMatch(take,board,assets)) ? shotVersion(board,assets) : undefined
+    if (acceptVersion && board && take && !await confirmAction({title:'将历史视频用于当前分镜？',message:'确认后本镜计入完成度并可导出，不会重新生成。',details:[['当前分镜',`${board.durationSec} 秒 · ${board.videoPrompt}`],['历史视频',`${take.durationSec} 秒 · ${take.prompt}`]],confirmLabel:'确认沿用',focusCancel:true})) return
     mutationSeqRef.current += 1
     const requestSeq = mutationSeqRef.current
     try {
@@ -2652,7 +2691,7 @@ export function BatchWorkflowClient({
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(withExpectedRevision({ action: 'select_take', shotId, takeIndex }, activeRevisionItemRef.current || activeItem)),
+          body: JSON.stringify(withExpectedRevision({ action: 'select_take', shotId, takeIndex, acceptVersion }, acceptVersion ? activeItem : activeRevisionItemRef.current || activeItem)),
         },
       )
       if (!response.ok) throw await readWorkflowMutationError(response, '切换视频版本失败', 'take')
@@ -3977,12 +4016,7 @@ export function BatchWorkflowClient({
         .filter((shot) => {
           if (submittingSet.has(shot.shotId)) return false
           const takes = Array.isArray(shot.takes) ? shot.takes : []
-          if (takes.some((t) => t.status === 'queued' || t.status === 'processing')) return false
-          const selected = shot.selectedTakeIndex >= 0 && shot.selectedTakeIndex < takes.length
-            ? takes[shot.selectedTakeIndex]
-            : [...takes].reverse().find((t) => t.status === 'ready') || takes[takes.length - 1]
-          const status = selected?.status
-          return !status || status === 'pending' || status === 'failed'
+          return !takes.some(t => ['ready','queued','processing'].includes(t.status))
         })
         .map((shot) => shot.shotId)
       if (pendingOrFailed.length === 0) return
@@ -4084,7 +4118,9 @@ export function BatchWorkflowClient({
           return
         }
         try {
-          await handleRunStage(chainInto, { silentToast: true, approvedItem: fresh })
+          let cancelled = false
+          await handleRunStage(chainInto, { silentToast: true, approvedItem: fresh, onCancelled: () => { cancelled = true } })
+          if (cancelled) return
           notify(`已进入「${STAGE_VERB[chainInto]}」，正在生成`, 'success')
         } catch {
           // handleRunStage already surfaced the error; the bar now shows the retry state.
@@ -4540,6 +4576,7 @@ export function BatchWorkflowClient({
                 item={activeItem}
                 skill={activeStageSkill}
                 manual={manualStage}
+                control={executionControl}
                 onRun={async (stageParamsOverride) => {
                   await handleRunStage(activeStage, {
                     skillIdOverride: activeStageSkill.id,
@@ -4568,6 +4605,7 @@ export function BatchWorkflowClient({
               )}
             </div>
             </div>}
+            {executionControl && activeStageSkill && activeItem && <ExecutionBar item={activeItem} skill={activeStageSkill} control={executionControl} />}
             <div className="wf-control-strip" id="wf-visual-settings" role="group" aria-label="画风与模型"
               hidden={activeStage !== 'video_gen' && !modelSettingsOpen}>
             <button
@@ -4607,8 +4645,8 @@ export function BatchWorkflowClient({
               }}
             >
               <AppIcon name="brain" className="h-3.5 w-3.5 shrink-0 wf-ctrl-icon" />
-              <span className="wf-ctrl-label">理解/文本</span>
-              <strong className="wf-ctrl-val">{videoUnderstandingLabel}</strong>
+              <span className="wf-ctrl-label">{activeStage === 'script_analysis' ? '视频理解' : '文本推理'}</span>
+              <strong className="wf-ctrl-val">{activeStage === 'script_analysis' ? videoUnderstandingLabel : textModelLabel}</strong>
               <AppIcon name="chevronDown" className="h-3 w-3 shrink-0 wf-ctrl-caret" />
             </button>
 
@@ -5206,6 +5244,7 @@ export function BatchWorkflowClient({
                             running={isStageLlmRunning('asset_extraction')}
                             elapsedSeconds={elapsed}
                             expectedSeconds={stageExpectedSeconds.asset_extraction}
+                            rollbackTaskIds={runCost?.rollbackTaskIds}
                             cost={buildStageCost('asset_extraction')}
                             generatingAssets={generatingAssets}
                             saving={savingDraft}

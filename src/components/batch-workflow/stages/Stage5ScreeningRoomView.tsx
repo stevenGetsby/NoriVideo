@@ -51,6 +51,8 @@ import {
   normalizeDurationBounds,
 } from './_helpers'
 import { useStuckToolbar } from './useStuckToolbar'
+import { ShotPicker } from './ShotPicker'
+import { takeMatch, usableMatch } from '@/lib/batch-workflow/video-version'
 import { MediaStageProgress, StageCostMeta, type StageCostInfo } from './StageProgress'
 import { Stage5ExportModal } from './Stage5ExportModal'
 import {
@@ -200,6 +202,7 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
   simpleMode = false,
 }: Stage5ScreeningRoomViewProps) {
   const shotLabel = (index: number): string => (simpleMode ? String(index + 1) : `S${String(index + 1).padStart(2, '0')}`)
+  const [measured,setMeasured] = useState<{url:string;seconds:number}>()
   const playerRef = useRef<HTMLVideoElement>(null)
   const pendingAutoplayRef = useRef(false)
   const [activeShotIndex, setActiveShotIndex] = useState(0)
@@ -377,9 +380,17 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
 
   // Silently preload at most ONE upcoming playable shot into browser HTTP cache
   // so sequential playback and shot switching start instantaneously.
+  const history = useMemo(()=>{
+    const board = new Map(storyboardArtifact?.shots?.map(s=>[s.shotId,s]))
+    return new Set(shots.filter(entry=>{
+      const take=getPlayableTake(entry)
+      return storyboardArtifact && take && !usableMatch(takeMatch(take,board.get(entry.shotId),stage3Assets))
+    }).map(s=>s.shotId))
+  },[shots,storyboardArtifact,stage3Assets])
+  const playlist = useMemo(() => shots.map(s => history.has(s.shotId) ? {...s, takes:[], selectedTakeIndex:-1} : s), [shots,history])
   const nextPlayableShotIndex = useMemo(
-    () => findNextPlayableShotIndex(shots, activeShotIndex, resolveTakeVideoUrl),
-    [shots, activeShotIndex],
+    () => findNextPlayableShotIndex(playlist, activeShotIndex, resolveTakeVideoUrl),
+    [playlist, activeShotIndex],
   )
   const nextVideoUrl = useMemo(() => {
     if (nextPlayableShotIndex < 0) return null
@@ -414,8 +425,8 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
   )
 
   const readyCount = useMemo(
-    () => shots.filter((sh) => Boolean(getPlayableTake(sh))).length,
-    [shots],
+    () => shots.filter((sh) => !history.has(sh.shotId) && Boolean(getPlayableTake(sh))).length,
+    [shots,history],
   )
 
   const pendingTakeJobs = useMemo<PendingMediaJob[]>(() => {
@@ -603,14 +614,14 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
       setIsPlaying(false)
       return
     }
-    const nextIdx = findNextPlayableShotIndex(shots, activeShotIndex, resolveTakeVideoUrl)
+    const nextIdx = nextPlayableShotIndex
     if (nextIdx >= 0) {
       pendingAutoplayRef.current = true
       setActiveShotIndex(nextIdx)
       return
     }
     setIsPlaying(false)
-  }, [activeShotIndex, sequentialPlay, shots])
+  }, [nextPlayableShotIndex, sequentialPlay])
 
   const jumpShot = (delta: -1 | 1) => {
     if (shots.length === 0) return
@@ -858,7 +869,7 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
     await safeGenerateVideos({ forceRerun: true }).catch(() => {})
   }
 
-  const allShotsSettled = pendingOrFailedShotIds.length === 0 && renderingCount === 0 && submittingShotIdSet.size === 0
+  const allShotsSettled = history.size === 0 && pendingOrFailedShotIds.length === 0 && renderingCount === 0 && submittingShotIdSet.size === 0
 
   if (shots.length === 0) {
     return (
@@ -978,6 +989,11 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
         </div>
       </div>
 
+      {history.size > 0 && <div role="status" className="wf-stale-banner">连播和导出将跳过待核对的第 {shots.filter(s=>history.has(s.shotId)).map(s=>s.shotIndex).join('、')} 镜。已有视频可单独预览。</div>}
+      <ShotPicker key={item.id} shots={shots} history={history} busy={submittingShotIdSet} assets={stage3Assets} prices={cost?.videoPerShotCny} bind={onJumpToAssets} submit={ids=>safeGenerateVideos({shotIds:ids,forceRerun:true})} />
+      {measured && measured.url===activeVideoUrl && activeShot && Math.abs(measured.seconds-activeShot.durationSec)>0.25 && <div role="status" className="wf-stale-banner">成片实测 {measured.seconds.toFixed(2)} 秒，分镜计划 {activeShot.durationSec} 秒，请核对对白与收尾。</div>}
+      {activeShot && history.has(activeShot.shotId) && activePlayableTake && <div className="wf-stale-banner" role="status">本镜为历史视频，当前分镜或素材尚未核实。可重新生成，或核对后沿用。
+        <button type="button" className="wf-btn" onClick={()=>handleSelectTake(activeShot.shotId,activeShot.takes.indexOf(activePlayableTake))}>核对并沿用</button></div>}
       {modelConfig?.videoModelKey && modelMismatchSummary.staleShotIds.length > 0 ? (
         <Stage5StaleModelBanner
           liveModelName={liveModelName}
@@ -1058,6 +1074,7 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
               <video
                 key={`${activeShot?.shotId}-${activePlayableTake?.takeIndex}-${activeVideoUrl}`}
                 ref={playerRef}
+                onLoadedMetadata={e=>{const seconds=e.currentTarget.duration;if(Number.isFinite(seconds)) setMeasured({url:activeVideoUrl,seconds})}}
                 src={activeVideoUrl}
                 poster={activePosterUrl || undefined}
                 preload="auto"
@@ -1423,7 +1440,7 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
                       className={`wf-reel-status${isFailed ? ' is-failed' : isGenerating ? ' is-running' : (takeUrl || take?.status === 'ready') ? ' is-ready' : ''}`}
                       title={isFailed ? (take?.errorMessage || '生成失败') : undefined}
                     >
-                      {isFailed ? (simpleMode ? '没成功' : '失败') : isGenerating ? (take?.status === 'processing' ? '生成中' : '排队中') : (takeUrl || take?.status === 'ready') ? '已成片' : '待生成'}
+                      {isFailed ? (simpleMode ? '没成功' : '失败') : isGenerating ? (take?.status === 'processing' ? '生成中' : '排队中') : history.has(shot.shotId) ? '历史待核对' : (takeUrl || take?.status === 'ready') ? '已成片' : '待生成'}
                     </span>
                     <span className="wf-reel-meta wf-num">
                       {onUpdateShotDuration && storyboardArtifact && !isGenerating && !takeUrl && take?.status !== 'ready' ? (
