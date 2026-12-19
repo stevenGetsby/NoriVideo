@@ -787,7 +787,13 @@ export function getUpdatedStageSkillInfo(
   if (!item || !activeSkill || !stageUsesWorkflowSkill(stage)) return null
   if (!hasMeaningfulStageOutput(item, stage)) return null
   const state = item.stageStates?.[stage]
-  if (!state) return null
+  if (!state || state.status === 'skipped' || state.status === 'pending') return null
+  // Local imports inherited the template ID and a placeholder v1 in older runs.
+  // Prefer the actual output over the input, which may have changed since generation.
+  if (stage === 'script_analysis') {
+    const mode = item.stageOutputs.script_analysis?.sourceMode
+    if (mode === 'pasted_script' || (!mode && item.inputPayload?.skipVideoAnalysis)) return null
+  }
   const usedId = (state.skillId || '').trim()
   const usedSlug = (state.skillSlug || '').trim()
   if (!usedId && !usedSlug) return null
