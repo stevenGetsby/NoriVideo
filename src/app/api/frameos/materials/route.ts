@@ -23,6 +23,7 @@ import {
 } from '@/lib/frameos/material-service'
 
 const ALLOWED_TYPES = new Set<FrameosMaterialType>(['image', 'video', 'audio', 'model3d'])
+import { unusedMaterialIds } from '@/lib/frameos/workflow-media-trash'
 import { generationSource } from '@/lib/frameos/generation-source'
 
 const ALLOWED_SOURCES = new Set(['toolbox', 'canvas', 'batch_workflow', 'creative', 'production', 'upload'])
@@ -228,13 +229,17 @@ export const GET = apiHandler(async (request: NextRequest) => {
   const resolvedVoiceIds = category === 'missingVoice'
     ? await resolveFrameosVoiceIds(missingVoiceWhere, (args) => prisma.frameosMaterial.findMany(args), scopeWhere)
     : new Set<string>()
-  const where: Prisma.FrameosMaterialWhereInput = {
+  let where: Prisma.FrameosMaterialWhereInput = {
     AND: [
       scopeWhere, baseWhere,
       ...categoryConditions,
       ...(voiceWhere ? [voiceWhere] : []),
       ...(category === 'missingVoice' ? [frameosAssetCategoryWhere('character'), { type: 'image' }, frameosMissingVoiceWhere(resolvedVoiceIds)] : []),
     ],
+  }
+  if (params.get('unused') === '1' && !deleted && !forCanvas) {
+    const ids = await unusedMaterialIds(prisma, session, actor.workspaceOwnerId, where)
+    where = { AND: [where, { id: { in: ids } }] }
   }
   const visiblePage = deduplicate ? null : await readFrameosVisibleMaterialPage({
     where, ascending, limit, cursor: cursor ? { id: cursor, createdAt: cursorCreatedAt } : undefined,

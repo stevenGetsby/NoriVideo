@@ -27,7 +27,7 @@ import {
   frameosCharacterBindingFromMetadata,
   type FrameosAssetCategory,
 } from '@/lib/frameos/material-category'
-import { canTrashMaterial, isVoiceClipMaterial, inheritedMaterialSource, isInheritedMaterial, isUserManagedMaterial } from '@/lib/frameos/material-inherit'
+import { canTrashMaterial, isWorkflowMedia, isVoiceClipMaterial, inheritedMaterialSource, isInheritedMaterial, isUserManagedMaterial } from '@/lib/frameos/material-inherit'
 import {
   MATERIAL_SOURCE_LABELS,
   materialSourceLabel,
@@ -127,7 +127,7 @@ function MaterialCard({
   const showVoiceBadge = assetCategory === 'character' && item.type === 'image'
   const inherited = isInheritedMaterial(item)
   const clip = isVoiceClipMaterial(item)
-  const deleteLabel = clip ? '删除截取音频' : inherited ? '删除继承资产' : '删除上传资产'
+  const deleteLabel = isWorkflowMedia(item) ? (item.type === 'image' ? '删除工作流图片' : '删除工作流视频') : clip ? '删除截取音频' : inherited ? '删除继承资产' : '删除上传资产'
   return (
     <article className={`workspace-material-card relative overflow-hidden rounded-[10px] border bg-[var(--fos-bg-2)] transition-colors hover:border-[var(--fos-border-mid)] ${selected ? 'border-[var(--fos-primary)] ring-1 ring-[var(--fos-primary-border)]' : 'border-[var(--fos-border-soft)]'}`}>
       {canTrashMaterial(item) && canEdit ? <button
@@ -480,6 +480,7 @@ export function FosMaterialLibrary({
   const [projectScopeAttempt, setProjectScopeAttempt] = useState(0)
   const [filter, setFilter] = useState<FilterTab>('all')
   const [materialScope, setMaterialScope] = useState<MaterialScope>(initialProjectId ? 'project' : 'all')
+  const [unusedOnly, setUnusedOnly] = useState(false)
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all')
   const [categoryFilter, setCategoryFilter] = useState<'all' | FrameosAssetCategory>('all')
   const [timeFilter, setTimeFilter] = useState<TimeFilter>('all')
@@ -562,6 +563,7 @@ export function FosMaterialLibrary({
     if (materialScope === 'project') params.set('available', '0')
     if (filter === 'image' || filter === 'video' || filter === 'audio' || filter === 'model3d') params.set('type', filter)
     if (categoryFilter !== 'all') params.set('category', categoryFilter)
+    if (unusedOnly) params.set('unused', '1')
     if (sourceFilter !== 'all') params.set('source', sourceFilter)
     if (creator.trim()) {
       params.set('creatorId', creator.trim())
@@ -571,7 +573,7 @@ export function FosMaterialLibrary({
     if (query.trim()) params.set('query', query.trim())
     if (sync) params.set('sync', '1')
     return params
-  }, [categoryFilter, creator, filter, materialScope, projectId, query, sourceFilter, timeFilter])
+  }, [categoryFilter, creator, filter, materialScope, projectId, query, sourceFilter, timeFilter, unusedOnly])
 
   const load = useCallback(async (sync = false) => {
     const sequence = ++loadSequence.current
@@ -665,6 +667,7 @@ export function FosMaterialLibrary({
     setMaterialScope(personal ? 'personal' : account ? 'account' : 'project')
     setFilter('all')
     setCategoryFilter('all')
+    setUnusedOnly(false)
     setSourceFilter('all')
     setTimeFilter('all')
     setCreator('')
@@ -693,8 +696,8 @@ export function FosMaterialLibrary({
     () => visibleMaterials.filter((item) => canTrashMaterial(item) && item.canEdit !== false),
     [visibleMaterials],
   )
-  const includesClips = deletableVisibleMaterials.some(isVoiceClipMaterial)
-  const batchIncludesClips = materials.some((item) => batchDeleteTarget.includes(item.id) && isVoiceClipMaterial(item))
+  const includesGenerated = deletableVisibleMaterials.some(item => isVoiceClipMaterial(item) || isWorkflowMedia(item))
+  const batchIncludesGenerated = materials.some((item) => batchDeleteTarget.includes(item.id) && (isVoiceClipMaterial(item) || isWorkflowMedia(item)))
   const deletableIncludesInherited = deletableVisibleMaterials.some(isInheritedMaterial)
   const selectedVisibleIds = useMemo(
     () => selectedIds.filter((id) => deletableVisibleMaterials.some((item) => item.id === id)),
@@ -918,14 +921,20 @@ export function FosMaterialLibrary({
             {creator && !creatorOptions.some(option => option.id === creator) ? <option value={creator}>账号已不可用</option> : null}
             {creatorOptions.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
           </select>
-          {(sourceFilter !== 'all' || categoryFilter !== 'all' || timeFilter !== 'all' || creator.trim()) ? <button type="button" className="fos-btn fos-btn-ghost" onClick={() => { setSourceFilter('all'); setCategoryFilter('all'); setTimeFilter('all'); setCreator('') }}>清除筛选</button> : null}
+          {canEditAssets ? <button type="button" aria-pressed={unusedOnly}
+            className={`fos-btn shrink-0 ${unusedOnly ? 'fos-btn-primary' : 'fos-btn-soft'}`}
+            title="仅显示当前可移入回收站的素材。删除前将再次核对引用。"
+            onClick={() => { setSelectedIds([]); setUnusedOnly(value => !value) }}>
+            {unusedOnly ? <AppIcon name="check" className="h-3.5 w-3.5" /> : null}仅看未使用素材
+          </button> : null}
+          {(unusedOnly || sourceFilter !== 'all' || categoryFilter !== 'all' || timeFilter !== 'all' || creator.trim()) ? <button type="button" className="fos-btn fos-btn-ghost" onClick={() => { setUnusedOnly(false); setSourceFilter('all'); setCategoryFilter('all'); setTimeFilter('all'); setCreator('') }}>清除筛选</button> : null}
           <div className="ml-auto flex items-center gap-2">
-            {canEditAssets ? <button type="button" className="fos-btn fos-btn-ghost" data-material-select-all disabled={deletableVisibleMaterials.length === 0} onClick={() => setSelectedIds(allVisibleSelected ? [] : deletableVisibleMaterials.map((item) => item.id))}>{allVisibleSelected ? '取消全选' : includesClips ? '全选可移除素材' : deletableIncludesInherited ? '全选上传与继承素材' : '全选上传素材'}</button> : null}
+            {canEditAssets ? <button type="button" className="fos-btn fos-btn-ghost" data-material-select-all disabled={deletableVisibleMaterials.length === 0} onClick={() => setSelectedIds(allVisibleSelected ? [] : deletableVisibleMaterials.map((item) => item.id))}>{allVisibleSelected ? '取消全选' : includesGenerated ? '全选可移除素材' : deletableIncludesInherited ? '全选上传与继承素材' : '全选上传素材'}</button> : null}
             {canEditAssets ? <button
               type="button"
               className="fos-btn fos-btn-danger"
               disabled={selectedVisibleIds.length === 0 || selectedVisibleIds.length > 200 || batchDeleting || loading}
-              title="可选择上传素材、继承素材和截取音频。使用中的素材会保留，每批最多 200 个。"
+              title="可选择工作流图片和视频、上传素材、继承素材和截取音频。使用中的素材会保留，每批最多 200 个。"
               onClick={(event) => { deleteTrigger.current = event.currentTarget; setBatchDeleteTarget(selectedVisibleIds) }}
             >
               <AppIcon name="trash" className="h-3.5 w-3.5" />批量删除{selectedVisibleIds.length > 0 ? ` (${selectedVisibleIds.length})` : ''}
@@ -980,7 +989,7 @@ export function FosMaterialLibrary({
       {renameTarget && canEditAssets ? <MaterialEditDialog key={renameTarget.id} item={renameTarget} projects={projects} busy={renaming} error={editError} onClose={() => { if (!renamingRef.current) { setRenameTarget(null); setEditError(null) } }} onSave={renameMaterial} /> : null}
       {moveTarget && canMoveMaterial(moveTarget) ? <MaterialMoveDialog key={moveTarget.id} item={moveTarget} projects={projects} busy={moving} error={moveError} onClose={() => { if (!movingRef.current) { setMoveTarget(null); setMoveError(null) } }} onSave={moveMaterial} /> : null}
       {deleteTarget && canEditAssets ? <ConfirmActionDialog
-        title={isVoiceClipMaterial(deleteTarget) ? '删除截取音频' : isInheritedMaterial(deleteTarget) ? '删除继承素材' : '删除上传素材'}
+        title={isWorkflowMedia(deleteTarget) ? (deleteTarget.type === 'image' ? '删除工作流图片' : '删除工作流视频') : isVoiceClipMaterial(deleteTarget) ? '删除截取音频' : isInheritedMaterial(deleteTarget) ? '删除继承素材' : '删除上传素材'}
         description={`确定删除「${deleteTarget.title || '未命名素材'}」吗？素材将移入回收站。仍被角色、工作流或画布引用的素材会保留。${deleteError ? ` ${deleteError}` : ''}`}
         confirmLabel="确认删除"
         danger
@@ -989,8 +998,8 @@ export function FosMaterialLibrary({
         onConfirm={deleteUploadedMaterial}
       /> : null}
       {batchDeleteTarget.length > 0 && canEditAssets ? <ConfirmActionDialog
-        title={batchIncludesClips ? '批量删除素材' : batchIncludesInherited ? '批量删除上传与继承素材' : '批量删除上传素材'}
-        description={`确定将选中的 ${batchDeleteTarget.length} 个素材移入回收站吗？可删除的素材会正常处理。仍被画布、工作流或角色音色引用的素材会保留，并显示逐项原因。`}
+        title={batchIncludesGenerated ? '批量删除素材' : batchIncludesInherited ? '批量删除上传与继承素材' : '批量删除上传素材'}
+        description={`确定将选中的 ${batchDeleteTarget.length} 个素材移入回收站吗？可删除的素材会正常处理。仍被其他作品、画布、工作流或角色引用的素材会保留，并显示逐项原因。`}
         confirmLabel="确认批量删除"
         danger
         busy={batchDeleting}
