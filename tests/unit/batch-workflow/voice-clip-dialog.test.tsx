@@ -101,6 +101,38 @@ it('closes without changing either binding when replacement is cancelled', async
   expect(bind).not.toHaveBeenCalled()
   expect(close).toHaveBeenCalledOnce()
 })
+it('forgets sync and replacement consent after closing and reopening the same shot', async () => {
+  const preview = vi.fn().mockResolvedValue({ token: 'first', title: '角色图', replace: true })
+  function Room() {
+    const [open, setOpen] = React.useState(true)
+    return open ? <ShotVoiceClipDialog shotId="shot" title="来源镜头" take={take} videoUrl="/video/take.mp4"
+      characters={characters} onExtract={extract} onPreviewLibrary={preview} onBind={bind} onClose={() => setOpen(false)} />
+      : <button onClick={() => setOpen(true)}>重新打开</button>
+  }
+  const switches = () => [...document.querySelectorAll<HTMLInputElement>('input[type=checkbox]')]
+  await act(async () => root.render(<Room />))
+  await click('截取音频'); await click('林晚')
+  expect(switches()[1].checked).toBe(false)
+  await act(async () => switches()[1].click())
+  await act(async () => switches()[0].click())
+  expect(button('绑定并同步到资产库').disabled).toBe(true)
+  await act(async () => switches()[2].click())
+  expect(button('绑定并同步到资产库').disabled).toBe(false)
+  await click('关闭')
+  expect(bind).not.toHaveBeenCalled()
+  await click('重新打开')
+  expect(switches()).toHaveLength(0)
+  await click('截取音频'); await click('林晚')
+  expect(switches().map(input => input.checked)).toEqual([false, false])
+  expect(preview).toHaveBeenCalledTimes(1)
+  await act(async () => switches()[1].click())
+  expect(switches()[2].checked).toBe(false)
+  expect(preview).toHaveBeenCalledTimes(2)
+  await act(async () => switches()[1].click())
+  await act(async () => switches()[0].click())
+  await click('绑定到角色卡')
+  expect(bind.mock.calls).toEqual([[{ assetItemId: 'role', voiceMaterialId: 'voice' }]])
+})
 it('requires separate confirmation to replace a library voice even for an inherited look', async () => {
   const [speaker, sync, replace] = await openLibrary()
   expect(sync.checked).toBe(true)
