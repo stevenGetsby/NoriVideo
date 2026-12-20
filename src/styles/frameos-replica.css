@@ -1594,6 +1594,25 @@ html[data-nori-theme="light"] .nori-viewport-popover:not(.nori-force-dark) .ment
 .fos-dialog-x { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: 0; background: transparent; color: var(--fos-text-3); border-radius: 8px; }
 .fos-dialog-x:hover { background: var(--fos-fill-mid); color: var(--fos-text-1); }
 .fos-dialog-body { padding: 20px; overflow-y: auto; }
+@media (max-width: 640px), (max-height: 500px) and (max-width: 900px) {
+  .fos-overlay:has(> .fos-dialog) {
+    padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  }
+  .fos-overlay > .fos-dialog {
+    max-width: 100%;
+    max-height: calc(100dvh - max(10px, env(safe-area-inset-top)) - max(10px, env(safe-area-inset-bottom)));
+  }
+  .fos-overlay > .fos-dialog > :is(.fos-dialog-head, .fos-dialog-foot) { gap: 8px; padding: 10px 12px; }
+  .fos-dialog .fos-dialog-title { min-width: 0; overflow-wrap: anywhere; }
+  .fos-dialog .fos-dialog-x { flex-shrink: 0; min-width: 40px; min-height: 40px; }
+  .fos-dialog .fos-dialog-foot { flex-wrap: wrap; }
+  .fos-dialog .fos-dialog-foot .fos-btn { min-height: 40px; max-width: 100%; white-space: normal; }
+  .fos-overlay > .fos-dialog > .fos-dialog-body { min-height: 0; padding: 12px; }
+  :is([data-testid='compute-ledger'], [data-testid='my-ledger'], [data-testid='staff-activity']) .fos-seg {
+    max-width: 100%; flex-wrap: wrap; height: auto;
+  }
+  :is([data-testid='compute-ledger'], [data-testid='my-ledger'], [data-testid='staff-activity']) .fos-seg-opt { min-height: 40px; }
+}
 .fos-dialog:focus { outline: none; }
 .fos-dialog-foot { display: flex; justify-content: flex-end; gap: 12px; padding: 14px 20px; border-top: 1px solid var(--fos-border-soft); flex: none; }
 

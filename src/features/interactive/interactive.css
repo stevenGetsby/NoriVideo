@@ -767,6 +767,11 @@ html[data-nori-theme="light"] .nori-ix-checks li.is-warning span { color: #1f293
   .nori-ix-seg-thumb { width: 72px; height: 48px; }
 }
 @media (max-width: 860px) {
+  .nori-ix-ov-head { height: auto; flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
+  .nori-ix-ov-title span { flex-wrap: wrap; gap: 3px 6px; }
+  .nori-ix-ov-actions { flex: 1 0 100%; flex-wrap: wrap; gap: 6px; }
+  .nori-ix-ov-actions .fos-btn { flex: 1 0 auto; min-height: 40px; }
+  .nori-ix-seg-actions { flex-wrap: wrap; }
   .nori-ix-layers { padding: 8px 12px; }
   .nori-ix-layer { height: 42px; padding: 0 10px; }
   .nori-ix-layer small { display: none; }
@@ -774,6 +779,13 @@ html[data-nori-theme="light"] .nori-ix-checks li.is-warning span { color: #1f293
   .nori-ix-works-body { grid-template-columns: minmax(0, 1fr); }
   .nori-ix-work-side { display: none; }
   .nori-ix-prod-list { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-height: 540px) and (max-width: 860px) {
+  .nori-ix-ov-head { flex-wrap: nowrap; overflow-x: auto; padding-block: 6px; }
+  .nori-ix-ov-title { min-width: 120px; }
+  .nori-ix-ov-title span { display: none; }
+  .nori-ix-ov-actions { flex: none; flex-wrap: nowrap; }
+  .nori-ix-ov-body { grid-template-columns: minmax(0, 1fr) minmax(220px, 40%); grid-template-rows: minmax(0, 1fr); }
 }
 
 /* ---------- 影游 P4: viewer speed, turned phones and the compact immersive layout ---------- */

@@ -1815,7 +1815,7 @@
   font-weight: 600;
 }
 
-.nori-ledger-subrow td {
+.nori-ledger-subrow > td {
   padding: 0 !important;
   background: color-mix(in srgb, var(--fos-bg-1) 65%, var(--adm-surface-2)) !important;
 }
@@ -1860,6 +1860,70 @@
 
 .nori-ledger-subtable tbody tr:last-child td {
   border-bottom: 0;
+}
+
+.nori-ledger-identity {
+  min-width: 13em;
+  line-height: 1.65;
+  color: var(--fos-text-2);
+}
+.nori-ledger-identity strong { color: var(--fos-text-1); }
+.nori-team-ledger .nori-ledger-subtable td { white-space: nowrap; }
+
+/* The member list belongs to its team. Avoid two nested horizontal scrollers. */
+@media (max-width: 1024px) {
+  .nori-admin .nori-admin-content { min-width: 0; padding-inline: clamp(8px, 3vw, 20px); }
+  .nori-admin .nori-admin-pagehead { padding: 14px; }
+  .nori-admin :is(.nori-admin-pagehead-copy, .nori-admin-pagehead-actions, .nori-admin-content-inner, .nori-ledger-toolbar > *) {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .nori-admin .nori-admin-pagehead-actions { flex-wrap: wrap; }
+  .nori-admin .nori-ledger-toolbar .fos-input { max-width: 100%; }
+  .nori-admin :is(.nori-ledger-filter-btn, .nori-ledger-tab, .nori-ledger-page-btn) { min-height: 40px; }
+  .nori-admin .nori-ledger-kpi-value { font-size: clamp(16px, 5vw, 22px); overflow-wrap: anywhere; }
+  .nori-ledger-table:not(.nori-team-ledger) :is(th, td) { white-space: nowrap; }
+  .nori-team-ledger, .nori-team-ledger :is(tbody, tfoot, tr, td, table) { display: block; min-width: 0; width: 100%; }
+  .nori-team-ledger thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .nori-team-ledger tr.is-main-row, .nori-team-ledger .nori-ledger-subtable tr, .nori-team-ledger tfoot tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 12px;
+    padding: 12px;
+    border-top: 1px solid var(--adm-border);
+  }
+  .nori-team-ledger tr.is-main-row:first-child, .nori-team-ledger .nori-ledger-subtable tr:first-child { border-top: 0; }
+  .nori-team-ledger.nori-ledger-table :is(tbody, tfoot) tr > td {
+    padding: 0;
+    border: 0;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.55;
+    font-variant-numeric: tabular-nums;
+  }
+  .nori-team-ledger td:not([data-label]), .nori-team-ledger tfoot td:first-child { grid-column: 1 / -1; }
+  .nori-team-ledger td[data-label]::before {
+    display: block;
+    content: attr(data-label);
+    color: var(--fos-text-3);
+    font: 500 11px/1.6 system-ui, sans-serif;
+  }
+  .nori-team-ledger .nori-admin-pill { min-height: 20px; height: auto; max-width: 100%; white-space: normal; }
+  .nori-team-ledger .is-main-row .fos-btn { width: 100%; min-height: 42px; }
+  .nori-team-ledger .nori-ledger-subbox { padding: 10px; overflow-wrap: anywhere; }
+  .nori-team-ledger .nori-ledger-subscroll { max-height: 65dvh; }
+  .nori-team-ledger .nori-ledger-identity { min-width: 0; }
+  .nori-team-ledger .nori-ledger-subtable td:first-child > div { flex-wrap: wrap; }
+  .nori-team-ledger tfoot td:empty, .nori-team-ledger tfoot td.hidden { display: none; }
+}
+@media (max-width: 520px) {
+  .nori-team-ledger tr.is-main-row, .nori-team-ledger .nori-ledger-subtable tr, .nori-team-ledger tfoot tr { grid-template-columns: minmax(0, 1fr); }
+  .nori-team-ledger td[data-label]::before { float: left; margin-right: 8px; }
+  .nori-team-ledger.nori-ledger-table :is(tbody, tfoot) tr > td[data-label] { text-align: right; }
+  .nori-team-ledger td[data-label] > div + div { clear: both; }
+  .nori-team-ledger td[data-label] > div + div, .nori-team-ledger .nori-ledger-subbox .font-mono { text-wrap: pretty; }
 }
 
 .nori-ledger-pager {

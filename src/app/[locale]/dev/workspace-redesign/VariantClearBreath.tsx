@@ -23,7 +23,7 @@ export default function VariantClearBreath({ children }: { children?: React.Reac
   const [inputValue, setInputValue] = useState('')
 
   return (
-    <div className="min-h-[calc(100vh-120px)] flex flex-col">
+    <div className="min-h-[calc(100vh-120px)] flex flex-col overflow-x-clip">
       {/* 自定义呼吸动画 */}
       <style>{`
         @keyframes breathe-drift-1 {
@@ -125,8 +125,8 @@ export default function VariantClearBreath({ children }: { children?: React.Reac
               rows={4}
               className="w-full bg-transparent border-none outline-none text-[var(--glass-text-primary)] placeholder:text-[var(--glass-text-tertiary)] text-base resize-none p-5 pb-2"
             />
-            <div className="flex items-center justify-between gap-2 px-5 pb-4">
-              <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-5 pb-4">
+              <div className="flex flex-wrap items-center gap-2">
                 <InlineSelector label={t('style')} selectedId={selectedStyle} options={STYLE_OPTIONS} onSelect={setSelectedStyle} renderLabel={(o) => `${o.emoji ?? ''} ${t(o.labelKey)}`} />
                 <InlineSelector label={t('ratio')} selectedId={selectedRatio} options={RATIO_OPTIONS} onSelect={setSelectedRatio} renderLabel={(o) => t(o.labelKey)} />
                 <InlineSelector label={t('quality')} selectedId={selectedQuality} options={QUALITY_OPTIONS} onSelect={setSelectedQuality} renderLabel={(o) => t(o.labelKey)} />

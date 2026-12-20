@@ -26,7 +26,7 @@ interface AssignmentCandidate {
   userId: string
   name: string
   role: string
-  roleLabel?: string | null
+  identity?: string
   status: string
   isWorkspaceOwner?: boolean
   eligibleStages?: AssignmentStage[]
@@ -48,7 +48,7 @@ const REQUEST_TIMEOUT_MS = 15_000
 
 function candidateLabel(candidate: AssignmentCandidate) {
   if (candidate.isWorkspaceOwner) return `${candidate.name}（主账号）`
-  return `${candidate.name}${candidate.roleLabel ? ` · ${candidate.roleLabel}` : ''}`
+  return `${candidate.name}${candidate.identity ? ` · ${candidate.identity}` : ''}`
 }
 
 export function FosProjectAssignmentsDialog({

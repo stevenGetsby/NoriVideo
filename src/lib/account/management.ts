@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client'
 import { normalizeAccountCredit, normalizeAccountPointCredit } from '@/lib/account/credits'
 import { cnyToPoints } from '@/lib/billing/credit-policy'
 import { normalizeDailyPointLimit } from '@/lib/billing/daily-limit'
+import { accountIdentity } from '@/lib/account/identity'
 import { normalizePointMode } from '@/lib/billing/point-mode'
 import {
   effectiveAccountPermissions,
@@ -52,6 +53,7 @@ export function serializeManagedAccount(account: ManagedAccountRecord) {
     id: account.id,
     username: account.name,
     role,
+    identity: accountIdentity(account),
     roleLabel: isOwner ? null : account.roleLabel,
     accountLayer: hierarchy.accountLayer,
     billingOrigin: hierarchy.billingOrigin,

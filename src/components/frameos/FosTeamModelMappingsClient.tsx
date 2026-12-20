@@ -28,6 +28,7 @@ interface SubaccountItem {
   id: string
   username: string
   role: string
+  identity?: string
   roleLabel: string | null
   status: string
 }
@@ -91,9 +92,7 @@ function cloneSnapshot(snapshot: SavedSnapshot): SavedSnapshot {
 }
 
 function roleText(sub: SubaccountItem): string {
-  if (sub.roleLabel && sub.roleLabel.trim()) return sub.roleLabel.trim()
-  if (sub.role === 'project_leader') return '项目组长'
-  return '创作成员'
+  return sub.identity || '团队成员'
 }
 
 export function FosTeamModelMappingsClient() {

@@ -100,7 +100,7 @@ describe('filterable team service report', () => {
 
     expect(report.options.accounts).toEqual([
       { id: 'owner', name: '蓝喵', role: '管理账号' },
-      { id: 'child', name: '分镜师', role: '分镜师' },
+      { id: 'child', name: '分镜师', role: '创作成员' },
     ])
     expect(prismaMock.serviceUsageRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { userId: { in: ['owner', 'child'] }, createdAt: { gte: expect.any(Date) } },
@@ -158,7 +158,7 @@ describe('filterable team service report', () => {
     expect(prismaMock.serviceUsageRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { userId: 'child', createdAt: { gte: expect.any(Date) } },
     }))
-    expect(overview.report.options.accounts).toEqual([{ id: 'child', name: '分镜师', role: '分镜师' }])
+    expect(overview.report.options.accounts).toEqual([{ id: 'child', name: '分镜师', role: '创作成员' }])
     expect(overview.report.records.map((row) => row.id)).toEqual(['2'])
     expect(overview.report.records[0]).toMatchObject({ accountId: 'child', accountName: '分镜师' })
     expect(overview.transactions).toEqual([expect.objectContaining({

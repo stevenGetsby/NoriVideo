@@ -1,5 +1,6 @@
 'use client'
 
+import { accountIdentity } from '@/lib/account/identity'
 import { memberControls, defaultControls, trashRights, type MemberControls } from '@/lib/account/member-controls'
 import { confirmAction } from '@/lib/ui/feedback'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -94,7 +95,7 @@ function MemberPolicySummary({account}: {account: ManagedAccount}) {
   const rights = trashRights({actorId:account.id, isManagement:false, projectLeader:account.projectLeader, accountPermissions:account.permissions})
   const price = account.billingOrigin === 'b2b_managed' ? '优先使用本团队协议价，未配置时使用零售价' : account.billingOrigin === 'self_serve' ? '自助版零售价' : '按所属工作区定价'
   return <div className="w-full min-w-0 text-xs leading-5 text-[var(--fos-text-2)]">
-    <strong>成员权限与计费</strong> · {viewer ? '只读成员' : account.projectLeader ? '项目组长' : '创作成员'}
+    <strong>成员权限与计费</strong> · {accountIdentity(account)}
     {account.memberUntil != null && <span> · {account.memberUntil <= Date.now() ? '已到期' : '到期转只读'} {new Date(account.memberUntil).toLocaleString('zh-CN')}</span>}
     {account.status !== 'active' ? <p>账号已停用</p> : viewer ? <p>仅可查看授权内容，不能编辑、生成或删除。</p> : <>
       <p>{account.projectLeader ? '可立项和管理项目成员' : '仅参与获授权项目'} · {rights.own ? '可删除本人素材' : '不能删除素材'}{rights.shared && '、他人项目素材'}{rights.bulk && ' · 可批量删除'}，仍受引用保护。</p>
@@ -513,7 +514,7 @@ export function FosAccountManagementClient() {
                       <div className="flex min-w-0 items-center gap-2">
                         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fos-primary-soft)] text-[var(--fos-primary-text)]"><AppIcon name="user" className="h-4 w-4" /></span>
                         <div className="min-w-0"><strong className="block truncate" title={account.username}>{account.username}</strong>
-                          <small>{memberControls(account.permissions).viewer ? '只读成员' : account.projectLeader ? '项目组长' : '创作成员'} · <span className={account.status === 'active' ? 'text-[var(--fos-success)]' : ''}>{account.status === 'active' ? '启用' : '停用'}</span></small>
+                          <small>{accountIdentity(account)} · <span className={account.status === 'active' ? 'text-[var(--fos-success)]' : ''}>{account.status === 'active' ? '启用' : '停用'}</span></small>
                         </div>
                       </div>
                       <div data-label="个人积分"><strong>{points(account.credits.points)}</strong>
@@ -535,7 +536,7 @@ export function FosAccountManagementClient() {
                           return (
                             <>
                               <span className="text-[11px] font-medium tabular-nums text-[var(--fos-text-2)]">{c.analysis}/{c.image}/{c.video} · 上限{c.cap}</span>
-                              <button type="button" data-testid={`subaccount-concurrency-${account.id}`} className="fos-btn fos-btn-ghost fos-btn-sm w-fit" onClick={() => setConcurrencyTarget({ id: account.id, username: account.username, role: account.role, accountType: 'subaccount', managerName: workspace?.manager.username ?? null, concurrency: c })}>并发</button>
+                              <button type="button" data-testid={`subaccount-concurrency-${account.id}`} className="fos-btn fos-btn-ghost fos-btn-sm w-fit" onClick={() => setConcurrencyTarget({ id: account.id, username: account.username, role: account.role, identity: accountIdentity(account), accountType: 'subaccount', managerName: workspace?.manager.username ?? null, concurrency: c })}>并发</button>
                             </>
                           )
                         })()}

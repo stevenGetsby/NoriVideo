@@ -141,7 +141,7 @@ function exportTime(value: string) {
 
 export function buildAccountModelUsageCsv(rows: AccountModelUsageRow[]) {
   const headers = [
-    '账号', '岗位', '模型', '服务类型', '调用次数', '成功次数', '失败次数',
+    '账号', '当前身份', '模型', '服务类型', '调用次数', '成功次数', '失败次数',
     'Input Token', 'Output Token', 'Total Token', '生成单位', '积分消耗',
     '作品数', '最近使用时间',
   ]

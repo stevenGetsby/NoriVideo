@@ -200,7 +200,7 @@ function ConcurrencyInlineControl({
     onChange: (field: 'analysis' | 'image' | 'video', rawValue: string) => void
 }) {
     return (
-        <div className="flex items-center justify-end gap-1.5 flex-wrap">
+        <div className="flex min-w-0 items-center sm:justify-end gap-1.5 flex-wrap">
             <span className="text-[10px] font-medium text-[var(--glass-text-secondary)] whitespace-nowrap">
                 {label}
             </span>
@@ -299,7 +299,7 @@ export function DefaultModelCards(allProps: DefaultModelCardsProps) {
         ]
 
     return (
-        <div className="p-8 rounded-3xl bg-[var(--glass-bg-base)] shadow-[0_8px_30px_rgb(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgb(0,0,0,0.1)] relative overflow-hidden">
+        <div className="p-3 sm:p-8 rounded-3xl bg-[var(--glass-bg-base)] shadow-[0_8px_30px_rgb(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgb(0,0,0,0.1)] relative overflow-hidden">
             {/* Background glow effects */}
             <div className="absolute -top-40 -right-40 w-96 h-96 bg-white/8 rounded-full blur-[100px] pointer-events-none" />
             <div className="absolute -bottom-40 -left-40 w-96 h-96 bg-purple-500/10 rounded-full blur-[100px] pointer-events-none" />
@@ -336,7 +336,7 @@ export function DefaultModelCards(allProps: DefaultModelCardsProps) {
                 <div className="flex flex-col md:flex-row gap-4 mb-8">
                     {/* Text Model Card */}
                     <div className="flex-1 glass-surface p-4 rounded-2xl border border-[var(--glass-stroke-base)] hover:border-white/25 transition-colors shadow-sm bg-[var(--glass-bg-surface)]">
-                        <div className="flex items-start justify-between gap-2 mb-2">
+                        <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-2 mb-2">
                             <div className="w-8 h-8 rounded-lg bg-white/8 flex items-center justify-center shrink-0">
                                 <AppIcon name="fileText" className="w-4 h-4 text-[rgb(var(--nori-primary-text))]" />
                             </div>
@@ -362,7 +362,7 @@ export function DefaultModelCards(allProps: DefaultModelCardsProps) {
 
                     {/* Video Model Card */}
                     <div className="flex-1 glass-surface p-4 rounded-2xl border border-[var(--glass-stroke-base)] hover:border-purple-500/30 transition-colors shadow-sm bg-[var(--glass-bg-surface)]">
-                    <div className="flex items-start justify-between gap-2 mb-2">
+                    <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-2 mb-2">
                         <div className="w-8 h-8 rounded-lg bg-purple-500/10 flex items-center justify-center shrink-0">
                             <AppIcon name="clapperboard" className="w-4 h-4 text-purple-500" />
                         </div>
@@ -389,7 +389,7 @@ export function DefaultModelCards(allProps: DefaultModelCardsProps) {
 
 
                 {/* ===== Section 2: Global Image Model Config ===== */}
-                <div className="mb-5 flex items-center justify-between gap-3">
+                <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
                     <h3 className="text-[17px] font-bold text-[var(--glass-text-primary)] flex items-center gap-2">
                         <AppIcon name="sparklesAlt" className="w-5 h-5 text-[rgb(var(--nori-primary-text))]" />
                         {t('defaultModelSection.creativePipeline')}

@@ -16,9 +16,9 @@ export function memberTermExpired(permissions: unknown, now = Date.now()) {
   return (memberUntil(permissions) ?? Infinity) <= now
 }
 
-export function memberControls(permissions: unknown): MemberControls {
+export function memberControls(permissions: unknown, now = Date.now()): MemberControls {
   const flags = Array.isArray(permissions) ? permissions : []
-  const viewer = flags.includes('memberViewer') || memberTermExpired(flags)
+  const viewer = flags.includes('memberViewer') || memberTermExpired(flags, now)
   const trashOwn = !viewer && !flags.includes('noMaterialTrash')
   return { viewer, trashOwn, trashShared: trashOwn && flags.includes('sharedMaterialTrash'), trashBulk: trashOwn && flags.includes('bulkMaterialTrash') }
 }

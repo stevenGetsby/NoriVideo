@@ -1,4 +1,5 @@
 import { chargeOrigins } from '@/lib/billing/business-totals'
+import { accountIdentity } from '@/lib/account/identity'
 import { prisma } from '@/lib/prisma'
 import type { Prisma } from '@prisma/client'
 import type { AuthSession } from '@/lib/api-auth'
@@ -216,7 +217,9 @@ type ReportAccount = {
   id: string
   name: string
   role: string
-  roleLabel: string | null
+  permissions?: unknown
+  projectLeader?: boolean
+  accountLayer?: string
 }
 
 type RawServiceUsage = {
@@ -691,7 +694,7 @@ async function buildFilterableReport(scope: RecordScope, session?: AuthSession) 
       where: scope.kind === 'self'
         ? { id: actorId }
         : { OR: [{ id: userId }, { workspaceOwnerId: userId }] },
-      select: { id: true, name: true, role: true, roleLabel: true },
+      select: { id: true, name: true, role: true, permissions: true, projectLeader: true, accountLayer: true },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     }),
     prismaModels.project.findMany({
@@ -1077,7 +1080,7 @@ async function buildFilterableReport(scope: RecordScope, session?: AuthSession) 
       workName: project?.work.name || '未归属项目',
       accountId: account?.id || null,
       accountName: account?.name || (primaryRaw ? '系统任务' : '管理账号'),
-      accountRole: account?.roleLabel || account?.role || '',
+      accountRole: account ? accountIdentity(account) : '',
       serviceType: costEntry.serviceType,
       operation: resolveWorkflowOperation(row.action, meta, workflowTaskIds, primaryRaw?.row.operation, canvasTaskIds),
       modelKey,
@@ -1116,7 +1119,7 @@ async function buildFilterableReport(scope: RecordScope, session?: AuthSession) 
       workName: project?.work.name || '未归属项目',
       accountId: account?.id || null,
       accountName: account?.name || '系统任务',
-      accountRole: account?.roleLabel || account?.role || '',
+      accountRole: account ? accountIdentity(account) : '',
       serviceType: rawEntry.serviceType,
       operation: resolveWorkflowOperation(row.operation, meta, workflowTaskIds, undefined, canvasTaskIds),
       modelKey,
@@ -1158,7 +1161,7 @@ async function buildFilterableReport(scope: RecordScope, session?: AuthSession) 
       accounts: accounts.map((account) => ({
         id: account.id,
         name: account.name,
-        role: account.roleLabel || account.role,
+        role: accountIdentity(account),
       })),
       services,
       models,

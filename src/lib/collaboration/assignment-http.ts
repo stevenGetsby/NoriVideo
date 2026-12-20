@@ -132,6 +132,7 @@ export async function handleAssignmentGet(
       username: candidate.name,
       display_name: candidate.name,
       role: candidate.role,
+      identity: candidate.identity,
       role_label: candidate.roleLabel,
       status: candidate.status,
       is_account_owner: candidate.isWorkspaceOwner,

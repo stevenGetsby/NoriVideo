@@ -6,6 +6,10 @@ interface MockUser {
   name: string
   role: string
   roleLabel?: string | null
+  permissions?: string[]
+  projectLeader?: boolean
+  dailyPointLimit?: number | null
+  pointMode?: string
   accountLayer: string
   workspaceOwnerId?: string | null
   billingOrigin: string
@@ -1227,6 +1231,10 @@ describe('Admin whitelist invite issuer, unique one-code-per-account CAS & consu
       name: '分镜员小王',
       role: 'storyboard',
       roleLabel: '组长',
+      projectLeader: true,
+      permissions: ['memberUntil:1'],
+      pointMode: 'allocated',
+      dailyPointLimit: 0,
       accountLayer: 'team_member',
       workspaceOwnerId: 'team_owner_1',
     })
@@ -1294,6 +1302,9 @@ describe('Admin whitelist invite issuer, unique one-code-per-account CAS & consu
       totalConsumedPoints: 4250,
     })
     expect(p1.teamLedger.items[0].members.map((m) => m.userId)).toEqual(['team_member_1'])
+    const member = p1.teamLedger.items[0].members[0]
+    expect(member).toMatchObject({ identity: '只读成员（已到期）', pointMode: 'allocated', dailyPointLimit: 0 })
+    expect(member).not.toHaveProperty('permissions')
 
     // Personal slice contains ONLY personal users, paged to 2 items per page (total 5 -> 3 pages)
     expect(p1.personalLedger.pagination).toEqual({ page: 1, pageSize: 2, total: 5, totalPages: 3 })
