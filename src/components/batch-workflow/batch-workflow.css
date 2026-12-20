@@ -11342,9 +11342,24 @@ html[data-nori-theme="light"] :is(.wf-asset-card:hover, .wf-reel-card:hover) {
   }
 
   .wf-stage-toolbar,
-  .wf-stage-toolbar-actions {
+  .wf-stage-toolbar-info,
+  .wf-stage-toolbar-actions,
+  .wf-s2-pane-head,
+  .wf-s2-pane-head > .shrink-0 {
+    max-width: 100%;
     flex-wrap: wrap;
+    row-gap: 6px;
   }
+
+  .wf-stage-toolbar-info .wf-cost-chip {
+    height: auto;
+    min-height: 20px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .wf-s2-pane-head :is(.wf-s2-mode-tab, .wf-btn) { min-height: 36px; }
+  .wf-s2-pane-head .wf-btn-icon { min-width: 36px; }
 
   .wf-s1-empty-hero {
     padding: 16px 12px;

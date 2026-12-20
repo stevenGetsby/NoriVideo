@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { apiHandler, ApiError } from '@/lib/api-errors'
 import { isErrorResponse, requireSuperAdminAuth } from '@/lib/api-auth'
 import { logInfo } from '@/lib/logging/core'
+import { accountIdentity } from '@/lib/account/identity'
 import { prisma } from '@/lib/prisma'
 import {
   getLatestServiceHealth,
@@ -45,7 +46,7 @@ export const GET = apiHandler(async (request: NextRequest) => {
           { workspaceOwnerId: null },
         ],
       },
-      select: { id: true, name: true, role: true, workspaceOwnerId: true },
+      select: { id: true, name: true, role: true, workspaceOwnerId: true, permissions: true, projectLeader: true, accountLayer: true },
       orderBy: { createdAt: 'asc' },
       take: 500,
     }).catch(() => []),
@@ -66,7 +67,8 @@ export const GET = apiHandler(async (request: NextRequest) => {
   const adminRoles = new Set(['super_admin', 'admin', 'ADMIN'])
   const modelViewUsers = rawModelViewUsers
     .map((user) => ({
-      ...user,
+      id: user.id, name: user.name, role: user.role, workspaceOwnerId: user.workspaceOwnerId,
+      identity: accountIdentity(user),
       subAccountCount: user.workspaceOwnerId === null ? (subAccountCountByOwner.get(user.id) ?? 0) : 0,
     }))
     .sort((left, right) => {

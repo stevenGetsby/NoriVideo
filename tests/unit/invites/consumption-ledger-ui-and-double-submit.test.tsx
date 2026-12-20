@@ -315,7 +315,12 @@ describe('Fixed Invite Portal double-submit prevention & Admin ledger + redempti
               createdAt: '2026-12-01T00:00:00Z',
               matchedByMember: false,
               owner: null,
-              members: [],
+              members: [{
+                userId: 'member_1', name: '成员甲', status: 'disabled', role: 'storyboard', roleLabel: '组长',
+                identity: '只读成员（已到期）', pointMode: 'allocated', dailyPointLimit: 0,
+                totalConsumedPoints: 1000, totalConsumedCny: 10, periodConsumedPoints: 1000,
+                periodConsumedCny: 10, consumeTxCount: 2, remainingPoints: 0, lastActiveAt: null,
+              }],
             }],
           },
           personalLedger: {
@@ -387,6 +392,15 @@ describe('Fixed Invite Portal double-submit prevention & Admin ledger + redempti
     })
     await flushUi()
 
+    const expand = container.querySelector<HTMLButtonElement>('[data-testid="admin-ledger-expand-team-team_1"]')!
+    await act(async () => { expand.click() })
+    const detail = container.querySelector('.nori-team-ledger .nori-ledger-subtable')!
+    expect(detail.textContent).toContain('只读成员（已到期） · 已停用')
+    expect(detail.textContent).toContain('分配积分 · 禁止生成')
+    expect(detail.textContent).not.toMatch(/分镜师|组长/)
+    expect(detail.querySelector('[data-label="累计消耗"]')?.textContent).toContain('1,000 积分')
+    await act(async () => { expand.click() })
+    expect(container.querySelector('.nori-team-ledger .nori-ledger-subtable')).toBeNull()
     expect(container.querySelector('[data-testid="admin-ledger-teams-panel"]')?.textContent).toContain('caoshuang团队')
     expect(container.querySelector('[data-testid="admin-ledger-teams-panel"]')?.textContent).not.toContain('个人创作者_第1页')
     expect(container.querySelector('[data-testid="admin-invite-issuers-card"]')?.textContent).toContain('LMISSUER01')

@@ -16,10 +16,8 @@ import {
   type ServiceConfig,
 } from '@/components/admin/platform-admin-services'
 
-function roleLabel(role: string): string {
-  if (role === 'super_admin') return '超级管理员'
-  if (role === 'admin' || role === 'ADMIN') return '团队主账号'
-  return '普通账号'
+function roleLabel(user: ModelViewUser): string {
+  return user.identity || (user.workspaceOwnerId ? '团队成员' : '账号')
 }
 
 export function PlatformAdminCustomerOverridesPanel(props: {
@@ -416,7 +414,7 @@ export function PlatformAdminCustomerOverridesPanel(props: {
               return (
                 <span key={userId} className="nori-admin-viewer-chip max-w-full flex-wrap [overflow-wrap:anywhere]">
                   <span className="nori-admin-viewer-avatar" aria-hidden="true">{(user?.name || userId).slice(0, 1).toUpperCase()}</span>
-                  <strong>{user ? `${user.name}（${roleLabel(user.role)}）` : '账号'}</strong>
+                  <strong>{user ? `${user.name}（${roleLabel(user)}）` : '账号'}</strong>
                   <code className="text-[10.5px] opacity-65">{userId}</code>
                   <button type="button" aria-pressed={shared} className="nori-admin-pill" onClick={() => void changeScope(userId, !shared)}>{shared ? '含子账号' : '仅本人'} · 修改</button>
                   <button type="button" className="nori-admin-viewer-remove" aria-label={`移除 ${user?.name || userId}`} onClick={() => removeInternalViewer(userId)}>×</button>
@@ -433,7 +431,7 @@ export function PlatformAdminCustomerOverridesPanel(props: {
                 searchable
                 allowClear={false}
                 placeholder="选择主账号"
-                options={selectableInternalUsers.map(user => ({ value: user.id, label: `${user.name}（${roleLabel(user.role)}）· ${user.id.slice(0, 8)}` }))}
+                options={selectableInternalUsers.map(user => ({ value: user.id, label: `${user.name}（${roleLabel(user)}）· ${user.id.slice(0, 8)}` }))}
                 onChange={addInternalViewer}
               />
             ) : null}

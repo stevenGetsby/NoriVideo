@@ -1768,7 +1768,7 @@ export function CreateProjectDialog({
                                   onChange={(event) => { set(option.field, event.target.value); setError(null) }}
                                 >
                                   <option value="">暂不分配</option>
-                                  {memberCandidates.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}{candidate.roleLabel ? ` · ${candidate.roleLabel}` : ''}</option>)}
+                                  {memberCandidates.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}{candidate.identity ? ` · ${candidate.identity}` : ''}</option>)}
                                 </select>
                               </label>
                             ))}
@@ -1836,7 +1836,7 @@ export function CreateProjectDialog({
                           onChange={(event) => { set(option.field, event.target.value); setError(null) }}
                         >
                           <option value="">暂不分配</option>
-                          {memberCandidates.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}{candidate.roleLabel ? ` · ${candidate.roleLabel}` : ''}</option>)}
+                          {memberCandidates.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}{candidate.identity ? ` · ${candidate.identity}` : ''}</option>)}
                         </select>
                       </label>
                     ))}

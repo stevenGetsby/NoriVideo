@@ -69,7 +69,7 @@ export function PlatformAdminSignInClient({ workspaceSignInUrl }: { workspaceSig
         <section className="nori-admin-login-copy">
           <p className="nori-admin-kicker">平台管理控制台</p>
           <h1>管理工作区负责人，不介入内容生产。</h1>
-          <p>平台 Admin 统一维护管理账号、额度与全平台模型路由、白标策略。编剧、资产师、分镜师与审核员由各管理账号在 LanmiaoTV 内自行维护。</p>
+          <p>平台 Admin 统一维护管理账号、额度与全平台模型路由、白标策略。团队主账号可在 LanmiaoTV 内管理项目组长、创作成员和只读成员。</p>
           <ul>
             <li><AppIcon name="usersRound" />账号与用量</li>
             <li><AppIcon name="settingsHex" />服务与模型配置</li>

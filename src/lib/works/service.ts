@@ -3,6 +3,7 @@ import type { AuthSession } from '@/lib/api-auth'
 import { Prisma } from '@prisma/client'
 import { ApiError } from '@/lib/api-errors'
 import { prisma } from '@/lib/prisma'
+import { accountIdentity } from '@/lib/account/identity'
 import { effectiveAccountPermissions } from '@/lib/account/permissions'
 import {
   getWorkspaceActor,
@@ -164,10 +165,10 @@ export async function listWorks(session: AuthSession, input: {
       take: pageSize,
       include: {
         _count: { select: { projects: true } },
-        createdBy: { select: { id: true, name: true, role: true, projectLeader: true } },
+        createdBy: { select: { id: true, name: true, role: true, projectLeader: true, permissions: true } },
         members: {
           orderBy: { createdAt: 'asc' },
-          include: { user: { select: { id: true, name: true, role: true, status: true, projectLeader: true } } },
+          include: { user: { select: { id: true, name: true, role: true, status: true, projectLeader: true, permissions: true } } },
         },
         projects: {
           where: { deletedAt: null, ...visibleProjectsWhere(session) },
@@ -197,6 +198,7 @@ export async function listWorks(session: AuthSession, input: {
     const memberRows = work.members.map((member) => ({
       userId: member.userId,
       name: member.user.name,
+      identity: accountIdentity(member.user),
       role: member.user.projectLeader ? 'leader' : 'member',
       canManage: actor.projectLeader,
       permissions: null,
@@ -209,6 +211,7 @@ export async function listWorks(session: AuthSession, input: {
       memberRows.unshift({
         userId: work.createdBy.id,
         name: work.createdBy.name,
+        identity: accountIdentity(work.createdBy),
         role: work.createdBy.projectLeader ? 'leader' : 'member',
         canManage: false,
         permissions: null,
@@ -472,7 +475,7 @@ export async function listMemberCandidates(session: AuthSession, input: {
       orderBy: { createdAt: 'asc' },
       skip: (page - 1) * pageSize,
       take: pageSize,
-      select: { id: true, name: true, role: true, roleLabel: true, permissions: true, status: true },
+      select: { id: true, name: true, role: true, roleLabel: true, permissions: true, projectLeader: true, status: true },
     }),
   ])
   return {
@@ -480,6 +483,7 @@ export async function listMemberCandidates(session: AuthSession, input: {
       userId: user.id,
       name: user.name,
       role: user.role,
+      identity: accountIdentity(user),
       roleLabel: user.roleLabel,
       permissions: effectiveAccountPermissions(user.role, user.permissions),
       status: user.status,
@@ -493,12 +497,13 @@ export async function listWorkMembers(session: AuthSession, workId: string) {
   const members = await prisma.workMember.findMany({
     where: { workId },
     orderBy: { createdAt: 'asc' },
-    include: { user: { select: { id: true, name: true, role: true, status: true, projectLeader: true } } },
+    include: { user: { select: { id: true, name: true, role: true, status: true, projectLeader: true, permissions: true } } },
   })
   const items = members.map((member) => ({
     userId: member.userId,
     name: member.user.name,
     accountRole: member.user.role,
+    identity: accountIdentity(member.user),
     status: member.user.status,
     role: member.user.projectLeader ? 'leader' : 'member',
     effectivePermissions: effectiveWorkMemberPermissions({ role: member.user.projectLeader ? 'leader' : 'member' }),
@@ -508,12 +513,13 @@ export async function listWorkMembers(session: AuthSession, workId: string) {
   if (!items.some((member) => member.userId === work.createdById)) {
     const creator = await prisma.user.findUnique({
       where: { id: work.createdById },
-      select: { id: true, name: true, role: true, status: true, projectLeader: true },
+      select: { id: true, name: true, role: true, status: true, projectLeader: true, permissions: true },
     })
     if (creator) items.unshift({
       userId: creator.id,
       name: creator.name,
       accountRole: creator.role,
+      identity: accountIdentity(creator),
       status: creator.status,
       role: creator.projectLeader ? 'leader' : 'member',
       effectivePermissions: effectiveWorkMemberPermissions({ role: creator.projectLeader ? 'leader' : 'member' }),
@@ -570,14 +576,14 @@ export async function listProjectMembers(session: AuthSession, projectId: string
     select: {
       id: true,
       createdById: true,
-      createdBy: { select: { id: true, name: true, role: true, roleLabel: true, status: true } },
+      createdBy: { select: { id: true, name: true, role: true, roleLabel: true, permissions: true, projectLeader: true, status: true } },
     },
   })
   if (!project) throw new ApiError('NOT_FOUND', { message: '作品不存在。' })
   const members = await prisma.projectMember.findMany({
     where: { projectId },
     orderBy: { createdAt: 'asc' },
-    include: { user: { select: { id: true, name: true, role: true, roleLabel: true, status: true } } },
+    include: { user: { select: { id: true, name: true, role: true, roleLabel: true, permissions: true, projectLeader: true, status: true } } },
   })
   const items = members.map((member) => ({
     userId: member.userId,
@@ -586,6 +592,7 @@ export async function listProjectMembers(session: AuthSession, projectId: string
     role: member.role,
     permissions: member.permissions,
     effectivePermissions: effectiveProjectMemberPermissions(member),
+    identity: accountIdentity(member.user),
     roleLabel: member.user.roleLabel,
     status: member.user.status,
     canManageAssignments: member.canManageAssignments,
@@ -601,6 +608,7 @@ export async function listProjectMembers(session: AuthSession, projectId: string
       role: 'owner',
       permissions: null,
       effectivePermissions: effectiveProjectMemberPermissions({ role: 'owner' }),
+      identity: accountIdentity(project.createdBy),
       roleLabel: project.createdBy.roleLabel,
       status: project.createdBy.status,
       canManageAssignments: true,

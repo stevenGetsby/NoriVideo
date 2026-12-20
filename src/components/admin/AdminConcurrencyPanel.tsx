@@ -19,6 +19,7 @@ export interface AdminConcurrencyUserItem {
   id: string
   username: string
   role: string
+  identity?: string
   roleLabel?: string | null
   accountType: ConcurrencyAccountType
   managerId: string | null
@@ -287,7 +288,7 @@ export function AdminConcurrencyPanel() {
                     </td>
                     <td className="px-3 py-3">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className={`nori-admin-pill ${pillMeta.cls}`}>{item.roleLabel || pillMeta.label}</span>
+                        <span className={`nori-admin-pill ${pillMeta.cls}`}>{item.identity || pillMeta.label}</span>
                         {item.accountType === 'subaccount' ? <span className="nori-admin-pill">主号：{item.managerName || item.managerId || '未知'}</span> : null}
                       </div>
                     </td>
@@ -299,7 +300,7 @@ export function AdminConcurrencyPanel() {
                       <div className="flex flex-wrap items-center justify-end gap-1.5">
                         <button type="button" disabled={!item.canEdit || busy} data-testid={`concurrency-quick-5-${item.id}`} onClick={() => void applyQuickPreset(item, 'standard_5')} className="fos-btn fos-btn-ghost fos-btn-sm">设为 5</button>
                         <button type="button" disabled={!item.canEdit || busy} data-testid={`concurrency-quick-10-${item.id}`} onClick={() => void applyQuickPreset(item, 'max_10')} className="fos-btn fos-btn-ghost fos-btn-sm">设为 10</button>
-                        <button type="button" disabled={!item.canEdit || busy} data-testid={`concurrency-edit-${item.id}`} onClick={() => setModalTarget({ id: item.id, username: item.username, role: item.role, roleLabel: item.roleLabel, accountType: item.accountType, managerName: item.managerName, concurrency: c })} className="fos-btn fos-btn-primary fos-btn-sm">精细调整</button>
+                        <button type="button" disabled={!item.canEdit || busy} data-testid={`concurrency-edit-${item.id}`} onClick={() => setModalTarget({ id: item.id, username: item.username, role: item.role, identity: item.identity, accountType: item.accountType, managerName: item.managerName, concurrency: c })} className="fos-btn fos-btn-primary fos-btn-sm">精细调整</button>
                       </div>
                     </td>
                   </tr>

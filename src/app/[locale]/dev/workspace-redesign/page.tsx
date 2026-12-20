@@ -38,7 +38,7 @@ export default function WorkspaceRedesignPage() {
       {/* 排版切换器 */}
       <div className="sticky top-16 z-40 border-b border-[var(--glass-stroke-base)] bg-[var(--glass-bg-canvas)]">
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-10 py-3">
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
               <h1 className="text-sm font-bold text-[var(--glass-text-primary)] flex-shrink-0">
                 {t('pageTitle')}
@@ -50,7 +50,7 @@ export default function WorkspaceRedesignPage() {
               )}
             </div>
 
-            <div className="flex items-center gap-1 flex-shrink-0">
+            <div className="flex max-w-full flex-wrap items-center gap-1">
               {LAYOUTS.map((l) => (
                 <button
                   key={l.key}

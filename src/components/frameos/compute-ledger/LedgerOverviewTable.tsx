@@ -160,7 +160,7 @@ export function LedgerOverviewTable({ refreshToken, onStatus }: LedgerPanelProps
           ))}
         </div>
         {range === 'custom' ? (
-          <span className="flex items-center gap-2">
+          <span className="flex max-w-full flex-wrap items-center gap-2">
             <input type="date" className="fos-input" style={{ width: 150 }} value={customFrom} max={customTo || undefined} onChange={(event) => setCustomFrom(event.target.value)} />
             <span className="text-white/40">—</span>
             <input type="date" className="fos-input" style={{ width: 150 }} value={customTo} min={customFrom || undefined} onChange={(event) => setCustomTo(event.target.value)} />
@@ -178,7 +178,7 @@ export function LedgerOverviewTable({ refreshToken, onStatus }: LedgerPanelProps
         <label className="flex items-center gap-1.5 text-[12px] text-white/60">
           <input type="checkbox" checked={includeArchived} onChange={(event) => setIncludeArchived(event.target.checked)} />显示已归档
         </label>
-        <span className="ml-auto flex items-center gap-2">
+        <span className="ml-auto flex max-w-full flex-wrap items-center gap-2">
           <button type="button" className="fos-btn" onClick={() => void load(true)}><AppIcon name="refresh" className="h-4 w-4" />刷新</button>
           <button type="button" className="fos-btn" disabled={exporting || !data} onClick={() => void exportCsv()}><AppIcon name="download" className="h-4 w-4" />{exporting ? '导出中…' : '导出 CSV'}</button>
           <button type="button" className="fos-btn fos-btn-primary" onClick={() => setDrawer({ mode: 'create', row: null })}><AppIcon name="plus" className="h-4 w-4" />新建项目</button>

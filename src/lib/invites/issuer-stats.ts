@@ -1,3 +1,5 @@
+import { accountIdentity } from '@/lib/account/identity'
+import { normalizePointMode } from '@/lib/billing/point-mode'
 import { prisma } from '@/lib/prisma'
 import { ApiError } from '@/lib/api-errors'
 import { forbidden, type AuthSession } from '@/lib/api-auth'
@@ -1517,6 +1519,9 @@ export interface AdminUserConsumptionRow {
   name: string
   phoneMasked: string | null
   role: string
+  identity: string
+  pointMode: 'allocated' | 'unlimited' | null
+  dailyPointLimit: number | null
   roleLabel: string | null
   accountLayer: string
   workspaceOwnerId: string | null
@@ -1891,6 +1896,10 @@ export async function listAdminUserConsumptionLedger(params?: {
         name: true,
         role: true,
         roleLabel: true,
+        permissions: true,
+        projectLeader: true,
+        pointMode: true,
+        dailyPointLimit: true,
         accountLayer: true,
         workspaceOwnerId: true,
         phoneHash: true,
@@ -2150,7 +2159,10 @@ export async function listAdminUserConsumptionLedger(params?: {
       name: user.name,
       phoneMasked: resolveAdminPhone(user),
       role: user.role,
-      roleLabel: (user as { roleLabel?: string | null }).roleLabel ?? null,
+      identity: accountIdentity(user),
+      pointMode: cls.isTeamAccount && !cls.isTeamOwner ? normalizePointMode(user.pointMode) : null,
+      dailyPointLimit: cls.isTeamAccount && !cls.isTeamOwner ? user.dailyPointLimit ?? null : null,
+      roleLabel: user.roleLabel ?? null,
       accountLayer: user.accountLayer,
       workspaceOwnerId: cls.workspaceOwnerId,
       isTeamAccount: cls.isTeamAccount,

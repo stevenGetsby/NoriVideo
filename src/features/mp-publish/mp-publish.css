@@ -79,4 +79,17 @@
 .nori-mp-radio label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .nori-mp-radio input { accent-color: var(--ix-cta); }
 .nori-mp-publish input[type="datetime-local"] { color-scheme: var(--nori-color-scheme); }
+@media (max-width: 700px) {
+  .nori-mp-publish { padding: 16px 12px calc(28px + env(safe-area-inset-bottom)); gap: 14px; }
+  .nori-mp-publish :is(.nori-mp-head, .nori-mp-head-side, .nori-mp-card-head, .nori-mp-card-head-side, .nori-mp-card-foot) {
+    flex-wrap: wrap;
+    gap: 8px;
+    overflow-wrap: anywhere;
+  }
+  .nori-mp-publish .nori-mp-card { min-width: 0; padding: 14px 12px; }
+  .nori-mp-publish :is(.nori-mp-chip, .nori-mp-cover-chip, .fos-btn) { min-height: 40px; }
+  .nori-mp-publish :is(input, textarea, select) { min-width: 0; max-width: 100%; }
+  .nori-mp-publish .nori-mp-table { display: block; max-width: 100%; overflow-x: auto; }
+  .nori-mp-publish .nori-mp-table :is(th, td) { white-space: nowrap; }
+}
 .nori-mp-publish .nori-ix-banner { border: 1px solid rgb(var(--nori-s-f43f5e) / 0.28); border-radius: 10px; }

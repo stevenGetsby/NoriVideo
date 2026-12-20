@@ -189,7 +189,7 @@ function CandidatePicker({
               <span className="works-member-avatar"><AppIcon name="user" className="h-4 w-4" /></span>
               <span className="min-w-0 flex-1 text-left">
                 <strong>{candidate.name}</strong>
-                <small>{candidate.roleLabel || roleLabel(candidate.role)}{candidate.status === 'disabled' ? ' · 已停用' : ''}</small>
+                <small>{candidate.identity || '团队成员'}{candidate.status === 'disabled' ? ' · 已停用' : ''}</small>
               </span>
               <span className="works-candidate-check">{selected ? <AppIcon name="check" className="h-3.5 w-3.5" /> : <AppIcon name="plus" className="h-3.5 w-3.5" />}</span>
             </button>
@@ -691,8 +691,8 @@ export function MemberManagerDialog({
             return (
               <div className={`works-member-row${pendingRemoval ? ' is-pending-removal' : ''}`} key={member.userId}>
                 <span className="works-member-avatar"><AppIcon name="user" className="h-4 w-4" /></span>
-                <span className="min-w-0 flex-1"><strong>{member.name}</strong><small>{member.roleLabel || roleLabel(member.accountRole)}{member.status === 'disabled' ? ' · 已停用' : ''}</small></span>
-                <span className="works-role-badge">{roleLabel(member.role)}</span>
+                <span className="min-w-0 flex-1"><strong>{member.name}</strong><small>{member.identity || roleLabel(member.role)}{member.status === 'disabled' ? ' · 已停用' : ''}</small></span>
+                {member.role && !['leader', 'manager', 'member'].includes(member.role) && <span className="works-role-badge">{roleLabel(member.role)}</span>}
                 {pendingRemoval ? <span className="works-pending-badge">待移除</span> : null}
                 {!readOnly && !protectedMember && member.canRemove !== false ? (
                   <button

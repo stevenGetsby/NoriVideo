@@ -197,7 +197,7 @@ export function FosStaffActivityClient() {
   return (
     <FosShell activeKey="accounts">
       <div className="fos-scroll">
-        <section className="mx-auto w-full max-w-[1180px] px-8 py-7" data-testid="staff-activity">
+        <section className="mx-auto w-full max-w-[1180px] px-3 py-5 sm:px-8 sm:py-7" data-testid="staff-activity">
           <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
             <div>
               <h1 className="text-[24px] font-bold text-[var(--fos-text-1)]">团队管理</h1>
@@ -383,7 +383,7 @@ function ActivityDrawer({ row, range, onClose }: { row: ActivityRow; range: Acti
           </header>
 
           <div className="fos-activity-drawer-body">
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 min-[420px]:grid-cols-3 gap-2">
               {([
                 ['生成', `${current.generated.total}`, `${current.generated.image} / ${current.generated.video} / ${current.generated.audio}`],
                 ['上传', `${current.uploaded.total}`, `${current.uploaded.image} / ${current.uploaded.video} / ${current.uploaded.audio}`],

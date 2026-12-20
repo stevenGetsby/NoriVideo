@@ -66,6 +66,7 @@ export interface BusinessModelDraft {
 export type AdminServicesSection = 'providers' | 'models' | 'customers' | 'usage' | 'all'
 
 export interface ModelViewUser {
+  identity?: string
   id: string
   name: string
   role: string

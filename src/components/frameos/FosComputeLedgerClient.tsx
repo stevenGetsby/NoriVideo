@@ -69,7 +69,7 @@ export function FosComputeLedgerClient() {
   return (
     <FosShell activeKey="accounts">
       <div className="fos-scroll">
-        <section className="mx-auto w-full max-w-[1280px] px-8 py-7" data-testid="compute-ledger">
+        <section className="mx-auto w-full max-w-[1280px] px-3 py-5 sm:px-8 sm:py-7" data-testid="compute-ledger">
           <div className="mb-6">
             <h1 className="text-[24px] font-bold text-white">团队管理</h1>
             <p className="mt-1 text-[12px] text-white/40">算力账本：平台自动记录的花费 + 手填的外部花费，按上海时间自然日计算，仅管理员可见。</p>
