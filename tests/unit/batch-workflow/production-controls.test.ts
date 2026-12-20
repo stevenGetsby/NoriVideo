@@ -99,6 +99,9 @@ it.each(['script_rewrite', 'storyboard', 'asset_extraction'] as const)(
     })
     expect(!!plan.stagedReview).toBe(value.stagedReview)
     expect(!!plan.planBoard).toBe(value.planBoard)
+    expect(!!plan.parallelScenes).toBe(stage === 'storyboard')
+    expect(executionChoices(skill, item, {parallelScenes:false}).parallelScenes).toBeFalsy()
+    expect(executionChoices(skill, item, {planBoard:false}).parallelScenes).toBeFalsy()
     expect(executionChoices(skill, item, { smart: false, stagedReview: false, planBoard: false })).toMatchObject({
       smart: false,
       stagedReview: false,

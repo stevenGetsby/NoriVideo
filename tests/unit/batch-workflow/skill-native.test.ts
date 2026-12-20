@@ -96,6 +96,19 @@ it('indexes optional links and records files only after the next model response'
   assertStrictWorkflowArtifact('storyboard', result.json, ['a', 'b'])
   expect(() => assertStrictWorkflowArtifact('storyboard', result.json, ['a'])).toThrow(/非法资产/)
 })
+it('does not send a parallel scene request stopped during its progress callback', async () => {
+  const { s } = open()
+  Object.assign(s.audit, {planBoard:true, parallelScenes:true})
+  s.onRequest = async () => { s.stopped = true }
+  let invoked = false
+  await expect(runPackageRequest(s, 'batch-workflow.storyboard.chunk_2', 'test', async () => {
+    invoked = true
+    return {text:'{}',modelKey:'test'}
+  })).rejects.toThrow(/停止/)
+  expect(invoked).toBe(false)
+  expect(s.audit.requests).toBe(0)
+})
+
 it('does not count tools stranded by the limit', async () => {
   const { s } = open(1)
   await expect(runPackageRequest(s, action, 'batch', async () => ({ text: read, modelKey: 'm' }))).rejects.toThrow(

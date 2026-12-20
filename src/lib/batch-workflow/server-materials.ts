@@ -50,6 +50,6 @@ export function serverMaterials(
     ...(options.assembleOnly !== undefined ? { assembleOnly: options.assembleOnly } : {}),
     ...(options.replyTo !== undefined ? { replyTo: options.replyTo } : {}),
     ...(!continuing && options.stagedReview === true ? { stagedReview: true } : {}),
-    ...(!continuing && options.planBoard === true ? { planBoard: true } : {}),
+    ...(!continuing && options.planBoard === true ? { planBoard: true, ...(options.parallelScenes === true ? { parallelScenes: true } : {}) } : {}),
   }
 }

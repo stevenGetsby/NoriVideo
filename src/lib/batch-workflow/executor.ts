@@ -3826,6 +3826,21 @@ function normalizeSceneLocationKey(unit: Stage4UpstreamUnit): string {
   return raw.replace(/[·•\-—\s（）()]/g, '').toLowerCase()
 }
 
+// Only a clear change of location can replace an actual closing shot with the plan.
+export function separateBoardScenes(left: Stage4UpstreamUnit, right: Stage4UpstreamUnit): boolean {
+  const location = (unit: Stage4UpstreamUnit) => {
+    const rec = asRecord(unit.payload)
+    if (Array.isArray(rec.cuts) && rec.cuts.length) return ''
+    if (Array.isArray(rec.dialogueLines) && rec.dialogueLines.some(line => line?.span && line.span !== 'single')) return ''
+    const name = cleanText(rec.location || rec.sceneHeading).split(/[｜|]/)[0]
+      .replace(/^(?:场景|场次|scene|第)\s*[一二三四五六七八九十百\d]+场?\s*[:：.、-]?/i, '')
+      .replace(/\s+/g, '').toLowerCase()
+    return /^(?:同上|接上|延续|续上|未知|未明确|未指定|镜头|节拍|分镜|shot|beat|\d)|^[-—]+$/i.test(name) ? '' : name
+  }
+  const a = location(left), b = location(right)
+  return Boolean(a && b && !a.includes(b) && !b.includes(a))
+}
+
 function summarizeChunkLocations(units: readonly Stage4UpstreamUnit[]): string {
   const seen = new Set<string>()
   const names: string[] = []
@@ -4511,9 +4526,17 @@ async function executeStage4LongFormParallelCore(params: {
         params.videoModelKey, params.videoCaps, params.visualStyle, params.aspectRatio, params.s3, chunks,
       ]), chunks.length, params.item.stageOutputs.legacyBoardCheckpoint)
     : undefined
+  const parallelScenes = planning && progress?.parallelScenes && params.stageParams.boardMode !== 'strict'
+  const groups: Stage4StoryboardChunk[][] = []
+  for (const chunk of chunks) {
+    const group = groups.at(-1)
+    if (!planning || !group || (parallelScenes && separateBoardScenes(group.at(-1)!.units.at(-1)!, chunk.units[0]))) {
+      groups.push([chunk])
+    } else group.push(chunk)
+  }
   const resumingSegments = !!progress?.segmentPlanKey && !!boardSession?.replay
   if (progress) {
-    const planKey = packageContextKey([progress.contextKey,boardSession?.prompt,modelKey,temperature,params.maxShotDuration,params.videoModelKey,params.aspectRatio,params.visualStyle,params.assetSummaryForPrompt,chunks])
+    const planKey = packageContextKey([progress.contextKey,boardSession?.prompt,modelKey,temperature,params.maxShotDuration,params.videoModelKey,params.aspectRatio,params.visualStyle,params.assetSummaryForPrompt,chunks,...(parallelScenes ? [groups.map(group=>group[0].chunkIndex)] : [])])
     if (resumingSegments && progress.segmentPlanKey!==planKey) throw new PackageResumeError('分镜模型、素材或分段已变化，无法续跑。')
     if (resumingSegments && (progress.segments?.length===chunks.length || progress.requests===progress.limit) && params.executionMeta && !params.executionMeta.usage?.calls) {
       params.executionMeta.chargedCostCny ??= 0
@@ -4524,13 +4547,14 @@ async function executeStage4LongFormParallelCore(params: {
     progress.segments ??= []
   }
   const handoff = (shot?:Record<string,unknown>) => !shot ? '' : `\n上一段真实末镜（只作承接依据，不得重复动作或台词，若跳时跳景须明确过渡）：${JSON.stringify({scene:shot.sceneIndex,prompt:shot.videoPrompt,camera:shot.cameraMovement})}`
-  let previousShot: Record<string,unknown> | undefined
+  let stopped = false
   const runChunk = async (
     chunk: Stage4StoryboardChunk,
     prevUnit: Stage4UpstreamUnit | undefined,
     nextUnit: Stage4UpstreamUnit | undefined,
     totalChunkLabel: string,
     depth: number,
+    previousShot?: Record<string, unknown>,
   ): Promise<Array<Record<string, unknown>>> => {
     const expectedUnitIndices = chunk.units.map((u) => u.unitIndex)
     const { systemPrompt: chunkSystemPrompt, userPrompt: segmentPrompt } = buildStage4ParallelChunkPrompts({
@@ -4550,7 +4574,8 @@ async function executeStage4LongFormParallelCore(params: {
       nextUnitSummary: summarizeNeighborUnit(nextUnit) || undefined,
     })
 
-    const baseUserPrompt = segmentPrompt + handoff(previousShot)
+    const baseUserPrompt = segmentPrompt + handoff(previousShot) + (parallelScenes && !previousShot && prevUnit
+      ? '\n此处转场。按全剧规划中前段的收尾和本段的开场衔接人物、道具与时间，勿重复上段剧情。' : '')
     const chunkMaxTokens = chunk.units.some(u=>'cuts' in u.payload && u.payload.cuts?.length) ? 20000 : Math.min(20000, Math.max(8000, 2500 + chunk.recommendedMaxShots * 900))
     const key = packageContextKey([progress?.contextKey,boardSession?.prompt,modelKey,temperature,chunkSystemPrompt,baseUserPrompt,chunkMaxTokens])
     const remember = (shots: Record<string, unknown>[]) => {
@@ -4586,6 +4611,7 @@ async function executeStage4LongFormParallelCore(params: {
     let lastError: unknown = null
 
     for (let attempt = 0; attempt <= 1; attempt += 1) {
+      if (stopped) throw new Error('其他分段已停止，未继续生成。')
       try {
         const res = await callWorkflowLlmJson({
           workspaceOwnerId: params.workspaceOwnerId,
@@ -4656,9 +4682,8 @@ async function executeStage4LongFormParallelCore(params: {
           const rightFirst = rightChunk.units[0]
           let joined:Record<string,unknown>[]
           if (planning) {
-            const left = await runChunk(leftChunk,prevUnit,rightFirst,`${totalChunkLabel}-前半段`,1)
-            previousShot = left.at(-1)
-            joined = [...left,...await runChunk(rightChunk,leftLast,nextUnit,`${totalChunkLabel}-后半段`,1)]
+            const left = await runChunk(leftChunk,prevUnit,rightFirst,`${totalChunkLabel}-前半段`,1,previousShot)
+            joined = [...left,...await runChunk(rightChunk,leftLast,nextUnit,`${totalChunkLabel}-后半段`,1,left.at(-1))]
           } else {
             const halves = await runAllSettledOrThrow([
               runChunk(leftChunk, prevUnit, rightFirst, `${totalChunkLabel}-前半段`, 1),
@@ -4697,35 +4722,36 @@ async function executeStage4LongFormParallelCore(params: {
     })
   }
 
-  const chunkShotLists = await mapWithConcurrency(chunks, async (chunk) => {
-    const prevChunk = chunks[chunk.chunkIndex - 1]
-    const nextChunk = chunks[chunk.chunkIndex + 1]
-    const prevUnit = prevChunk?.units[prevChunk.units.length - 1]
-    const nextUnit = nextChunk?.units[0]
-    const shots = await runChunk(
-      chunk,
-      prevUnit,
-      nextUnit,
-      `第 ${chunk.chunkIndex + 1}/${chunks.length} 段`,
-      0,
-    ).catch(error => {
+  const groupedShots = await mapWithConcurrency(groups, async group => {
+    const result: Record<string, unknown>[][] = []
+    try {
+      for (const chunk of group) {
+        if (stopped) break
+        const index = chunk.chunkIndex
+        const shots = await runChunk(chunk, chunks[index - 1]?.units.at(-1), chunks[index + 1]?.units[0],
+          `第 ${index + 1}/${chunks.length} 段`, 0, result.at(-1)?.at(-1))
+        result.push(shots)
+        await boardSession?.onChunk?.(index + 1, chunks.length)
+      }
+      return result
+    } catch (error) {
+      stopped = true
+      if (parallelScenes && boardSession) boardSession.stopped = true
       if (boardRequest) boardRequest.stopped = true
       throw error
-    })
-    if (planning) previousShot = shots.at(-1)
-    await currentPackageSession(params.skill)?.onChunk?.(chunk.chunkIndex + 1, chunks.length)
-    return shots
-  }, planning ? 1 : STAGE4_PARALLEL_CHUNK_CONCURRENCY).catch(error => {
+    }
+  }, planning ? 3 : STAGE4_PARALLEL_CHUNK_CONCURRENCY).catch(error => {
     // Wait for all in-flight workers before taking the failure snapshot.
     if (recovery && params.executionMeta) params.executionMeta.legacyBoardCheckpoint = recovery.partial()
     throw error
   })
 
+  const chunkShotLists = groupedShots.flat()
   const audit = currentPackageSession(params.skill)?.audit
   if (audit) {
     let count=0
     audit.boundaries=chunkShotLists.slice(0,-1).map(list=>count+=list.length)
-    audit.events.push(`分段交接 · ${planning?'逐段传入实际末镜':'并行生成'} · ${audit.boundaries.map(n=>`${n}→${n+1}`).join('、')}`)
+    audit.events.push(`分段交接 · ${planning ? (groups.length > 1 ? `按场景并行 ${groups.length} 组，组内逐段交接` : '逐段传入实际末镜') : '并行生成'} · ${audit.boundaries.map(n=>`${n}→${n+1}`).join('、')}`)
   }
 
   if (audit && chunkShotLists.flat().length > WORKFLOW_MAX_SHOTS) throw Error('合并分镜超过镜头上限，已保留各段，未截断交付。')

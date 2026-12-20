@@ -210,7 +210,16 @@ describe('workflow execution queue and recovery', () => {
     else expect(calls).toEqual([1])
   })
 
-  it('checkpoints out-of-order S4 batches and resumes only the missing first batch',async()=>{
+  it('keeps ambiguous, same-location and continuous speech boundaries serial', async()=>{
+    const { separateBoardScenes } = await import('@/lib/batch-workflow/executor')
+    const beat = (sceneHeading:string, extra={}) => ({payload:{sceneHeading,...extra}} as any)
+    const left = beat('场景1：客厅｜甲')
+    expect(separateBoardScenes(left,beat('场景2：车站｜乙'))).toBe(true)
+    for (const next of [beat('场景2：客厅｜乙'),beat(''),beat('接上场'),beat('车站',{cuts:[{}]}),
+      beat('车站',{dialogueLines:[{span:'continues_from_prev'}]})]) expect(separateBoardScenes(left,next)).toBe(false)
+  })
+
+  it.each([false,true])('checkpoints out-of-order S4 batches and resumes only the missing first batch (planned: %s)',async planned=>{
     vi.stubEnv('WORKFLOW_PACKAGE_AGENT_ACTOR','ws-1');vi.stubEnv('WORKFLOW_PACKAGE_AGENT_IDS','skill-1')
     try {
       const instructions='Scene directions'
@@ -220,7 +229,13 @@ describe('workflow execution queue and recovery', () => {
       const args={workspaceOwnerId:'ws-1',actorId:'ws-1',batchRunId:'run-1',itemId:'item-0',stage:'storyboard' as const,skillIdOverride:'skill-1'}
       const paid:number[]=[]
       let resume=false
+      let plans=0
       llmMock.runModelGatewayTextCompletion.mockImplementation(async ({messages})=>{
+        if (messages.at(-1).content.startsWith('{"ranges"')) {
+          plans++
+          const {ranges}=JSON.parse(messages.at(-1).content)
+          return {content:JSON.stringify({plan:ranges.map(({start,end}:any)=>({start,end,opening:'门前',closing:'门后',design:'推近',quote:'人物走向小桌'}))})}
+        }
         const units=JSON.parse(messages.at(-1).content.split('\n').find((l:string)=>l.startsWith('[{"sceneIndex"')))
         const start=units[0].sceneIndex
         paid.push(start)
@@ -228,7 +243,7 @@ describe('workflow execution queue and recovery', () => {
         return {content:JSON.stringify({shots:units.map(({sceneIndex:n}:any)=>({shotId:`s${n}`,shotIndex:n,sceneIndex:n,durationSec:12,videoPrompt:`人物走向小桌，镜尾实拍交接点${n}。`,referencedAssetIds:[]}))})}
       })
       async function run(limit=30){
-        await runBatchItemStage({...args,stageParamsOverride:{packageAgentV2:{id:'skill-1',version:1,limit,paths:[],instruction:'',...(resume?{resume:true}:{}),...(limit!==30?{assembleOnly:true}:{})}} as any})
+        await runBatchItemStage({...args,stageParamsOverride:{packageAgentV2:{id:'skill-1',version:1,limit,paths:[],instruction:'',...(resume?{resume:true}:planned?{planBoard:true,parallelScenes:true}:{}),...(limit!==30?{assembleOnly:true}:{})}} as any})
         const {id,payload}=db.tasks.at(-1)
         return runBatchItemStage({...args,taskId:id,executionKey:payload.executionKey,stageParamsOverride:payload.stageParamsOverride})
       }
@@ -253,6 +268,7 @@ describe('workflow execution queue and recovery', () => {
       expect(assembled.item.stageOutputs.storyboard?.shots.map(s=>s.videoPrompt)).toEqual(ok.item.stageOutputs.storyboard?.shots.map(s=>s.videoPrompt))
       expect(paid).toEqual([])
       expect(assembled.item.stageStates.storyboard.costCny).toBe(0)
+      expect(plans).toBe(planned ? 1 : 0)
       db.items[0].stageOutputs.packageFailures={storyboard:complete}
       db.items[0].stageOutputs.script_rewrite.scenes[0].visualAction='Different action'
       await expect(run(complete.requests)).rejects.toThrow(/变化|INVALID_PARAMS/)
@@ -292,33 +308,47 @@ describe('workflow execution queue and recovery', () => {
     expect(isTimedOutStageExecution(current,'storyboard',now+8*60000)).toBe(true)
   })
 
-  it('shares the plan and actual prior closing shot across billed S4 batches', async()=>{
+  it.each(['serial','parallel','mixed'])('preserves S4 plan order and bounded concurrency (%s)', async mode=>{
+    const parallelScenes = mode !== 'serial'
     vi.stubEnv('WORKFLOW_PACKAGE_AGENT_ACTOR','ws-1');vi.stubEnv('WORKFLOW_PACKAGE_AGENT_IDS','skill-1')
     try {
       const instructions='Scene directions'
       serviceMock.resolveWorkflowSkill.mockResolvedValue({...skill('storyboard'),version:1,persistedPackage:true,packageOrigin:'stored',skillPackage:{files:{'SKILL.md':instructions},instructions,frontmatter:{}}})
-      const scenes=Array.from({length:20},(_,i)=>({...scene('人物走向小桌'),sceneIndex:i+1,location:`room ${Math.floor(i/4)}`,durationSec:12,onscreenText:'POST_ONLY'}))
+      const scenes=Array.from({length:20},(_,i)=>({...scene('人物走向小桌'),sceneIndex:i+1,location:`room ${Math.floor(i/4)}`,durationSec:12,onscreenText:'POST_ONLY',...(mode==='mixed' && i<8 ? {dialogueLines:[{speaker:'甲',text:'继续',span:'cross_beat'}]} : {})}))
       db.items=[itemRow(0,{currentStage:'storyboard',stageStates:{storyboard:{status:'pending'},script_rewrite:{status:'approved'},asset_extraction:{status:'approved'}},stageOutputs:{script_rewrite:{title:'测试',scenes,fullScriptText:'POST_ONLY',estimatedDurationSec:240},asset_extraction:{items:[]}}})]
-      let ranges:any[]=[];let pos=0
+      let ranges:any[]=[]
+      const prompts=new Map<number,string>()
       const sent:string[]=[]
+      let running=0, peak=0
       llmMock.runModelGatewayTextCompletion.mockImplementation(async ({messages})=>{
         sent.push(JSON.stringify(messages))
         if (sent.length===1) {
           ranges=JSON.parse(messages.at(-1).content).ranges
           return {content:JSON.stringify({plan:ranges.map(({start,end})=>({start,end,opening:'持笔面向窗户',closing:'背对柜台站好',design:'推近人物侧脸',quote:'人物走向小桌'}))})}
         }
-        const range=ranges[pos++]
+        const start=JSON.parse(messages.at(-1).content.split('\n').find((line:string)=>line.startsWith('[{"sceneIndex"')))[0].sceneIndex
+        const range=ranges.find(r=>r.start===start)
+        prompts.set(start,JSON.stringify(messages))
+        peak=Math.max(peak,++running)
+        await new Promise(resolve=>setTimeout(resolve,range.start===1?25:1))
+        running--
         return {content:JSON.stringify({shots:range.units.map(({sceneIndex:n}:any)=>({shotId:`s${n}`,shotIndex:n,sceneIndex:n,durationSec:12,videoPrompt:`人物走向小桌，镜尾实拍交接点${n}。`,referencedAssetIds:[]}))})}
       })
       const args={workspaceOwnerId:'ws-1',actorId:'ws-1',batchRunId:'run-1',itemId:'item-0',stage:'storyboard' as const,skillIdOverride:'skill-1'}
-      await runBatchItemStage({...args,stageParamsOverride:{packageAgentV2:{id:'skill-1',version:1,limit:16,paths:[],instruction:'',planBoard:true}} as any})
+      await runBatchItemStage({...args,stageParamsOverride:{packageAgentV2:{id:'skill-1',version:1,limit:16,paths:[],instruction:'',planBoard:true,...(parallelScenes?{parallelScenes:true}:{})}} as any})
       const {id,payload}=db.tasks[0]
       const done=await runBatchItemStage({...args,taskId:id,executionKey:payload.executionKey,stageParamsOverride:payload.stageParamsOverride})
       expect(done.item.errorMessage).toBeFalsy(); expect(done.outcome).toBe('waiting_review')
       expect(ranges.length).toBeGreaterThan(1);expect(sent.length).toBe(1+ranges.length)
       expect(sent.join()).not.toContain('POST_ONLY')
+      const independent = ranges.filter((r,i)=>!i || (parallelScenes && (mode!=='mixed' || r.start>9)))
+      expect(peak).toBe(Math.min(3,independent.length))
+      expect(done.item.stageOutputs.storyboard?.shots.map(s=>s.sceneIndex)).toEqual(scenes.map(s=>s.sceneIndex))
       for (let i=1;i<ranges.length;i++) {
-        expect(sent[i+1]).toContain('推近人物侧脸');expect(sent[i+1]).toContain(`实拍交接点${ranges[i-1].end}。`)
+        const prompt=prompts.get(ranges[i].start)
+        expect(prompt).toContain('推近人物侧脸')
+        if (independent.includes(ranges[i])) expect(prompt).not.toContain('上一段真实末镜')
+        else expect(prompt).toContain(`实拍交接点${ranges[i-1].end}。`)
       }
       expect(done.item.stageOutputs.packageReports?.storyboard?.boundaries).toEqual(ranges.slice(0,-1).map(r=>r.end))
     } finally {vi.unstubAllEnvs()}
