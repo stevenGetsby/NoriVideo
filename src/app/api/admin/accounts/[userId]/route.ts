@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs'
 import { NextRequest, NextResponse } from 'next/server'
 import { apiHandler, ApiError } from '@/lib/api-errors'
 import { forbidden, isErrorResponse, requireAdminAuth } from '@/lib/api-auth'
-import { memberControls, parseControls, setControls } from '@/lib/account/member-controls'
+import { memberControls, memberUntil, parseControls, setControls } from '@/lib/account/member-controls'
 import { prisma } from '@/lib/prisma'
 import { logInfo } from '@/lib/logging/core'
 import { cnyToPoints } from '@/lib/billing/credit-policy'
@@ -118,6 +118,17 @@ export const PATCH = apiHandler(async (
   if (body.memberControls !== undefined && (isManagementAccount || !controls)) {
     throw new ApiError('INVALID_PARAMS', { message: '子账号权限组合无效。' })
   }
+  const until = memberUntil(current.permissions)
+  const days = body.extendMemberDays
+  if (days !== undefined && (!controls || until === null || typeof days !== 'number' || !Number.isSafeInteger(days) || days < 0 || days > 3650)) {
+    throw new ApiError('INVALID_PARAMS', { message: '续期天数应为 1–3650，0 表示长期有效。' })
+  }
+  const nextUntil = days === undefined ? until : days === 0 ? null : Math.max(until ?? 0, Date.now()) + days * 86400000
+  if (controls && !controls.viewer && nextUntil !== null && nextUntil <= Date.now()) {
+    throw new ApiError('INVALID_PARAMS', { message: '成员权限已到期，请填写续期天数后再启用创作权限。' })
+  }
+  const permissions = controls ? setControls(current.permissions, controls).filter(p => !p.startsWith('memberUntil:')) : []
+  if (nextUntil !== null) permissions.push(`memberUntil:${nextUntil}`)
   if (leader && (controls ?? memberControls(current.permissions)).viewer) {
     throw new ApiError('INVALID_PARAMS', { message: '只读成员不能同时担任项目组长。' })
   }
@@ -168,7 +179,7 @@ export const PATCH = apiHandler(async (
         where: { id: current.id, ...(controls ? { updatedAt: current.updatedAt } : {}) },
         data: {
           ...(username !== undefined ? { name: username } : {}),
-          ...(controls ? { permissions: setControls(current.permissions, controls) } : {}),
+          ...(controls ? { permissions } : {}),
           ...(projectLeader !== undefined ? { projectLeader } : {}),
           ...(status !== undefined ? { status } : {}),
           ...(dailyPointLimitProvided ? { dailyPointLimit } : {}),
@@ -176,12 +187,12 @@ export const PATCH = apiHandler(async (
           ...(passwordHash ? { password: passwordHash, passwordChangeRequired: true, sessionVersion: { increment: 1 } } : {}),
         },
       })
-      if (projectLeader !== undefined && projectLeader !== current.projectLeader
+      if (until !== nextUntil || projectLeader !== undefined && projectLeader !== current.projectLeader
         || (controls && JSON.stringify(controls) !== JSON.stringify(memberControls(current.permissions)))) {
         await tx.opsAuditLog.create({ data: {
           operatorUserId: operatorId, scope: 'team', action: 'member.access', targetType: 'user', targetId: current.id,
-          beforeJson: { ...memberControls(current.permissions), leader: current.projectLeader },
-          afterJson: { ...(controls ?? memberControls(current.permissions)), leader },
+          beforeJson: { ...memberControls(current.permissions), leader: current.projectLeader, until },
+          afterJson: { ...(controls ?? memberControls(current.permissions)), leader, until: nextUntil },
         } })
       }
       return await tx.user.findUniqueOrThrow({

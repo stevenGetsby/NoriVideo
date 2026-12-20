@@ -9,6 +9,7 @@ import {
   isWorkspaceOwnerRole,
   normalizeAccountRole,
 } from '@/lib/account/permissions'
+import { memberControls, memberUntil } from '@/lib/account/member-controls'
 import { deriveAccountHierarchy, normalizeOpsScopes } from '@/lib/account/hierarchy'
 
 export const managedAccountSelect = {
@@ -61,7 +62,8 @@ export function serializeManagedAccount(account: ManagedAccountRecord) {
       billingOrigin: hierarchy.billingOrigin,
       opsScopes,
     }),
-    projectLeader: !isOwner && account.projectLeader,
+    memberUntil: memberUntil(account.permissions),
+    projectLeader: !isOwner && account.projectLeader && !memberControls(account.permissions).viewer,
     isPlatformAdmin: role === 'super_admin',
     isManager: isManagementRole(role),
     parentAccountId: account.parentAccountId,

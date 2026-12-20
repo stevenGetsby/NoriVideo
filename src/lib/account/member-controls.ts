@@ -5,9 +5,20 @@ export type MemberFlag = typeof MEMBER_FLAGS[number]
 export type MemberControls = { viewer: boolean; trashOwn: boolean; trashShared: boolean; trashBulk: boolean }
 export const defaultControls: MemberControls = { viewer: false, trashOwn: true, trashShared: false, trashBulk: false }
 
+export function memberUntil(permissions: unknown): number | null {
+  const flag = Array.isArray(permissions) && permissions.find(p => typeof p === 'string' && p.startsWith('memberUntil:'))
+  if (!flag) return null
+  const ms = Number(flag.slice('memberUntil:'.length))
+  return Number.isFinite(new Date(ms).getTime()) ? ms : 0
+}
+
+export function memberTermExpired(permissions: unknown, now = Date.now()) {
+  return (memberUntil(permissions) ?? Infinity) <= now
+}
+
 export function memberControls(permissions: unknown): MemberControls {
   const flags = Array.isArray(permissions) ? permissions : []
-  const viewer = flags.includes('memberViewer')
+  const viewer = flags.includes('memberViewer') || memberTermExpired(flags)
   const trashOwn = !viewer && !flags.includes('noMaterialTrash')
   return { viewer, trashOwn, trashShared: trashOwn && flags.includes('sharedMaterialTrash'), trashBulk: trashOwn && flags.includes('bulkMaterialTrash') }
 }

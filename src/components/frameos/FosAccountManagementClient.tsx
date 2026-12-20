@@ -58,6 +58,7 @@ interface ManagedAccount {
   usageToday?: DailyUsagePayload | null
   createdAt: string
   updatedAt: string
+  memberUntil?: number | null
   lastLoginAt: string | null
   usage: ModelUsageSummary
   managerPaid90dPoints?: number
@@ -80,6 +81,8 @@ interface AccountDraft {
   pointCredits: string
   dailyPointLimit: string
   memberControls?: MemberControls
+  memberUntil?: number | null
+  extendDays?: string
   pointMode: PointMode
 }
 
@@ -209,6 +212,7 @@ export function FosAccountManagementClient() {
       password: '',
       projectLeader: account.projectLeader,
       memberControls: memberControls(account.permissions),
+      memberUntil: account.memberUntil,
       status: account.status,
       coinCredits: String(account.credits.coins),
       pointCredits: String(account.credits.points),
@@ -235,6 +239,7 @@ export function FosAccountManagementClient() {
             projectLeader: draft.projectLeader,
             memberControls: draft.memberControls,
             expectedUpdatedAt: target?.updatedAt,
+            extendMemberDays: !isCreate && draft.extendDays ? Number(draft.extendDays) : undefined,
             dailyPointLimit: draft.dailyPointLimit === 'unlimited' ? 'unlimited' : Number(draft.dailyPointLimit),
             pointMode: draft.pointMode,
             ...(!isCreate ? { status: draft.status } : {}),

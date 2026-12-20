@@ -433,7 +433,7 @@ export const authOptions: any = {
       token.accountStatus = versionMatches
         ? (account.status === 'disabled' || managerDisabled ? 'disabled' : 'active')
         : 'revoked'
-      token.projectLeader = !isOwnerRole && account.projectLeader
+      token.projectLeader = !isOwnerRole && account.projectLeader && !effectiveAccountPermissions(account.role, account.permissions).includes('memberViewer')
       token.permissions = effectiveAccountPermissions(account.role, account.permissions, {
         accountLayer: derivedHierarchy.accountLayer,
         billingOrigin: derivedHierarchy.billingOrigin,
