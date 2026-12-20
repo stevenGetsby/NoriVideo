@@ -126,6 +126,8 @@ export interface ServiceConfigLlm {
   modelRouting?: Record<string, string>
   modelEnabled?: Record<string, boolean>
   internalModelViewUserIds?: string[]
+  /** Omitted only on legacy configurations, where every listed owner shared access. */
+  internalModelTeamOwnerIds?: string[]
   customerVisibleModels?: Record<string, boolean>
   customerModelOverrides?: Record<string, Record<string, boolean>>
   customerModelRoutingOverrides?: Record<string, Record<string, string>>

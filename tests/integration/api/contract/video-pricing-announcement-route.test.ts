@@ -3,6 +3,7 @@ import { buildMockRequest } from '../../../helpers/request'
 import type { PlatformServiceConfigResponse } from '@/lib/platform-services/config'
 import type { PlatformModelRouteEntry } from '@/lib/service-config'
 
+vi.mock('@/lib/prisma', () => ({ prisma: { user: { findMany: async () => [{ id: state.sessionUser.id, billingOrigin: 'self_serve', accountLayer: state.sessionUser.role === 'personal' ? 'personal_user' : 'team_member' }] } } }))
 const state = vi.hoisted(() => ({
   authenticated: false,
   sessionUser: {

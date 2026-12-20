@@ -80,12 +80,16 @@ describe('v3.1 Account Hierarchy, Pure :8080 Admin & Dedicated /ops/distribution
     expect(hasOpsScope({ opsScopes: [] }, 'distribution_ops')).toBe(false)
   })
 
-  it('keeps :8080 Platform Admin completely pure without distribution nav or C2C personal accounts tab (CC-15)', () => {
+  it('keeps distribution operations separate and personal account management exclusive to the platform console', () => {
     const adminShell = fs.readFileSync(path.join(process.cwd(), 'src/components/admin/PlatformAdminShell.tsx'), 'utf8')
     const adminAccounts = fs.readFileSync(path.join(process.cwd(), 'src/components/admin/PlatformAdminAccountsClient.tsx'), 'utf8')
     expect(adminShell).not.toContain("key: 'distribution'")
     expect(adminShell).not.toContain('分销与合伙人')
-    expect(adminAccounts).not.toContain('AdminPersonalAccountsPanel')
+    expect(adminAccounts).toContain("section === 'personal' && <AdminPersonalAccountsPanel")
+    const personalRoute = fs.readFileSync(path.join(process.cwd(), 'src/app/api/admin/accounts/personal/route.ts'), 'utf8')
+    expect(personalRoute).toContain('await requireSuperAdminAuth()')
+    const team = fs.readFileSync(path.join(process.cwd(), 'src/components/frameos/FosAccountManagementClient.tsx'), 'utf8')
+    expect(team).not.toContain('AdminPersonalAccountsPanel')
     expect(adminAccounts).not.toContain('个人版用户（C2C 裂变）')
     expect(adminAccounts).toContain('运营专员授权')
   })

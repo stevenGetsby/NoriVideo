@@ -346,6 +346,7 @@ import { DailyLimitExceededError } from '@/lib/billing/errors'
 
 describe('billing ledger hardening (BILL-004, BILL-008, BILL-009, BILL-024, B2, B6)', () => {
   beforeEach(() => {
+    vi.setSystemTime(new Date('2026-11-28T00:00:00Z'))
     vi.clearAllMocks()
     state.users.clear()
     state.balances.clear()

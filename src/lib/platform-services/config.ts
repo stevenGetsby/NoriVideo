@@ -123,6 +123,7 @@ export interface PlatformServiceConfigResponse {
   modelRouting: Record<NoriBusinessModelKey | typeof CANVAS_AGENT_SELECTION_KEY, string>
   modelEnabled: Record<string, boolean>
   internalModelViewUserIds: string[]
+  internalModelTeamOwnerIds?: string[]
   customerVisibleModels: Record<string, boolean>
   customerModelOverrides: Record<string, Record<string, boolean>>
   customerModelRoutingOverrides: Record<string, Record<string, string>>
@@ -1110,6 +1111,9 @@ function materializeEnvironmentConfig(raw: ServiceConfig): ServiceConfig {
     config.llm.providers,
   )
   config.llm.internalModelViewUserIds = normalizeInternalModelViewUserIds(config.llm.internalModelViewUserIds)
+  config.llm.internalModelTeamOwnerIds = config.llm.internalModelTeamOwnerIds === undefined
+    ? [...config.llm.internalModelViewUserIds]
+    : normalizeInternalModelViewUserIds(config.llm.internalModelTeamOwnerIds).filter(id => config.llm!.internalModelViewUserIds!.includes(id))
   config.llm.customerVisibleModels = materializeCustomerVisibleModels(
     config.llm.customerVisibleModels,
     config.llm.modelRouting,
@@ -1470,6 +1474,13 @@ export async function savePlatformServiceConfig(input: unknown): Promise<Platfor
     }
     internalModelViewUserIds = normalizedIds
   }
+  // Older clients omit scope. Keep inherited grants only for existing entries.
+  const previousTeamIds = current.llm?.internalModelTeamOwnerIds ?? current.llm?.internalModelViewUserIds ?? []
+  const requestedTeamIds = input.internalModelTeamOwnerIds
+  if (requestedTeamIds !== undefined && (!Array.isArray(requestedTeamIds) || requestedTeamIds.some(id => typeof id !== 'string' || !internalModelViewUserIds.includes(id)))) {
+    throw new Error('SERVICE_CONFIG_INVALID: 团队继承范围必须在内部模型白名单内')
+  }
+  const internalModelTeamOwnerIds = internalModelViewUserIds.filter(id => (requestedTeamIds ?? previousTeamIds).includes(id))
   const customerVisibleModels = { ...(current.llm?.customerVisibleModels || {}) }
   if (input.customerVisibleModels !== undefined) {
     if (!isRecord(input.customerVisibleModels)) {
@@ -1645,6 +1656,7 @@ export async function savePlatformServiceConfig(input: unknown): Promise<Platfor
       modelRouting: finalModelRouting,
       modelEnabled: finalModelEnabled,
       internalModelViewUserIds,
+      internalModelTeamOwnerIds,
       customerVisibleModels: finalCustomerVisibleModels,
       customerModelOverrides: finalCustomerModelOverrides,
       customerModelRoutingOverrides: finalCustomerModelRoutingOverrides,
@@ -1750,6 +1762,7 @@ export function getPlatformServiceConfigResponse(): PlatformServiceConfigRespons
     modelRouting: { ...modelRouting, [CANVAS_AGENT_SELECTION_KEY]: canvasAgentModelCatalog.defaultModelKey ?? '' },
     modelEnabled: config.llm?.modelEnabled || {},
     internalModelViewUserIds: config.llm?.internalModelViewUserIds || [],
+    internalModelTeamOwnerIds: config.llm?.internalModelTeamOwnerIds ?? config.llm?.internalModelViewUserIds ?? [],
     customerVisibleModels: config.llm?.customerVisibleModels || {},
     customerModelOverrides: config.llm?.customerModelOverrides || {},
     customerModelRoutingOverrides: config.llm?.customerModelRoutingOverrides || {},

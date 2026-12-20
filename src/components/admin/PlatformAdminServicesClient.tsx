@@ -129,6 +129,8 @@ function computeConfigDiffCount(
   const prevInternal = [...(baseline.internalModelViewUserIds ?? [])].sort().join(',')
   const nextInternal = [...(current.internalModelViewUserIds ?? [])].sort().join(',')
   if (prevInternal !== nextInternal) count += 1
+  const inherited = (value: typeof current) => [...(value.internalModelTeamOwnerIds ?? value.internalModelViewUserIds ?? [])].sort().join(',')
+  if (inherited(baseline) !== inherited(current)) count += 1
 
   for (const field of ['endpoint', 'publicEndpoint', 'cdnDomain', 'cdnAuthType', 'region', 'bucket'] as const) {
     if ((baseline.storage[field] || '') !== (current.storage[field] || '')) count += 1
@@ -295,6 +297,7 @@ export function PlatformAdminServicesClient({ section = 'providers' }: { section
             ? { customerRouteOverrides: config.customerRouteOverrides }
             : {}),
           internalModelViewUserIds: config.internalModelViewUserIds,
+          internalModelTeamOwnerIds: config.internalModelTeamOwnerIds,
           agentModels: config.agentModels,
           storage: {
             ...config.storage,

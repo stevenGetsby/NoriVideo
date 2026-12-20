@@ -99,6 +99,17 @@ describe('Team sub-account secondary model mapping', () => {
     fs.rmSync(tempDir, { recursive: true, force: true })
   })
 
+  it('distinguishes legacy, personal, explicitly shared and revoked catalog grants', () => {
+    const owner = { userId:'mgr-internal', actorId:'mgr-internal', workspaceOwnerId:'mgr-internal' }
+    const member = { ...owner, actorId:'member' }
+    expect(isInternalModelViewer(makeConfig(), member)).toBe(true)
+    const personal = makeConfig({internalModelTeamOwnerIds:[]})
+    expect(isInternalModelViewer(personal, owner)).toBe(true)
+    expect(isInternalModelViewer(personal, member)).toBe(false)
+    expect(isInternalModelViewer(makeConfig({internalModelTeamOwnerIds:['mgr-internal']}), member)).toBe(true)
+    expect(isInternalModelViewer(makeConfig({internalModelViewUserIds:[],internalModelTeamOwnerIds:['mgr-internal']}), member)).toBe(false)
+  })
+
   it('isolates sub-accounts of an internal-view manager into custom white-label aliases while keeping manager full view', () => {
     const config = makeConfig({
       teamModelMappings: {
