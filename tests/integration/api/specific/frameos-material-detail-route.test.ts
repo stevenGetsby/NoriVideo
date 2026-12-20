@@ -6,6 +6,7 @@ import { buildMockRequest } from '../../../helpers/request'
 const authMock = vi.hoisted(() => vi.fn())
 const prismaMock = vi.hoisted(() => {
   const client = {
+    $queryRaw: vi.fn(),
     project: {
       findFirst: vi.fn(),
     },
@@ -92,6 +93,16 @@ describe('FrameOS material detail route', () => {
     expect(prismaMock.frameosMaterial.updateMany).not.toHaveBeenCalled()
   })
 
+  it.each(['workflow-voice-clip', 'personal-voice-reference'])('soft deletes only unreferenced %s and preserves the file', async (originType) => {
+    const clip = { ...globalMaterial, type: 'audio', source: 'creative', metadata: { originType } }
+    prismaMock.frameosMaterial.findFirst.mockResolvedValue(clip)
+    prismaMock.$queryRaw.mockResolvedValueOnce([{ id: 'material-1', bound: 1 }]).mockResolvedValueOnce([])
+    expect((await DELETE(request('DELETE'), context)).status).toBe(409)
+    expect(prismaMock.frameosMaterial.updateMany).not.toHaveBeenCalled()
+    expect((await DELETE(request('DELETE'), context)).status).toBe(200)
+    expect(prismaMock.frameosMaterial.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ deletedAt: expect.any(Date) }) }))
+    expect(deleteObjectMock).not.toHaveBeenCalled()
+  })
   it('blocks deletion of audio still bound by a role card', async () => {
     prismaMock.frameosMaterial.findFirst.mockResolvedValueOnce({ ...globalMaterial, type: 'audio' })
     prismaMock.frameosMaterial.findMany.mockResolvedValueOnce([{ id: 'role-card', title: '关羽', metadata: { voiceMaterialId: 'material-1' } }])

@@ -27,7 +27,7 @@ import {
   frameosCharacterBindingFromMetadata,
   type FrameosAssetCategory,
 } from '@/lib/frameos/material-category'
-import { inheritedMaterialSource, isInheritedMaterial, isUserManagedMaterial } from '@/lib/frameos/material-inherit'
+import { canTrashMaterial, isVoiceClipMaterial, inheritedMaterialSource, isInheritedMaterial, isUserManagedMaterial } from '@/lib/frameos/material-inherit'
 import {
   MATERIAL_SOURCE_LABELS,
   materialSourceLabel,
@@ -126,10 +126,11 @@ function MaterialCard({
   const characterBinding = frameosCharacterBindingFromMetadata(item.metadata)
   const showVoiceBadge = assetCategory === 'character' && item.type === 'image'
   const inherited = isInheritedMaterial(item)
-  const deleteLabel = inherited ? '删除继承资产' : '删除上传资产'
+  const clip = isVoiceClipMaterial(item)
+  const deleteLabel = clip ? '删除截取音频' : inherited ? '删除继承资产' : '删除上传资产'
   return (
     <article className={`workspace-material-card relative overflow-hidden rounded-[10px] border bg-[var(--fos-bg-2)] transition-colors hover:border-[var(--fos-border-mid)] ${selected ? 'border-[var(--fos-primary)] ring-1 ring-[var(--fos-primary-border)]' : 'border-[var(--fos-border-soft)]'}`}>
-      {isUserManagedMaterial(item) && canEdit ? <button
+      {canTrashMaterial(item) && canEdit ? <button
         type="button"
         aria-label={selected ? `取消选择 ${item.title || '未命名素材'}` : `选择 ${item.title || '未命名素材'}`}
         aria-pressed={selected}
@@ -150,13 +151,13 @@ function MaterialCard({
         <div className="truncate px-3 pt-2.5 text-[13px] font-bold text-white" title={item.title || ''}>{item.title || '未命名素材'}</div>
         <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1 text-[11px] text-[var(--fos-text-4)]">
           <span className="min-w-0 truncate">{item.projectName} · {FRAMEOS_ASSET_CATEGORY_LABELS[assetCategory]}{characterBinding ? ` · @${characterBinding.characterName || '已绑定角色'}` : ''}</span>
-          <span className={`shrink-0 rounded px-1.5 py-0.5 ${inherited ? 'nori-origin-inherited' : 'bg-[var(--fos-fill-mid)]'}`} title={inherited ? materialSourceLabel(item) : undefined}>{inherited ? '继承' : materialSourceLabel(item)}</span>
+          <span className={`shrink-0 rounded px-1.5 py-0.5 ${inherited ? 'nori-origin-inherited' : 'bg-[var(--fos-fill-mid)]'}`} title={inherited ? materialSourceLabel(item) : undefined}>{inherited ? '继承' : clip ? '截取音频' : materialSourceLabel(item)}</span>
         </div>
       </button>
       <div className="flex min-h-[38px] items-center justify-between gap-2 border-t border-[var(--fos-border-soft)] px-3 py-2">
         <span className="truncate text-[10px] text-[var(--fos-text-4)]">{formatDate(item.createdAt)}</span>
         <div className="flex items-center gap-2">
-          {isUserManagedMaterial(item) && canEdit ? <button type="button" onClick={(event) => { event.stopPropagation(); onDelete() }} title={deleteLabel} aria-label={`${deleteLabel} ${item.title || '未命名素材'}`} className="text-[var(--fos-text-4)] hover:text-[var(--fos-danger-text)]"><AppIcon name="trash" className="h-4 w-4" /></button> : null}
+          {canTrashMaterial(item) && canEdit ? <button type="button" onClick={(event) => { event.stopPropagation(); event.currentTarget.focus(); onDelete() }} title={deleteLabel} aria-label={`${deleteLabel} ${item.title || '未命名素材'}`} className="text-[var(--fos-text-4)] hover:text-[var(--fos-danger-text)]"><AppIcon name="trash" className="h-4 w-4" /></button> : null}
           {canEdit ? <button type="button" onClick={(event) => { event.stopPropagation(); onRename() }} title="编辑素材名称与归属" aria-label={`编辑素材 ${item.title || '未命名素材'}`} className="text-[var(--fos-text-4)] hover:text-[var(--fos-text-1)]"><AppIcon name="edit" className="h-4 w-4" /></button> : null}
         </div>
       </div>
@@ -507,6 +508,14 @@ export function FosMaterialLibrary({
   const [moveError, setMoveError] = useState<string | null>(null)
   const movingRef = useRef(false)
   const [batchDeleteTarget, setBatchDeleteTarget] = useState<string[]>([])
+  const deleteTrigger = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    if (deleteTarget || batchDeleteTarget.length || !deleteTrigger.current) return
+    const trigger = deleteTrigger.current
+    deleteTrigger.current = null
+    if (trigger.isConnected && !trigger.matches(':disabled')) trigger.focus()
+    else document.querySelector<HTMLButtonElement>('[data-material-select-all]:not(:disabled)')?.focus()
+  }, [deleteTarget, batchDeleteTarget])
   const [batchDeleting, setBatchDeleting] = useState(false)
   const initialMaterialOpenedRef = useRef(false)
   const loadSequence = useRef(0)
@@ -681,9 +690,11 @@ export function FosMaterialLibrary({
     : materials.filter((item) => frameosAssetCategoryFromMetadata(item.metadata) === categoryFilter),
   [categoryFilter, materials])
   const deletableVisibleMaterials = useMemo(
-    () => visibleMaterials.filter((item) => isUserManagedMaterial(item) && item.canEdit !== false),
+    () => visibleMaterials.filter((item) => canTrashMaterial(item) && item.canEdit !== false),
     [visibleMaterials],
   )
+  const includesClips = deletableVisibleMaterials.some(isVoiceClipMaterial)
+  const batchIncludesClips = materials.some((item) => batchDeleteTarget.includes(item.id) && isVoiceClipMaterial(item))
   const deletableIncludesInherited = deletableVisibleMaterials.some(isInheritedMaterial)
   const selectedVisibleIds = useMemo(
     () => selectedIds.filter((id) => deletableVisibleMaterials.some((item) => item.id === id)),
@@ -759,14 +770,14 @@ export function FosMaterialLibrary({
     setDeleteError(null)
     try {
       const response = await apiFetch(`/api/frameos/materials/${encodeURIComponent(deleteTarget.id)}`, { method: 'DELETE' })
-      if (!response.ok) throw new Error(await readApiErrorMessage(response, '删除上传素材失败'))
+      if (!response.ok) throw new Error(await readApiErrorMessage(response, '删除素材失败'))
       cancelMaterialReads()
       setLoading(false)
       setMaterials((current) => current.filter((material) => material.id !== deleteTarget.id))
       setDetail((current) => current?.id === deleteTarget.id ? null : current)
       setDeleteTarget(null)
     } catch (cause) {
-      setDeleteError(cause instanceof Error ? cause.message : '删除上传素材失败')
+      setDeleteError(cause instanceof Error ? cause.message : '删除素材失败')
     } finally {
       setDeleting(false)
     }
@@ -842,7 +853,12 @@ export function FosMaterialLibrary({
       setDetail((current) => current && deletedIds.has(current.id) ? null : current)
       setBatchDeleteTarget([])
       if (result.skipped.length > 0) {
-        setError(`已删除 ${deletedIds.size} 个素材，保留 ${result.skipped.length} 个：${result.skipped.map((item) => item.reason || '暂不可删除').join('；')}`)
+        const reasons = result.skipped.map(({ materialId, reason }) => {
+          const item = materials.find((entry) => entry.id === materialId)
+          const scope = item?.personalOwnerId ? '个人库' : item?.projectName
+          return `「${item?.title || '未命名素材'}」${scope ? `（${scope}）` : ''}${reason || '暂不可删除'}`
+        })
+        setError(`已移入回收站 ${deletedIds.size} 个，保留 ${result.skipped.length} 个。${reasons.join(' ')}`)
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '批量删除素材失败')
@@ -904,13 +920,13 @@ export function FosMaterialLibrary({
           </select>
           {(sourceFilter !== 'all' || categoryFilter !== 'all' || timeFilter !== 'all' || creator.trim()) ? <button type="button" className="fos-btn fos-btn-ghost" onClick={() => { setSourceFilter('all'); setCategoryFilter('all'); setTimeFilter('all'); setCreator('') }}>清除筛选</button> : null}
           <div className="ml-auto flex items-center gap-2">
-            {canEditAssets ? <button type="button" className="fos-btn fos-btn-ghost" disabled={deletableVisibleMaterials.length === 0} onClick={() => setSelectedIds(allVisibleSelected ? [] : deletableVisibleMaterials.map((item) => item.id))}>{allVisibleSelected ? '取消全选' : deletableIncludesInherited ? '全选上传与继承素材' : '全选上传素材'}</button> : null}
+            {canEditAssets ? <button type="button" className="fos-btn fos-btn-ghost" data-material-select-all disabled={deletableVisibleMaterials.length === 0} onClick={() => setSelectedIds(allVisibleSelected ? [] : deletableVisibleMaterials.map((item) => item.id))}>{allVisibleSelected ? '取消全选' : includesClips ? '全选可移除素材' : deletableIncludesInherited ? '全选上传与继承素材' : '全选上传素材'}</button> : null}
             {canEditAssets ? <button
               type="button"
               className="fos-btn fos-btn-danger"
               disabled={selectedVisibleIds.length === 0 || selectedVisibleIds.length > 200 || batchDeleting || loading}
-              title={deletableIncludesInherited ? '仅可批量删除本地上传或继承、且未被画布引用的素材；每批最多 200 个' : '仅可批量删除本地上传且未被画布引用的素材；每批最多 200 个'}
-              onClick={() => setBatchDeleteTarget(selectedVisibleIds)}
+              title="可选择上传素材、继承素材和截取音频。使用中的素材会保留，每批最多 200 个。"
+              onClick={(event) => { deleteTrigger.current = event.currentTarget; setBatchDeleteTarget(selectedVisibleIds) }}
             >
               <AppIcon name="trash" className="h-3.5 w-3.5" />批量删除{selectedVisibleIds.length > 0 ? ` (${selectedVisibleIds.length})` : ''}
             </button> : null}
@@ -927,7 +943,7 @@ export function FosMaterialLibrary({
             canEdit={canEditAssets && item.canEdit !== false}
             selected={selectedIds.includes(item.id)}
             onOpen={() => setDetail(item)}
-            onDelete={() => { setDeleteError(null); setDeleteTarget(item) }}
+            onDelete={() => { deleteTrigger.current = document.activeElement as HTMLElement; setDeleteError(null); setDeleteTarget(item) }}
             onToggleSelect={() => setSelectedIds((current) => current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id])}
             onRename={() => openMaterialEditor(item)}
           />)}</div>
@@ -964,8 +980,8 @@ export function FosMaterialLibrary({
       {renameTarget && canEditAssets ? <MaterialEditDialog key={renameTarget.id} item={renameTarget} projects={projects} busy={renaming} error={editError} onClose={() => { if (!renamingRef.current) { setRenameTarget(null); setEditError(null) } }} onSave={renameMaterial} /> : null}
       {moveTarget && canMoveMaterial(moveTarget) ? <MaterialMoveDialog key={moveTarget.id} item={moveTarget} projects={projects} busy={moving} error={moveError} onClose={() => { if (!movingRef.current) { setMoveTarget(null); setMoveError(null) } }} onSave={moveMaterial} /> : null}
       {deleteTarget && canEditAssets ? <ConfirmActionDialog
-        title={isInheritedMaterial(deleteTarget) ? '删除继承素材' : '删除上传素材'}
-        description={`确定删除「${deleteTarget.title || '未命名素材'}」吗？素材将移入回收站；如果仍被画布引用，系统会拒绝删除。${deleteError ? ` ${deleteError}` : ''}`}
+        title={isVoiceClipMaterial(deleteTarget) ? '删除截取音频' : isInheritedMaterial(deleteTarget) ? '删除继承素材' : '删除上传素材'}
+        description={`确定删除「${deleteTarget.title || '未命名素材'}」吗？素材将移入回收站。仍被角色、工作流或画布引用的素材会保留。${deleteError ? ` ${deleteError}` : ''}`}
         confirmLabel="确认删除"
         danger
         busy={deleting}
@@ -973,8 +989,8 @@ export function FosMaterialLibrary({
         onConfirm={deleteUploadedMaterial}
       /> : null}
       {batchDeleteTarget.length > 0 && canEditAssets ? <ConfirmActionDialog
-        title={batchIncludesInherited ? '批量删除上传与继承素材' : '批量删除上传素材'}
-        description={`确定将选中的 ${batchDeleteTarget.length} 个${batchIncludesInherited ? '上传或继承的' : '本地上传'}素材移入回收站吗？可删除的素材会正常处理；仍被画布、工作流或角色音色引用的素材会保留，并显示逐项原因。`}
+        title={batchIncludesClips ? '批量删除素材' : batchIncludesInherited ? '批量删除上传与继承素材' : '批量删除上传素材'}
+        description={`确定将选中的 ${batchDeleteTarget.length} 个素材移入回收站吗？可删除的素材会正常处理。仍被画布、工作流或角色音色引用的素材会保留，并显示逐项原因。`}
         confirmLabel="确认批量删除"
         danger
         busy={batchDeleting}

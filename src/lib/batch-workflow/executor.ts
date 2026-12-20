@@ -98,6 +98,7 @@ import {
   frameosAssetCategoryFromMetadata,
   normalizeFrameosAssetCategory,
 } from '@/lib/frameos/material-category'
+import { isVoiceClipMaterial } from '@/lib/frameos/material-inherit'
 import { characterVoiceMaterialId } from '@/lib/frameos/character-voice-reference'
 import { syncWorkflowVoice, type VoiceLibraryConsent } from './voice-library'
 import type { AuthSession } from '@/lib/api-auth'
@@ -9182,6 +9183,7 @@ export async function bindBatchItemAssetMaterial(params: {
   const workspaceUserIds = workspaceUsers.map((u) => u.id)
 
   let targetAsset = { ...s3.items[assetIdx] }
+  let clipToBind: { id: string; updatedAt: Date } | undefined
 
   if (typeof params.selectVersionIndex === 'number' && Number.isInteger(params.selectVersionIndex)) {
     const ver = targetAsset.versions[params.selectVersionIndex]
@@ -9278,8 +9280,9 @@ export async function bindBatchItemAssetMaterial(params: {
         status: 'ready',
         deletedAt: null,
       },
-      select: { id: true, title: true, resultUrl: true, storageKey: true },
+      select: { id: true, title: true, resultUrl: true, storageKey: true, source: true, type: true, metadata: true, updatedAt: true },
     })
+    if (voiceMat && isVoiceClipMaterial(voiceMat)) clipToBind = voiceMat
     if (!voiceMat) {
       throw new ApiError('NOT_FOUND', { message: '所选音色素材不存在、未就绪或无权访问。' })
     }
@@ -9306,8 +9309,18 @@ export async function bindBatchItemAssetMaterial(params: {
     })
   }
   const sync = params.librarySync
-  const updatedItemRow = sync ? await prisma.$transaction(async (tx) => {
-    if (!params.voiceMaterialId || params.clearVoice || params.materialId || params.selectVersionIndex != null || params.expectedRevision !== item.revision) {
+  const updatedItemRow = sync || clipToBind ? await prisma.$transaction(async (tx) => {
+    if (!sync && clipToBind) {
+      // Make a concurrent trash operation fail its updatedAt check if binding wins.
+      const clip = clipToBind
+      const held = await tx.frameosMaterial.updateMany({
+        where: { id: clip.id, updatedAt: clip.updatedAt, deletedAt: null, status: 'ready', type: 'audio' },
+        data: { updatedAt: new Date(Math.max(Date.now(), clip.updatedAt.getTime() + 1)) },
+      })
+      if (held.count !== 1) throw new ApiError('CONFLICT', { message: '音频已删除或已更新，请重新选择。' })
+      return persist(targetAsset, tx)
+    }
+    if (!sync || !params.voiceMaterialId || params.clearVoice || params.materialId || params.selectVersionIndex != null || params.expectedRevision !== item.revision) {
       throw new ApiError('CONFLICT', { message: '请刷新后重新选择角色并确认同步。' })
     }
     const asset = await syncWorkflowVoice(tx, {

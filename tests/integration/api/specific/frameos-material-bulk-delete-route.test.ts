@@ -7,6 +7,7 @@ const auth = vi.hoisted(() => vi.fn())
 const references = vi.hoisted(() => vi.fn())
 const db = vi.hoisted(() => {
   const tx = {
+    $queryRaw: vi.fn(),
     project: { findFirst: vi.fn() },
     frameosMaterial: { findMany: vi.fn(), updateMany: vi.fn() },
   }
@@ -64,6 +65,17 @@ describe('material bulk trash permissions and atomicity', () => {
     expect(await response.json()).toMatchObject({ success: true, materialIds: ['a', 'b'], deletedCount: 2 })
   })
 
+  it('trashes unused clips but skips workflow voices, other generated audio and videos', async () => {
+    const clip = { source: 'creative', type: 'audio', metadata: { originType: 'workflow-voice-clip' } }
+    db.frameosMaterial.findMany.mockResolvedValueOnce([material('a', clip), material('b', clip),
+      material('c', { ...clip, type: 'video' }), material('d', { ...clip, metadata: {} })])
+    db.$queryRaw.mockResolvedValueOnce([{ id: 'b', bound: 1n }])
+    const response = await POST(request({ materialIds: ['a', 'b', 'c', 'd'] }), context)
+    expect(await response.json()).toMatchObject({ materialIds: ['a'], skippedCount: 3, results: [
+      { deleted: true }, { deleted: false, reason: expect.stringContaining('S3') }, { deleted: false }, { deleted: false },
+    ] })
+    expect(db.frameosMaterial.updateMany).toHaveBeenCalledOnce()
+  })
   it('does not touch data when account permissions deny the operation', async () => {
     auth.mockResolvedValueOnce(NextResponse.json({ message: 'forbidden' }, { status: 403 }))
     expect((await POST(request({ materialIds: ['a'] }), context)).status).toBe(403)
@@ -97,7 +109,7 @@ describe('material bulk trash permissions and atomicity', () => {
     db.frameosMaterial.findMany.mockResolvedValueOnce([material('a'), material('b', { source: 'creative' })])
     const response = await POST(request({ materialIds: ['a', 'b'] }), context)
     expect(response.status).toBe(200)
-    expect(await response.json()).toMatchObject({ materialIds: ['a'], skippedCount: 1, results: [{ materialId: 'a', deleted: true }, { materialId: 'b', deleted: false, reason: '只能删除本地上传或继承的素材。' }] })
+    expect(await response.json()).toMatchObject({ materialIds: ['a'], skippedCount: 1, results: [{ materialId: 'a', deleted: true }, { materialId: 'b', deleted: false, reason: '只能删除上传素材、继承素材或截取音频。' }] })
     expect(db.frameosMaterial.updateMany).toHaveBeenCalledTimes(1)
   })
 

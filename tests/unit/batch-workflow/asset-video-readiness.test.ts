@@ -119,6 +119,15 @@ describe('asset and take readiness', () => {
     expect(characterVoiceMaterialId(db.materials[0].metadata)).toBe(conflict ? null : 'clip')
     expect(db.items[0].stageOutputs.asset_extraction.items[0].voiceMaterialId).toBe(conflict ? undefined : 'clip')
   })
+  it('rejects local-only binding when a clip has just been moved to trash', async () => {
+    setup({ asset_extraction: { items: [{ id: 'a', kind: 'character', name: 'A', versions: [], selectedVersionIndex: -1 }] } })
+    db.materials = [{ id: 'clip', type: 'audio', source: 'creative', metadata: { originType: 'workflow-voice-clip' }, userId: 'ws', updatedAt: new Date(now) }]
+    const updateMany = vi.fn(async () => ({ count: 0 }))
+    prismaMock.$transaction.mockImplementationOnce(async (fn) => fn({ frameosMaterial: { updateMany } }))
+    await expect(bindBatchItemAssetMaterial({ workspaceOwnerId: 'ws', batchRunId: 'run-1', itemId: 'item-1', assetItemId: 'a', voiceMaterialId: 'clip' })).rejects.toMatchObject({ code: 'CONFLICT' })
+    expect(updateMany).toHaveBeenCalledOnce()
+    expect(prismaMock.batchItem.updateMany).not.toHaveBeenCalled()
+  })
   it('loads the library voice when a fresh character uses a linked image', async () => {
     setup({ asset_extraction: { items: [{ id: 'a', kind: 'character', name: 'A', versions: [], selectedVersionIndex: -1 }] } })
     db.materials = [{ id: 'image', userId: 'ws', storageKey: 'image.png', metadata: { voiceMaterialId: 'clip' } }, { id: 'clip', userId: 'ws', storageKey: 'clip.mp3' }]

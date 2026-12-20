@@ -76,6 +76,19 @@ export function isUserManagedMaterial(material: { source: string; metadata?: unk
   return material.source === 'upload' || isInheritedMaterial(material)
 }
 
+type TrashCandidate = { type?: string; source: string; metadata?: unknown }
+
+export function isVoiceClipMaterial(material: TrashCandidate): boolean {
+  const origin = record(material.metadata).originType
+  return material.type === 'audio' && material.source === 'creative'
+    && (origin === 'workflow-voice-clip' || origin === 'personal-voice-reference')
+}
+
+// Trashing a clip does not grant permission to move or replace generated files.
+export function canTrashMaterial(material: TrashCandidate): boolean {
+  return isUserManagedMaterial(material) || isVoiceClipMaterial(material)
+}
+
 export function materialOrigin(material: { source: string; metadata?: unknown }): MaterialOrigin {
   if (isInheritedMaterial(material)) return 'inherited'
   return material.source === 'upload' ? 'uploaded' : 'generated'
