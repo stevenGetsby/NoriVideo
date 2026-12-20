@@ -2805,7 +2805,7 @@ function parseSceneHeadingMeta(rawHeading: string): {
 }
 
 // Normalize only complete, unambiguous speaker records. Keep the original source separately.
-function normalizeDialogueLayouts(source: string): string {
+function normalizeDialogueLayouts(source: string): { normalized: string; dialogueRecords: Set<string> } {
   const lines = source.split('\n')
   const result: string[] = []
   const cells = (line: string) => line.trim().replace(/^\||\|$/g, '').split('|').map(s => s.trim())
