@@ -91,6 +91,16 @@ it('requires separate confirmation to replace a library voice even for an inheri
   await click('绑定并同步到资产库')
   expect(bind).toHaveBeenCalledWith({ assetItemId: 'role', voiceMaterialId: 'voice', librarySync: { token: 'version', replace: true } })
 })
+it('distinguishes the existing workflow voice from an unvoiced personal card', async () => {
+  const [speaker, sync, replace] = await openLibrary(vi.fn().mockResolvedValue({ token: 'personal', title: '角色图', personal: true, replace: false }))
+  expect(sync.checked).toBe(true)
+  expect(replace).toBeUndefined()
+  expect(document.body.textContent).toContain('我的个人库')
+  expect(document.body.textContent).toContain('当前工作流中')
+  await act(async () => speaker.click())
+  await click('绑定并同步到资产库')
+  expect(bind).toHaveBeenCalledWith({ assetItemId: 'role', voiceMaterialId: 'voice', librarySync: { token: 'personal', replace: false } })
+})
 it('allows explicit local-only binding when the library image is unavailable', async () => {
   const [speaker, sync] = await openLibrary(vi.fn().mockRejectedValue(new Error('无可用图片')))
   expect(document.body.textContent).toContain('无可用图片')

@@ -18,7 +18,7 @@ function fixture() {
     findFirst: vi.fn(async ({ where }) => rows.find((row) => matches(row, where))),
     findMany: vi.fn(async ({ where }) => rows.filter((row) => matches(row, where))),
     findUniqueOrThrow: vi.fn(async ({ where }) => rows.find((row) => matches(row, where))),
-    create: vi.fn(async ({ data }) => { const row = { ...data, id: 'new' }; rows.push(row); return row }),
+    create: vi.fn(async ({ data }) => { const row = { ...data, id: 'new', updatedAt: new Date(20) }; rows.push(row); return row }),
     updateMany: vi.fn(async ({ where, data }) => {
       const row = rows.find((entry) => matches(entry, where))
       if (row) Object.assign(row, data)
@@ -27,7 +27,7 @@ function fixture() {
   }
   const generated = { resultUrl: 'stored.png', params: { batchRunId: 'run', batchItemId: 'item', workflowAssetId: 'a', assetCategory: 'character' } }
   const tx = { frameosMaterial: materials, frameosToolboxAsset: { findFirst: vi.fn(async () => generated) } } as unknown as Prisma.TransactionClient
-  const ctx = { session: {} as AuthSession, userId: 'ws', projectId: 'p', runId: 'run', itemId: 'item', revision: 1, voiceId: 'clip',
+  const ctx = { session: { user: { id: 'ws' } } as AuthSession, userId: 'ws', projectId: 'p', runId: 'run', itemId: 'item', revision: 1, voiceId: 'clip',
     asset: { id: 'a', name: 'A', kind: 'character', status: 'ready', materialId: 'main', versions: [], selectedVersionIndex: -1 } as unknown as WorkflowAssetItem }
   return { tx, rows, ctx, materials, generated }
 }
@@ -91,6 +91,53 @@ describe('workflow voice library sync', () => {
     if (reason === 'external') generated.resultUrl = 'https://example.invalid/image.png'
     if (reason === 'wrong source') generated.params.workflowAssetId = 'other'
     ctx.asset.imageUrl = reason === 'different image' ? 'different.png' : generated.resultUrl
+    await expect(resolveVoiceLibraryPlan(tx, ctx)).rejects.toMatchObject({ code: 'INVALID_PARAMS' })
+    expect(materials.create).not.toHaveBeenCalled()
+  })
+  it.each(['main', 'look'])('syncs a project clip to the actor’s personal %s without moving either source', async (id) => {
+    const { tx, ctx, rows, materials } = fixture()
+    ctx.session = { user: { id: 'ws', actorId: 'member', workspaceOwnerId: 'ws' } } as AuthSession
+    ctx.asset.materialId = id
+    ctx.asset.voiceMaterialId = 'old-project-clip'
+    for (const row of rows.slice(0, 3)) Object.assign(row, { projectId: 'personal', personalOwnerId: 'member' })
+    Reflect.deleteProperty(rows[0].metadata, 'voiceMaterialId')
+    const { plan } = await resolveVoiceLibraryPlan(tx, ctx)
+    expect(plan).toMatchObject({ personal: true, replace: false, inherited: id === 'look' })
+    expect(materials.create).not.toHaveBeenCalled()
+    const result = await syncWorkflowVoice(tx, ctx, plan)
+    expect(result).toMatchObject({ voiceMaterialId: 'clip', materialId: id })
+    expect(rows[3]).toMatchObject({ id: 'clip', projectId: 'p', personalOwnerId: null })
+    expect(rows[4]).toMatchObject({ id: 'new', type: 'audio', userId: 'ws', projectId: 'personal', personalOwnerId: 'member', storageKey: 'clip.mp3' })
+    expect(rows[0].metadata).toMatchObject({ voiceMaterialId: 'new' })
+    expect(rows[1].metadata).toMatchObject({ voiceMaterialId: 'new' })
+    expect(rows[2].metadata).toMatchObject({ voiceMaterialId: 'other' })
+    const again = await resolveVoiceLibraryPlan(tx, ctx)
+    expect(again.plan.replace).toBe(false)
+    await syncWorkflowVoice(tx, ctx, again.plan)
+    expect(materials.create).toHaveBeenCalledOnce()
+  })
+  it('requires replacement consent for a personal voice and rejects other owners', async () => {
+    const { tx, ctx, rows, materials } = fixture()
+    ctx.session = { user: { id: 'ws' } } as AuthSession
+    Object.assign(rows[0], { projectId: 'personal', personalOwnerId: 'ws' })
+    const { plan } = await resolveVoiceLibraryPlan(tx, ctx)
+    expect(plan.replace).toBe(true)
+    await expect(syncWorkflowVoice(tx, ctx, { ...plan, replace: false })).rejects.toMatchObject({ code: 'CONFLICT' })
+    Object.assign(rows[0], { personalOwnerId: 'someone-else' })
+    await expect(syncWorkflowVoice(tx, ctx, plan)).rejects.toThrow()
+    expect(materials.create).not.toHaveBeenCalled()
+    expect(materials.updateMany).not.toHaveBeenCalled()
+    Object.assign(rows[0], { personalOwnerId: 'ws' })
+    await syncWorkflowVoice(tx, ctx, plan)
+    expect(rows[0].metadata).toMatchObject({ voiceMaterialId: 'new' })
+  })
+  it('rejects a personal look linked to a project main and a restricted actor', async () => {
+    const { tx, ctx, rows, materials } = fixture()
+    ctx.asset.materialId = 'look'
+    Object.assign(rows[1], { projectId: 'personal', personalOwnerId: 'ws' })
+    await expect(resolveVoiceLibraryPlan(tx, ctx)).rejects.toMatchObject({ code: 'INVALID_PARAMS' })
+    Object.assign(rows[0], { projectId: 'personal', personalOwnerId: 'ws' })
+    ctx.session = { user: { id: 'ws', contentRestrictions: ['asset-library'] } } as AuthSession
     await expect(resolveVoiceLibraryPlan(tx, ctx)).rejects.toMatchObject({ code: 'INVALID_PARAMS' })
     expect(materials.create).not.toHaveBeenCalled()
   })

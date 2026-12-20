@@ -7,6 +7,13 @@ import { toPlayableAudioUrl } from '@/lib/media/image-url'
 import type { VoiceLibraryConsent, VoiceLibraryPlan } from '@/lib/batch-workflow/voice-library'
 import type { VideoShotTake, WorkflowAssetItem } from '@/lib/batch-workflow/types'
 
+function describeLibraryChange(plan: VoiceLibraryPlan) {
+  const role = `${plan.inherited ? '主角色' : '角色'}「${plan.title}」`
+  if (plan.create) return `将当前图片和音色一起保存为本作品的${role}。`
+  const action = plan.classify ? `将「${plan.title}」归类为角色并绑定音色。` : `更新${role}的音色。`
+  return plan.personal ? `将音频保存到我的个人库，${action}当前作品保留截取的音频。` : `在本作品的资产库中${action}`
+}
+
 export interface VoiceClipResult {
   materialId: string
   url: string
@@ -239,7 +246,7 @@ export function ShotVoiceClipDialog({ shotId, title, take, videoUrl, characters,
             </fieldset>
             {!characters.length && <p>暂无角色资产，请先在 S3 建立角色；截取音频已保存在素材库。</p>}
             {character && <>
-              {character.voiceMaterialId && <p>采用后将替换「{character.name}」当前绑定的音色，原音频仍保留在素材库。</p>}
+              {character.voiceMaterialId && <p>采用后将替换当前工作流中「{character.name}」的音色，原音频仍保留在素材库。</p>}
               <label className="wf-voice-clip-confirm"><input type="checkbox" role="switch" className="wf-switch" checked={confirmed} disabled={busy}
                 onChange={(e) => setConfirmed(e.target.checked)} />我已试听，确认这段声音属于「{character.name}」</label>
               {onPreviewLibrary && <div className="wf-voice-library">
@@ -247,7 +254,7 @@ export function ShotVoiceClipDialog({ shotId, title, take, videoUrl, characters,
                   onChange={(e) => { setSync(e.target.checked); setConfirmed(false); setError('') }} />同步到资产库角色</label>
                 {sync && (previewError ? <div role="alert">{previewError} <button className="wf-btn" type="button" disabled={busy} onClick={() => setRetry((n) => n + 1)}>重新检查</button></div>
                   : !plan ? <p role="status">正在检查角色图和音色…</p> : <>
-                    <p>{plan.create ? `将当前图片和音色一起保存为本作品的角色「${plan.title}」。` : plan.classify ? `将「${plan.title}」归类为角色并绑定音色。` : `将更新本作品的${plan.inherited ? '主角色' : '角色'}「${plan.title}」。`}继承音色的造型会同步更新，独立设置的其他造型保持不变。</p>
+                    <p>{describeLibraryChange(plan)}继承音色的造型会同步更新，独立设置的其他造型保持不变。</p>
                     {plan.replace && <label className="wf-voice-clip-confirm"><input type="checkbox" role="switch" className="wf-switch" checked={replace} disabled={busy}
                       onChange={(e) => setReplace(e.target.checked)} />确认替换资产库「{plan.title}」的已有音色，保留原音频素材</label>}
                   </>)}
