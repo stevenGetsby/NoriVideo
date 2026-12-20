@@ -1,3 +1,4 @@
+import { mayTrash } from '@/lib/account/member-controls'
 import { materialCreators, creatorDisplay } from '@/lib/frameos/material-creator'
 import { requireCanvasInProject } from '@/lib/canvas/access'
 import { mountedPersonalScope } from '@/lib/frameos/inherit-scope'
@@ -322,6 +323,7 @@ export const GET = apiHandler(async (request: NextRequest) => {
         const key = voice.storageKey || extractStorageKey(voice.resultUrl)
         return { materialId: voice.id, title: voice.title, url: key ? getSignedUrl(key, 3600) : voice.resultUrl }
       })(),
+      canTrash: material.userId === actor.workspaceOwnerId && mayTrash(actor, material),
       canReturnToPersonal: material.type === 'image' && !material.personalOwnerId && !ACCOUNT_MATERIAL_PROJECT_IDS.some(id => id === material.projectId) && (material.metadata as Record<string,unknown>|null)?.assetAuthor === actor.actorId,
       canEdit: forCanvas ? Boolean(material.personalOwnerId===actor.actorId || (!material.personalOwnerId && (actor.isManagement || (material.metadata as Record<string,unknown>|null)?.assetAuthor===actor.actorId))) : !material.personalOwnerId || material.personalOwnerId === actor.actorId,
       personal: material.personalOwnerId === actor.actorId && material.projectId === PERSONAL_MATERIAL_PROJECT_ID,

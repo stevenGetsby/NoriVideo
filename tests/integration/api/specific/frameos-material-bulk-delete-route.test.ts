@@ -7,6 +7,7 @@ const auth = vi.hoisted(() => vi.fn())
 const references = vi.hoisted(() => vi.fn())
 const db = vi.hoisted(() => {
   const tx = {
+    opsAuditLog: { createMany: vi.fn() },
     $queryRaw: vi.fn(),
     project: { findFirst: vi.fn(), findMany: vi.fn(async () => [{ id: 'work', name: '作品甲' }]) },
     frameosToolboxAsset: { findMany: vi.fn() },
@@ -31,7 +32,7 @@ import { POST } from '@/app/api/frameos/materials/bulk-delete/route'
 
 const time = new Date('2026-10-14T00:00:00Z')
 const material = (id: string, values = {}) => ({
-  id, userId: 'manager-1', projectId: 'global', source: 'upload',
+  id, userId: 'manager-1', projectId: 'global', source: 'upload', metadata: { assetAuthor: 'asset-child' },
   updatedAt: time, deletedAt: null, resultUrl: 'asset.jpg', storageKey: 'asset.jpg', ...values,
 })
 const request = (body: unknown) => buildMockRequest({
@@ -43,7 +44,7 @@ describe('material bulk trash permissions and atomicity', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     auth.mockResolvedValue({ session: { user: {
-      id: 'manager-1', workspaceOwnerId: 'manager-1', actorId: 'asset-child', role: 'asset',
+      id: 'manager-1', workspaceOwnerId: 'manager-1', actorId: 'asset-child', role: 'asset', permissions: ['bulkMaterialTrash'],
     } } })
     db.project.findFirst.mockResolvedValue({ id: 'project-1' })
     db.frameosMaterial.findMany.mockResolvedValue([material('a'), material('b')])
@@ -71,7 +72,7 @@ describe('material bulk trash permissions and atomicity', () => {
     const ids = ['old', 'live', 'role', 'canvas', 'pending', 'video', 'take', 'look', 'copy']
     db.frameosMaterial.findMany.mockResolvedValueOnce(ids.map(id => material(id, {
       source: 'toolbox', type: ['video', 'take'].includes(id) ? 'video' : 'image', status: id === 'pending' ? 'processing' : 'ready',
-      storageKey: `key-${id}`, resultUrl: null, metadata: id === 'role' ? { voiceMaterialId: 'voice' } : {},
+      storageKey: `key-${id}`, resultUrl: null, metadata: { assetAuthor: 'asset-child', ...(id === 'role' ? { voiceMaterialId: 'voice' } : {}) },
     }))).mockResolvedValueOnce([{ metadata: { lookOf: 'look' } }, { projectId: 'hidden', metadata: { inheritedFrom: { projectId: 'work', materialId: 'copy' } } }])
     db.frameosToolboxAsset.findMany.mockResolvedValueOnce(ids.map(id => ({ materialId: id, id: `task-${id}`, source: id === 'canvas' ? 'canvas' : 'batch_workflow' })))
     db.batchItem.findMany.mockResolvedValueOnce([{ batchRun: { projectId: 'work' }, stageOutputs: {
@@ -88,8 +89,17 @@ describe('material bulk trash permissions and atomicity', () => {
     expect(db.frameosMaterial.updateMany).toHaveBeenCalledTimes(2)
   })
 
+  it('requires separate bulk permission and retains other creators’ materials by default', async () => {
+    auth.mockResolvedValueOnce({ session: { user: { id: 'manager-1', actorId: 'asset-child', role: 'asset' } } })
+    expect((await POST(request({ materialIds: ['a'] }), context)).status).toBe(403)
+    expect(db.frameosMaterial.updateMany).not.toHaveBeenCalled()
+    db.frameosMaterial.findMany.mockResolvedValueOnce([material('a'), material('b', { metadata: { assetAuthor: 'other' } })])
+    expect(await (await POST(request({ materialIds: ['a', 'b'] }), context)).json()).toMatchObject({ materialIds: ['a'], skippedCount: 1 })
+    expect(db.opsAuditLog.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ targetId: 'a', operatorUserId: 'asset-child' })] })
+  })
+
   it('trashes unused clips but skips workflow voices, other generated audio and videos', async () => {
-    const clip = { source: 'creative', type: 'audio', metadata: { originType: 'workflow-voice-clip' } }
+    const clip = { source: 'creative', type: 'audio', metadata: { originType: 'workflow-voice-clip', createdBy: 'asset-child' } }
     db.frameosMaterial.findMany.mockResolvedValueOnce([material('a', clip), material('b', clip),
       material('c', { ...clip, type: 'video' }), material('d', { ...clip, metadata: {} })])
     db.$queryRaw.mockResolvedValueOnce([{ id: 'b', bound: 1n }])

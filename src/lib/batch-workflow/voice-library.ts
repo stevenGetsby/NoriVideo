@@ -139,6 +139,11 @@ export async function syncWorkflowVoice(tx: Prisma.TransactionClient, ctx: Conte
     } })
     materialId = created.id
   }
+  if (!materialId) throw conflict()
+  await tx.opsAuditLog.create({ data: {
+    operatorUserId: getWorkspaceActor(ctx.session).actorId, scope: 'materials', action: 'material.workflowVoice',
+    targetType: 'material', targetId: target?.id ?? materialId, afterJson: { projectId: imageScope.projectId, replaced: plan.replace },
+  } })
   const asset = ctx.asset
   return { ...asset, materialId, versions: asset.versions.map((v, index) => index === asset.selectedVersionIndex ? { ...v, materialId } : v),
     voiceMaterialId: voice.id, voiceMaterialTitle: voice.title || '角色绑定音色', voiceMaterialUrl: voice.resultUrl || voice.storageKey }

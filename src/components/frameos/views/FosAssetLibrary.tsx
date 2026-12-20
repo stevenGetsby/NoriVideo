@@ -23,7 +23,8 @@ import {
   type FrameosAssetCategory,
 } from '@/lib/frameos/material-category'
 import { isInheritedMaterial, isUserManagedMaterial } from '@/lib/frameos/material-inherit'
-import { hasAccountPermissions } from '@/lib/account/permissions'
+import { hasAccountPermissions, isWorkspaceOwnerRole } from '@/lib/account/permissions'
+import { memberControls } from '@/lib/account/member-controls'
 import { MaterialUploadDialog } from './FosMaterialLibrary'
 import { fetchAllFrameosMaterials } from '../materials/fetch-all-materials'
 import { fetchAllProjectOptions } from '../works/fetch-all-projects'
@@ -56,6 +57,7 @@ interface Asset {
   imageUrls: string[]
   poses: number
   /** Set for rows people manage themselves: uploads and copies inherited from another 作品. */
+  canTrash?: boolean
   uploadMaterialId?: string
   inherited?: boolean
   materialId?: string
@@ -167,6 +169,7 @@ function mapClassifiedMaterial(material: FrameosMaterialItem, sourceLabel: strin
     ...(materialCategory === 'character' ? { voice: {
       bound: Boolean(material.voice), label: material.voice ? '角色音色' : '未绑定音色', url: material.voice?.url || null,
     } } : {}),
+    canTrash: material.canTrash,
     ...(isUserManagedMaterial(material) ? { uploadMaterialId: material.id } : {}),
     ...(inherited ? { inherited: true } : {}),
   }
@@ -479,7 +482,8 @@ export function FosAssetLibrary() {
     [category, displayed, missingVoiceOnly],
   )
   const showingLoading = loading || loadedScope !== scopeKey
-  const deletableAssets = visibleAssets.filter((asset) => Boolean(asset.uploadMaterialId))
+  const canBatch = canEditAssets && (isWorkspaceOwnerRole(session?.user?.role) || session?.user?.projectLeader || memberControls(session?.user?.permissions).trashBulk)
+  const deletableAssets = visibleAssets.filter((asset) => asset.canTrash !== false && Boolean(asset.uploadMaterialId))
   const selectedMaterialIds = deletableAssets
     .filter((asset) => selectedAssetKeys.includes(asset.key))
     .map((asset) => asset.uploadMaterialId!)
@@ -672,7 +676,7 @@ export function FosAssetLibrary() {
             >只看缺音色{voiceMissingCount > 0 ? ` (${voiceMissingCount})` : ''}</button>
           </> : null}
           <div className="fal-toolbar-actions ml-auto flex items-center gap-2">
-            {canEditAssets ? <>
+            {canBatch ? <>
               <button type="button" className="fos-btn fos-btn-ghost fos-btn-sm" disabled={showingLoading || deletableAssets.length === 0 || mutationBusy.current} onClick={() => setSelectedAssetKeys(allDeletableSelected ? [] : deletableAssets.map((asset) => asset.key))}>{allDeletableSelected ? '取消全选' : deletableIncludesInherited ? '全选上传与继承资产' : '全选上传资产'}</button>
               <button type="button" className="fos-btn fos-btn-danger fos-btn-sm" disabled={showingLoading || selectedMaterialIds.length === 0 || selectedMaterialIds.length > 200 || mutationBusy.current} title={deletableIncludesInherited ? '仅删除当前目录勾选的上传或继承资产；每批最多 200 个' : '仅删除当前目录勾选的上传资产；每批最多 200 个'} onClick={() => setBatchDeleteTarget(selectedMaterialIds)}><AppIcon name="trash" className="h-3.5 w-3.5" />批量删除{selectedMaterialIds.length > 0 ? ` (${selectedMaterialIds.length})` : ''}</button>
             </> : null}
@@ -730,7 +734,7 @@ export function FosAssetLibrary() {
                   replacing={Boolean(asset.uploadMaterialId) && replacingMaterialId === asset.uploadMaterialId}
                   replaceDisabled={replaceDisabled}
                 />
-                {asset.uploadMaterialId && canEditAssets ? <input
+                {asset.uploadMaterialId && asset.canTrash !== false && canBatch ? <input
                   type="checkbox"
                   aria-label={`选择资产 ${asset.name}`}
                   checked={selectedAssetKeys.includes(asset.key)}
@@ -739,7 +743,7 @@ export function FosAssetLibrary() {
                   onChange={(event) => setSelectedAssetKeys((current) => event.target.checked ? [...current, asset.key] : current.filter((key) => key !== asset.key))}
                 /> : null}
                 {asset.materialId && canEditAssets ? <button type="button" aria-label={`重命名资产 ${asset.name}`} title="修改资产名称" className="fal-card-rename text-[var(--fos-text-3)] hover:text-white" disabled={mutationBusy.current} onClick={() => setRenameTarget(asset)}><AppIcon name="edit" className="h-4 w-4" /></button> : null}
-                {asset.uploadMaterialId && canEditAssets ? <button
+                {asset.uploadMaterialId && asset.canTrash !== false && canEditAssets ? <button
                   type="button"
                   aria-label={`${asset.inherited ? '删除继承资产' : '删除上传资产'} ${asset.name}`}
                   title={asset.inherited ? '删除继承资产' : '删除上传资产'}

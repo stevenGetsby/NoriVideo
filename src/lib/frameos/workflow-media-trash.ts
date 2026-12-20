@@ -1,6 +1,7 @@
 import { Prisma, type FrameosMaterial } from '@prisma/client'
 import type { AuthSession } from '@/lib/api-auth'
-import { projectReadScopeWhere } from '@/lib/collaboration/access'
+import { projectReadScopeWhere, getWorkspaceActor } from '@/lib/collaboration/access'
+import { mayTrash } from '@/lib/account/member-controls'
 import { generationSource } from './generation-source'
 import { canTrashMaterial, inheritedMaterialSource } from './material-inherit'
 import { characterVoiceMaterialId } from './character-voice-reference'
@@ -127,9 +128,10 @@ export async function mediaConflicts(tx: Tx, session: AuthSession, userId: strin
 // Apply before cursor pagination so a page of protected items cannot hide later results.
 export async function unusedMaterialIds(tx: Tx, session: AuthSession, userId: string, where: Prisma.FrameosMaterialWhereInput) {
   const materials = await tx.frameosMaterial.findMany({ where: { AND: [where, { userId, deletedAt: null }] },
-    select: { id: true, type: true, source: true, metadata: true, status: true, storageKey: true, resultUrl: true } })
+    select: { id: true, projectId: true, personalOwnerId: true, type: true, source: true, metadata: true, status: true, storageKey: true, resultUrl: true } })
+  const actor = getWorkspaceActor(session)
   const links = await workflowMediaLinks(tx, userId, materials)
-  const candidates = materials.filter(m => canTrashMaterial({ ...m, businessSource: links.has(m.id) ? 'batch_workflow' : undefined }))
+  const candidates = materials.filter(m => mayTrash(actor, m) && canTrashMaterial({ ...m, businessSource: links.has(m.id) ? 'batch_workflow' : undefined }))
   const held = await mediaConflicts(tx, session, userId, candidates, links)
   const audio = candidates.filter(m => m.type === 'audio')
   for (let start = 0; start < audio.length; start += 200) {

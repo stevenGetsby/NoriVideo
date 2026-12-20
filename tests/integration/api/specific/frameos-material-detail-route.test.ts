@@ -6,6 +6,7 @@ import { buildMockRequest } from '../../../helpers/request'
 const authMock = vi.hoisted(() => vi.fn())
 const prismaMock = vi.hoisted(() => {
   const client = {
+    opsAuditLog: { create: vi.fn() },
     $queryRaw: vi.fn(),
     frameosToolboxAsset: { findMany: vi.fn() },
     batchItem: { findMany: vi.fn() },
@@ -81,7 +82,9 @@ describe('FrameOS material detail route', () => {
     prismaMock.batchItem.findMany.mockResolvedValueOnce([{ batchRun: { projectId: 'private' }, inputPayload: { sourceVideoMaterialId: video.id } }]).mockResolvedValueOnce([])
     expect((await DELETE(request('DELETE'), context)).status).toBe(409)
     expect(prismaMock.frameosMaterial.updateMany).not.toHaveBeenCalled()
+    expect(prismaMock.opsAuditLog.create).not.toHaveBeenCalled()
     expect((await DELETE(request('DELETE'), context)).status).toBe(200)
+    expect(prismaMock.opsAuditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'material.trash', targetId: video.id }) })
     expect(deleteObjectMock).not.toHaveBeenCalled()
   })
 
@@ -92,7 +95,7 @@ describe('FrameOS material detail route', () => {
     const response = await PATCH(request('PATCH', { voiceMaterialId: 'voice-1' }), context)
     expect(response.status).toBe(200)
     expect(prismaMock.frameosMaterial.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { metadata: { assetCategory: 'character', prompt: '角色', voiceMaterialId: 'voice-1' } } }))
-    expect(prismaMock.frameosMaterial.findFirst).toHaveBeenNthCalledWith(2, expect.objectContaining({ where: expect.objectContaining({ type: 'audio', status: 'ready', deletedAt: null, projectId: { in: ['project-1', 'personal', 'global', 'global-asset-hub'] } }) }))
+    expect(prismaMock.frameosMaterial.findFirst).toHaveBeenNthCalledWith(2, expect.objectContaining({ where: expect.objectContaining({ type: 'audio', status: 'ready', deletedAt: null, projectId: 'project-1', personalOwnerId: null, userId: 'owner-1' }) }))
   })
 
   it('rejects missing/other-project voice ids before modifying the role card', async () => {
@@ -412,6 +415,17 @@ describe('FrameOS material detail route', () => {
     expect(deleteObjectMock).not.toHaveBeenCalled()
   })
 
+  it('checks restore and single trash independently of ordinary asset editing', async () => {
+    const session = { user: { id: 'owner-1', actorId: 'member', workspaceOwnerId: 'owner-1', role: 'writer', permissions: ['noMaterialTrash'] } }
+    const own = { ...globalMaterial, metadata: { assetAuthor: 'member' } }
+    authMock.mockResolvedValue({ session })
+    prismaMock.frameosMaterial.findFirst.mockResolvedValueOnce(own).mockResolvedValueOnce({ ...own, deletedAt: updatedAt })
+    expect((await DELETE(request('DELETE'), context)).status).toBe(403)
+    expect((await PATCH(request('PATCH', { restore: true }), context)).status).toBe(403)
+    expect(prismaMock.frameosMaterial.updateMany).not.toHaveBeenCalled()
+    expect(prismaMock.opsAuditLog.create).not.toHaveBeenCalled()
+  })
+
   it('prevents an unassigned asset subaccount from deleting project material by id', async () => {
     authMock.mockResolvedValueOnce({
       session: {
@@ -471,7 +485,7 @@ describe('FrameOS material detail route', () => {
   })
 
   it('moves an owned personal material to an authorized project without copying it', async () => {
-    const current = { ...globalMaterial, projectId: 'personal', personalOwnerId: 'owner-1' }
+    const current = { ...globalMaterial, type: 'image', projectId: 'personal', personalOwnerId: 'owner-1' }
     const updated = { ...current, projectId: 'project-1', personalOwnerId: null, title: '共享角色' }
     prismaMock.frameosMaterial.findFirst.mockReset()
     prismaMock.frameosMaterial.findFirst.mockResolvedValueOnce(current).mockResolvedValueOnce(updated)
@@ -479,7 +493,7 @@ describe('FrameOS material detail route', () => {
     expect(response.status).toBe(200)
     expect(prismaMock.frameosMaterial.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ id: 'material-1', projectId: 'personal', updatedAt }),
-      data: { title: '共享角色', projectId: 'project-1', personalOwnerId: null },
+      data: { title: '共享角色', projectId: 'project-1', personalOwnerId: null, metadata: { assetAuthor: 'owner-1', assetShared: true } },
     }))
     await expect(response.json()).resolves.toMatchObject({ material: { id: 'material-1', projectId: 'project-1', personal: false, canEdit: true } })
   })
@@ -492,19 +506,16 @@ describe('FrameOS material detail route', () => {
     expect(prismaMock.frameosMaterial.updateMany).not.toHaveBeenCalled()
   })
 
-  it('clears only an inaccessible private voice when sharing its role card', async () => {
+  it('requires consent before sharing a card with an inaccessible private voice', async () => {
     const current = {
       ...globalMaterial, projectId: 'personal', personalOwnerId: 'owner-1', type: 'image',
       metadata: { assetCategory: 'character', voiceMaterialId: 'private-voice' },
     }
-    const updated = { ...current, projectId: 'project-1', personalOwnerId: null, metadata: { assetCategory: 'character' } }
-    prismaMock.frameosMaterial.findFirst.mockResolvedValueOnce(current).mockResolvedValueOnce(null).mockResolvedValueOnce(updated)
+    prismaMock.frameosMaterial.findFirst.mockResolvedValueOnce(current).mockResolvedValueOnce(null)
     const response = await PATCH(request('PATCH', { projectId: 'project-1' }), context)
-    expect(response.status).toBe(200)
-    expect(prismaMock.frameosMaterial.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      data: { projectId: 'project-1', personalOwnerId: null, metadata: { assetCategory: 'character' } },
-    }))
-    await expect(response.json()).resolves.toMatchObject({ voiceCleared: true, message: expect.stringContaining('已解除角色卡音色绑定'), material: { id: 'material-1' } })
+    expect(response.status).toBe(409)
+    expect(prismaMock.frameosMaterial.updateMany).not.toHaveBeenCalled()
+    expect(prismaMock.opsAuditLog.create).not.toHaveBeenCalled()
   })
 
   it('keeps a shared voice when its role card moves into an accessible project', async () => {
@@ -517,7 +528,7 @@ describe('FrameOS material detail route', () => {
     const response = await PATCH(request('PATCH', { projectId: 'project-1' }), context)
     expect(response.status).toBe(200)
     expect(prismaMock.frameosMaterial.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      data: { projectId: 'project-1', personalOwnerId: null },
+      data: { projectId: 'project-1', personalOwnerId: null, metadata: { assetAuthor: 'owner-1', assetShared: true, assetCategory: 'character', voiceMaterialId: 'shared-voice' } },
     }))
     await expect(response.json()).resolves.toMatchObject({ voiceCleared: false })
   })

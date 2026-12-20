@@ -26,7 +26,7 @@ function fixture() {
     }),
   }
   const generated = { resultUrl: 'stored.png', params: { batchRunId: 'run', batchItemId: 'item', workflowAssetId: 'a', assetCategory: 'character' } }
-  const tx = { frameosMaterial: materials, frameosToolboxAsset: { findFirst: vi.fn(async () => generated) } } as unknown as Prisma.TransactionClient
+  const tx = { opsAuditLog: { create: vi.fn() }, frameosMaterial: materials, frameosToolboxAsset: { findFirst: vi.fn(async () => generated) } } as unknown as Prisma.TransactionClient
   const ctx = { session: { user: { id: 'ws' } } as AuthSession, userId: 'ws', projectId: 'p', runId: 'run', itemId: 'item', revision: 1, voiceId: 'clip',
     asset: { id: 'a', name: 'A', kind: 'character', status: 'ready', materialId: 'main', versions: [], selectedVersionIndex: -1 } as unknown as WorkflowAssetItem }
   return { tx, rows, ctx, materials, generated }

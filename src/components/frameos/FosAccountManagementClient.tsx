@@ -1,5 +1,6 @@
 'use client'
 
+import { memberControls, defaultControls, type MemberControls } from '@/lib/account/member-controls'
 import { confirmAction } from '@/lib/ui/feedback'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
@@ -44,6 +45,7 @@ interface ManagedAccount {
   id: string
   username: string
   role: AccountRole
+  permissions?: string[]
   status: AccountStatus
   projectLeader: boolean
   isPlatformAdmin: boolean
@@ -77,6 +79,7 @@ interface AccountDraft {
   coinCredits: string
   pointCredits: string
   dailyPointLimit: string
+  memberControls?: MemberControls
   pointMode: PointMode
 }
 
@@ -88,6 +91,7 @@ const NEW_ACCOUNT_DRAFT: AccountDraft = {
   username: '',
   password: '',
   projectLeader: false,
+  memberControls: defaultControls,
   status: 'active',
   coinCredits: '0',
   pointCredits: '0',
@@ -204,6 +208,7 @@ export function FosAccountManagementClient() {
       username: account.username,
       password: '',
       projectLeader: account.projectLeader,
+      memberControls: memberControls(account.permissions),
       status: account.status,
       coinCredits: String(account.credits.coins),
       pointCredits: String(account.credits.points),
@@ -228,6 +233,8 @@ export function FosAccountManagementClient() {
             ...(isCreate ? { accountType: 'subaccount' } : {}),
             username: draft.username.trim(),
             projectLeader: draft.projectLeader,
+            memberControls: draft.memberControls,
+            expectedUpdatedAt: target?.updatedAt,
             dailyPointLimit: draft.dailyPointLimit === 'unlimited' ? 'unlimited' : Number(draft.dailyPointLimit),
             pointMode: draft.pointMode,
             ...(!isCreate ? { status: draft.status } : {}),
@@ -481,7 +488,7 @@ export function FosAccountManagementClient() {
                       <div className="flex min-w-0 items-center gap-2">
                         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fos-primary-soft)] text-[var(--fos-primary-text)]"><AppIcon name="user" className="h-4 w-4" /></span>
                         <div className="min-w-0"><strong className="block truncate" title={account.username}>{account.username}</strong>
-                          <small>{account.projectLeader ? '项目组长' : '创作成员'} · <span className={account.status === 'active' ? 'text-[var(--fos-success)]' : ''}>{account.status === 'active' ? '启用' : '停用'}</span></small>
+                          <small>{memberControls(account.permissions).viewer ? '只读成员' : account.projectLeader ? '项目组长' : '创作成员'} · <span className={account.status === 'active' ? 'text-[var(--fos-success)]' : ''}>{account.status === 'active' ? '启用' : '停用'}</span></small>
                         </div>
                       </div>
                       <div data-label="个人积分"><strong>{points(account.credits.points)}</strong>

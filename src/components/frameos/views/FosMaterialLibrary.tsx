@@ -8,7 +8,8 @@ import { MediaImage } from '@/components/media/MediaImage'
 import { apiFetch } from '@/lib/api-fetch'
 import { readApiErrorMessage } from '@/lib/api/read-error-message'
 import { toCanvasDisplayImageUrl, toDisplayImageUrl, toPlayableVideoUrl, toPlayableAudioUrl, toVideoPosterUrl } from '@/lib/media/image-url'
-import { hasAccountPermissions } from '@/lib/account/permissions'
+import { hasAccountPermissions, isWorkspaceOwnerRole } from '@/lib/account/permissions'
+import { memberControls } from '@/lib/account/member-controls'
 import { ConfirmActionDialog } from '../works/FosWorksDialogs'
 import { describeCanvasSync, readCanvasSync, renameFrameosMaterial, trashFrameosMaterials, updateFrameosMaterial } from '../materials/material-actions'
 import { notifyCanvasRevisions } from '@/lib/canvas/revision-broadcast'
@@ -119,7 +120,7 @@ function MaterialCard({
   selected: boolean
   onOpen: () => void
   onDelete: () => void
-  onToggleSelect: () => void
+  onToggleSelect?: () => void
   onRename: () => void
 }) {
   const assetCategory = frameosAssetCategoryFromMetadata(item.metadata)
@@ -130,7 +131,7 @@ function MaterialCard({
   const deleteLabel = isWorkflowMedia(item) ? (item.type === 'image' ? '删除工作流图片' : '删除工作流视频') : clip ? '删除截取音频' : inherited ? '删除继承资产' : '删除上传资产'
   return (
     <article className={`workspace-material-card relative overflow-hidden rounded-[10px] border bg-[var(--fos-bg-2)] transition-colors hover:border-[var(--fos-border-mid)] ${selected ? 'border-[var(--fos-primary)] ring-1 ring-[var(--fos-primary-border)]' : 'border-[var(--fos-border-soft)]'}`}>
-      {canTrashMaterial(item) && canEdit ? <button
+      {canTrashMaterial(item) && item.canTrash !== false && canEdit && onToggleSelect ? <button
         type="button"
         aria-label={selected ? `取消选择 ${item.title || '未命名素材'}` : `选择 ${item.title || '未命名素材'}`}
         aria-pressed={selected}
@@ -157,7 +158,7 @@ function MaterialCard({
       <div className="flex min-h-[38px] items-center justify-between gap-2 border-t border-[var(--fos-border-soft)] px-3 py-2">
         <span className="truncate text-[10px] text-[var(--fos-text-4)]">{formatDate(item.createdAt)}</span>
         <div className="flex items-center gap-2">
-          {canTrashMaterial(item) && canEdit ? <button type="button" onClick={(event) => { event.stopPropagation(); event.currentTarget.focus(); onDelete() }} title={deleteLabel} aria-label={`${deleteLabel} ${item.title || '未命名素材'}`} className="text-[var(--fos-text-4)] hover:text-[var(--fos-danger-text)]"><AppIcon name="trash" className="h-4 w-4" /></button> : null}
+          {canTrashMaterial(item) && item.canTrash !== false && canEdit ? <button type="button" onClick={(event) => { event.stopPropagation(); event.currentTarget.focus(); onDelete() }} title={deleteLabel} aria-label={`${deleteLabel} ${item.title || '未命名素材'}`} className="text-[var(--fos-text-4)] hover:text-[var(--fos-danger-text)]"><AppIcon name="trash" className="h-4 w-4" /></button> : null}
           {canEdit ? <button type="button" onClick={(event) => { event.stopPropagation(); onRename() }} title="编辑素材名称与归属" aria-label={`编辑素材 ${item.title || '未命名素材'}`} className="text-[var(--fos-text-4)] hover:text-[var(--fos-text-1)]"><AppIcon name="edit" className="h-4 w-4" /></button> : null}
         </div>
       </div>
@@ -468,6 +469,9 @@ export function FosMaterialLibrary({
 } = {}) {
   const { data: session } = useSession()
   const canEditAssets = hasAccountPermissions({ role: session?.user?.role, permissions: session?.user?.permissions }, ['assetWrite'])
+  const rights = memberControls(session?.user?.permissions)
+  const elevated = isWorkspaceOwnerRole(session?.user?.role) || session?.user?.projectLeader
+  const canBatch = canEditAssets && (elevated || rights.trashBulk)
   const [materials, setMaterials] = useState<FrameosMaterialItem[]>([])
   const [directoryOpen, setDirectoryOpen] = useState(false)
   const [directoryQuery, setDirectoryQuery] = useState('')
@@ -693,7 +697,7 @@ export function FosMaterialLibrary({
     : materials.filter((item) => frameosAssetCategoryFromMetadata(item.metadata) === categoryFilter),
   [categoryFilter, materials])
   const deletableVisibleMaterials = useMemo(
-    () => visibleMaterials.filter((item) => canTrashMaterial(item) && item.canEdit !== false),
+    () => visibleMaterials.filter((item) => canTrashMaterial(item) && item.canTrash !== false && item.canEdit !== false),
     [visibleMaterials],
   )
   const includesGenerated = deletableVisibleMaterials.some(item => isVoiceClipMaterial(item) || isWorkflowMedia(item))
@@ -921,7 +925,7 @@ export function FosMaterialLibrary({
             {creator && !creatorOptions.some(option => option.id === creator) ? <option value={creator}>账号已不可用</option> : null}
             {creatorOptions.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
           </select>
-          {canEditAssets ? <button type="button" aria-pressed={unusedOnly}
+          {canEditAssets && (elevated || rights.trashOwn) ? <button type="button" aria-pressed={unusedOnly}
             className={`fos-btn shrink-0 ${unusedOnly ? 'fos-btn-primary' : 'fos-btn-soft'}`}
             title="仅显示当前可移入回收站的素材。删除前将再次核对引用。"
             onClick={() => { setSelectedIds([]); setUnusedOnly(value => !value) }}>
@@ -929,8 +933,8 @@ export function FosMaterialLibrary({
           </button> : null}
           {(unusedOnly || sourceFilter !== 'all' || categoryFilter !== 'all' || timeFilter !== 'all' || creator.trim()) ? <button type="button" className="fos-btn fos-btn-ghost" onClick={() => { setUnusedOnly(false); setSourceFilter('all'); setCategoryFilter('all'); setTimeFilter('all'); setCreator('') }}>清除筛选</button> : null}
           <div className="ml-auto flex items-center gap-2">
-            {canEditAssets ? <button type="button" className="fos-btn fos-btn-ghost" data-material-select-all disabled={deletableVisibleMaterials.length === 0} onClick={() => setSelectedIds(allVisibleSelected ? [] : deletableVisibleMaterials.map((item) => item.id))}>{allVisibleSelected ? '取消全选' : includesGenerated ? '全选可移除素材' : deletableIncludesInherited ? '全选上传与继承素材' : '全选上传素材'}</button> : null}
-            {canEditAssets ? <button
+            {canBatch ? <button type="button" className="fos-btn fos-btn-ghost" data-material-select-all disabled={deletableVisibleMaterials.length === 0} onClick={() => setSelectedIds(allVisibleSelected ? [] : deletableVisibleMaterials.map((item) => item.id))}>{allVisibleSelected ? '取消全选' : includesGenerated ? '全选可移除素材' : deletableIncludesInherited ? '全选上传与继承素材' : '全选上传素材'}</button> : null}
+            {canBatch ? <button
               type="button"
               className="fos-btn fos-btn-danger"
               disabled={selectedVisibleIds.length === 0 || selectedVisibleIds.length > 200 || batchDeleting || loading}
@@ -953,7 +957,7 @@ export function FosMaterialLibrary({
             selected={selectedIds.includes(item.id)}
             onOpen={() => setDetail(item)}
             onDelete={() => { deleteTrigger.current = document.activeElement as HTMLElement; setDeleteError(null); setDeleteTarget(item) }}
-            onToggleSelect={() => setSelectedIds((current) => current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id])}
+            onToggleSelect={canBatch ? () => setSelectedIds((current) => current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id]) : undefined}
             onRename={() => openMaterialEditor(item)}
           />)}</div>
           {!loading && materials.length > 0 ? <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
