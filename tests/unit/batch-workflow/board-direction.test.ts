@@ -7,6 +7,23 @@ it('finds adjacent hand differences and respects explicit handovers',()=>{
   expect(boardWarnings(shots).join()).toContain('「杯」')
   expect(boardWarnings([shots[0],{...shots[1],videoPrompt:'换手后，'+shots[1].videoPrompt}])).toEqual([])
 })
+const plans = ['明早去看日出。', '请记得带雨伞。', '我们明天见。'].map((quote,i) => ({
+  start:i+1,end:i+1,opening:'门前',closing:'屋里',design:'近景',quote,
+}))
+const segments = plans.map(({start,end,quote}) => ({ start,end,units:[{ dialogueLines:[{speaker:'门外的旅客',text:`“${quote}”`}] }] }))
+it('matches quoted dialogue text in each segment',()=>{
+  expect(readDirections({plan:plans},segments)).toEqual(plans)
+})
+it('reports all mismatched quotes including the actual neighboring segment',()=>{
+  const plan=[plans[0],{...plans[1],quote:plans[0].quote},{...plans[2],quote:'不存在的台词'}]
+  expect(()=>readDirections({plan},segments)).toThrow(/第 2 段.*第 1 段.*第 3 段/s)
+})
+it('does not use speaker names, join separate lines or ignore punctuation',()=>{
+  for (const quote of ['门外的旅客','今晚有风','明早去看日出！']) {
+    const units=[{dialogueLines:[...segments[0].units[0].dialogueLines,{text:'今晚'},{text:'有风'}]}]
+    expect(()=>readDirections({plan:[{...plans[0],quote}]},[{start:1,end:1,units}])).toThrow('逐字')
+  }
+})
 it('requires evidence in the matching segment and ordered ranges',()=>{
   const ranges=[{start:3,end:4,units:[{visualAction:'He opens the door'}]}]
   const row={start:3,end:4,opening:'Hallway',closing:'Bedroom',design:'close up',quote:'opens the door'}
