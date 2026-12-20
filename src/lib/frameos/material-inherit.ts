@@ -76,7 +76,13 @@ export function isUserManagedMaterial(material: { source: string; metadata?: unk
   return material.source === 'upload' || isInheritedMaterial(material)
 }
 
-type TrashCandidate = { type?: string; source: string; metadata?: unknown }
+type TrashCandidate = { type?: string; source: string; metadata?: unknown; status?: string; businessSource?: string }
+
+export function isWorkflowMedia(material: TrashCandidate): boolean {
+  return material.source === 'toolbox' && material.businessSource === 'batch_workflow'
+    && (material.type === 'image' || material.type === 'video')
+    && (material.status === 'ready' || material.status === 'failed')
+}
 
 export function isVoiceClipMaterial(material: TrashCandidate): boolean {
   const origin = record(material.metadata).originType
@@ -86,7 +92,7 @@ export function isVoiceClipMaterial(material: TrashCandidate): boolean {
 
 // Trashing a clip does not grant permission to move or replace generated files.
 export function canTrashMaterial(material: TrashCandidate): boolean {
-  return isUserManagedMaterial(material) || isVoiceClipMaterial(material)
+  return isUserManagedMaterial(material) || isVoiceClipMaterial(material) || isWorkflowMedia(material)
 }
 
 export function materialOrigin(material: { source: string; metadata?: unknown }): MaterialOrigin {

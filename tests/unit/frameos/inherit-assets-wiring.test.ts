@@ -35,8 +35,8 @@ describe('who may change an inherited copy', () => {
       }
       expect(text, file).not.toMatch(/material\.source !== 'upload'/)
     }
-    expect(source('src/app/api/frameos/materials/[materialId]/route.ts')).toContain('只能删除上传素材、继承素材或截取音频。')
-    expect(source('src/app/api/frameos/materials/bulk-delete/route.ts')).toContain('只能删除上传素材、继承素材或截取音频。')
+    expect(source('src/app/api/frameos/materials/[materialId]/route.ts')).toContain('workflowMediaLinks(')
+    expect(source('src/app/api/frameos/materials/bulk-delete/route.ts')).toContain('workflowMediaLinks(')
   })
 
   it('turns a replaced inherited picture into a fresh upload', () => {

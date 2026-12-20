@@ -7,7 +7,10 @@ const authMock = vi.hoisted(() => vi.fn())
 const prismaMock = vi.hoisted(() => {
   const client = {
     $queryRaw: vi.fn(),
+    frameosToolboxAsset: { findMany: vi.fn() },
+    batchItem: { findMany: vi.fn() },
     project: {
+      findMany: vi.fn(async () => []),
       findFirst: vi.fn(),
     },
     frameosMaterial: {
@@ -71,6 +74,17 @@ function request(method: 'PATCH' | 'DELETE', body?: unknown) {
 }
 
 describe('FrameOS material detail route', () => {
+  it('rechecks workflow inputs before trashing legacy workflow video and preserves the file', async () => {
+    const video = { ...globalMaterial, type: 'video', status: 'ready', source: 'toolbox' }
+    prismaMock.frameosMaterial.findFirst.mockResolvedValue(video)
+    prismaMock.frameosToolboxAsset.findMany.mockResolvedValue([{ materialId: video.id, id: 'task', params: { batchRunId: 'run' } }])
+    prismaMock.batchItem.findMany.mockResolvedValueOnce([{ batchRun: { projectId: 'private' }, inputPayload: { sourceVideoMaterialId: video.id } }]).mockResolvedValueOnce([])
+    expect((await DELETE(request('DELETE'), context)).status).toBe(409)
+    expect(prismaMock.frameosMaterial.updateMany).not.toHaveBeenCalled()
+    expect((await DELETE(request('DELETE'), context)).status).toBe(200)
+    expect(deleteObjectMock).not.toHaveBeenCalled()
+  })
+
   it('binds a ready same-project voice to an uploaded role card without changing file type', async () => {
     const card = { ...globalMaterial, type: 'image', projectId: 'project-1', metadata: { assetCategory: 'character', prompt: '角色' } }
     prismaMock.frameosMaterial.findFirst.mockReset()

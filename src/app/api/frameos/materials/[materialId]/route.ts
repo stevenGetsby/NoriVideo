@@ -23,6 +23,7 @@ import { MAX_MATERIAL_TITLE_LENGTH } from '@/lib/frameos/upload-file-policy'
 import { characterVoiceMaterialId, withCharacterVoiceMaterial } from '@/lib/frameos/character-voice-reference'
 import { assertCharacterVoiceNotBound } from '@/lib/frameos/character-voice-service'
 import { canTrashMaterial, isUserManagedMaterial } from '@/lib/frameos/material-inherit'
+import { mediaConflicts, workflowMediaLinks } from '@/lib/frameos/workflow-media-trash'
 import { workflowClipConflicts } from '@/lib/frameos/workflow-clip-conflicts'
 import { materialNodeSyncPatch } from '@/lib/canvas/material-node-sync'
 import { syncMaterialToCanvasNodes } from '@/lib/canvas/sync-material-to-canvas-nodes'
@@ -297,10 +298,12 @@ export const DELETE = apiHandler(async (
     if (!material || !canActorAccessMaterial(session, material)) throw new ApiError('NOT_FOUND')
     await requireMaterialProjectAccess(tx, session, material.projectId)
     if (material.deletedAt) return material
-    if (!canTrashMaterial(material)) {
-      throw new ApiError('FORBIDDEN', { message: '只能删除上传素材、继承素材或截取音频。其他产物请在对应工作流中管理。' })
+    const links = await workflowMediaLinks(tx, actor.workspaceOwnerId, [material])
+    if (!canTrashMaterial({ ...material, businessSource: links.has(material.id) ? 'batch_workflow' : undefined })) {
+      throw new ApiError('FORBIDDEN', { message: '仅支持移除上传、继承、截取音频和已结束生成的工作流图片或视频。' })
     }
-    const held = (await workflowClipConflicts(tx, actor.workspaceOwnerId, [material])).get(material.id)
+    const media = await mediaConflicts(tx, session, actor.workspaceOwnerId, [material], links)
+    const held = media.get(material.id) || (await workflowClipConflicts(tx, actor.workspaceOwnerId, [material])).get(material.id)
     if (held) throw new ApiError('CONFLICT', { message: held })
     if (material.type === 'audio') await assertCharacterVoiceNotBound(tx, actor.workspaceOwnerId, [material.id])
 
