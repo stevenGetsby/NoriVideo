@@ -680,6 +680,7 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
   }, [])
 
   const safeGenerateVideos = useCallback(async (opts?: {
+    confirmReroll?: boolean
     shotIds?: string[]
     forceRerun?: boolean
     updatedStoryboard?: StoryboardArtifact
@@ -1024,7 +1025,11 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
           isMixed={modelMismatchSummary.isMixed}
           running={running}
           onRerollAll={() => void handleRerollAll()}
-          onRerollStaleShots={(staleIds) => runGenerateVideos({ shotIds: staleIds, forceRerun: true })}
+          onRerollStaleShots={(staleIds) => runGenerateVideos({
+            shotIds: staleIds,
+            forceRerun: true,
+            ...(staleIds.length > 1 ? { confirmReroll: true } : {}),
+          })}
         />
       ) : null}
 
