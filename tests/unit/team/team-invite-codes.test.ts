@@ -15,9 +15,19 @@ const db = vi.hoisted(() => ({
 
 const prismaMock = vi.hoisted(() => {
   const tx = {
-    $queryRaw: vi.fn(async (sqlObj: { strings?: readonly string[] }) => {
-      db.lockQueries.push((sqlObj?.strings || []).join(' '))
-      return [{ id: 'locked' }]
+    $queryRaw: vi.fn(async (sqlObj: { strings?: readonly string[]; values?: unknown[] }) => {
+      const query = (sqlObj.strings || []).join(' ')
+      const [key, excluded, deleted] = sqlObj.values || []
+      db.lockQueries.push(query)
+      const row = (value?: Row) => value ? [{ ...value }] : []
+      if (query.includes('FROM team_invite_codes')) return row(db.teamInviteCodes.get(String(key)))
+      if (query.includes('FROM workspace_team_profiles')) return row(db.teamProfiles.get(String(key)))
+      if (query.includes('FROM membership_subscriptions')) return row(db.users.get(String(key))?.membershipSubscription)
+      if (query.includes('FROM user') && query.includes('COUNT(*)')) {
+        return [{ cnt: [...db.users.values()].filter(u => u.workspaceOwnerId === key && u.id !== excluded && u.status !== deleted).length }]
+      }
+      if (query.includes('FROM user')) return row(db.users.get(String(key)))
+      throw new Error('Unexpected team lookup in test')
     }),
     user: {
       findUnique: vi.fn(async ({ where }: { where: { id?: string; name?: string } }) => {
@@ -142,6 +152,7 @@ describe('Team Invite Codes (T-prefix, zero distribution coupling, seat locking)
       role: 'personal',
       accountLayer: 'personal_user',
       billingOrigin: 'self_serve',
+      membershipSubscription: { status: 'active', currentPeriodEnd: new Date(Date.now() + 86400000) },
       status: 'active',
     })
     // Seat limit = 2 (1 owner + 1 member slot)
@@ -198,6 +209,17 @@ describe('Team Invite Codes (T-prefix, zero distribution coupling, seat locking)
       code: 'CONFLICT',
       details: expect.objectContaining({ code: 'TEAM_SEAT_LIMIT_REACHED' }),
     })
+  })
+
+  it('rejects missing, expired and inactive self-service subscriptions before issuing an invite', async () => {
+    db.teamProfiles.set('studio', { mode: 'team', seatLimit: 2, teamSeatsFrozen: false })
+    for (const membershipSubscription of [null, { status: 'active', currentPeriodEnd: new Date(0) },
+      { status: 'expired', currentPeriodEnd: new Date(Date.now() + 86400000) }]) {
+      db.users.set('studio', { id: 'studio', role: 'personal', billingOrigin: 'self_serve', membershipSubscription })
+      await expect(createTeamInviteCode({ workspaceOwnerId: 'studio', createdByUserId: 'studio', maxUses: 1 }))
+        .rejects.toMatchObject({ code: 'FORBIDDEN', details: { code: 'TEAM_SUBSCRIPTION_EXPIRED' } })
+    }
+    expect(db.teamInviteCodes.size).toBe(0)
   })
 
   it('blocks frozen teams and revoked invite codes', async () => {
