@@ -85,7 +85,7 @@ try {
   assert.equal(await dialog.getByText('每日用量上限（积分）').count(), 1, '创建弹窗应包含每日用量上限字段')
   await dialog.locator('input').first().fill(managerName)
   await dialog.getByPlaceholder('至少 8 位').fill('UiCheckPassw0rd!')
-  await dialog.getByLabel('每日用量模式').selectOption('limited')
+  await dialog.getByRole('button', { name: '设置每日积分上限', exact: true }).click()
   await dialog.getByLabel('每日用量上限（积分）').fill('1200')
   await page.screenshot({ path: path.join(artifacts, '01-create-dialog.png') })
   await dialog.getByRole('button', { name: '创建账号' }).dispatchEvent('click')
@@ -152,7 +152,7 @@ try {
   await newCard.getByRole('button', { name: '编辑账号' }).dispatchEvent('click')
   await dialog.waitFor({ state: 'visible' })
   assert.equal(await dialog.getByLabel('每日用量上限（积分）').inputValue(), '0')
-  await dialog.getByLabel('每日用量模式').selectOption('unlimited')
+  await dialog.getByRole('button', { name: '不限量', exact: true }).click()
   accountWrites.length = 0
   await dialog.getByRole('button', { name: '保存修改' }).dispatchEvent('click')
   await newCard.getByText('unlimited · 不限量', { exact: true }).waitFor()

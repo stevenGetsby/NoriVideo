@@ -184,7 +184,14 @@ export function SkillLibraryModal({
 }: SkillLibraryModalProps) {
   const [activeTab, setActiveTab] = useState<LibraryTab>('skills')
   const [editorSubTab, setEditorSubTab] = useState<SkillEditorSubTab>('prompt')
-  const [aiPaneOpen, setAiPaneOpen] = useState(true)
+  const [aiPaneOpen, setAiPaneOpen] = useState(() => typeof window === 'undefined' || !window.matchMedia?.('(max-width: 1024px)').matches)
+  const revealAiPane = useRef(false)
+  const handleAiPane = useCallback((element: HTMLElement | null) => {
+    if (element && revealAiPane.current) {
+      revealAiPane.current = false
+      element.scrollIntoView?.({ block: 'start' })
+    }
+  }, [])
   const [showLiveDiff, setShowLiveDiff] = useState(false)
 
   // -------- Tab 1: Skill Studio state --------
@@ -1318,7 +1325,10 @@ export function SkillLibraryModal({
                   className={`wf-btn wf-btn-sm ${aiPaneOpen ? 'wf-btn-subtle is-pressed' : 'wf-btn-ghost'}`}
                   aria-pressed={aiPaneOpen}
                   data-testid="wf-studio-ai-toggle"
-                  onClick={() => setAiPaneOpen((v) => !v)}
+                  onClick={() => {
+                    revealAiPane.current = !aiPaneOpen && Boolean(window.matchMedia?.('(max-width: 1024px)').matches)
+                    setAiPaneOpen(v => !v)
+                  }}
                 >
                   <AppIcon name="sparkles" className="h-3.5 w-3.5" />
                   <span>AI 优化助手</span>
@@ -2197,7 +2207,7 @@ export function SkillLibraryModal({
 
               {/* Right Collapsible Rail: AI Prompt Optimization Assistant */}
               {aiPaneOpen && !creatingSkill && selectedSkill ? (
-                <aside className="wf-studio-ai-pane" aria-label="AI 提示词优化助手" data-testid="wf-studio-ai-pane">
+                <aside ref={handleAiPane} className="wf-studio-ai-pane" aria-label="AI 提示词优化助手" data-testid="wf-studio-ai-pane">
                   <div className="wf-studio-ai-head">
                     <div className="flex items-center gap-2">
                       <AppIcon name="sparkles" className="h-3.5 w-3.5 text-[var(--fos-primary-text)]" />

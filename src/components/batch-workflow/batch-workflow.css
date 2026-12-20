@@ -11276,6 +11276,65 @@ html[data-nori-theme="light"] :is(.wf-asset-card:hover, .wf-reel-card:hover) {
   }
 }
 
+/* Keep the title and actions on independent rows before their combined width exceeds the dialog. */
+@media (max-width: 1100px) {
+  .wf-studio-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    padding: 10px 14px;
+  }
+  .wf-studio-head-left, .wf-studio-head-right { display: contents; }
+  .wf-studio-head .wf-modal-title { grid-area: 1 / 1; min-width: 0; }
+  .wf-studio-head [aria-label="关闭工作室"] { grid-area: 1 / 2; justify-self: end; }
+  .wf-studio-head .wf-mode-pill { grid-area: 2 / 1; justify-self: start; }
+  .wf-studio-head [data-testid="wf-studio-ai-toggle"] { grid-area: 2 / 2; }
+  /* The catalog already has the same upload action. */
+  .wf-studio-head [data-testid="wf-studio-head-upload-package"] { display: none; }
+}
+
+@media (max-width: 1024px) {
+  .wf-modal.wf-studio-modal { height: calc(100dvh - 40px); max-height: 920px; }
+  .wf-studio-modal :is(.wf-studio-body, .wf-studio-body.has-ai-pane, .wf-modal-split) {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .wf-studio-modal :is(.wf-modal-sidebar, .wf-modal-main, .wf-studio-ai-pane) {
+    flex: none;
+    min-width: 0;
+    max-height: none;
+    overflow: visible;
+    padding: 12px;
+    overflow-wrap: anywhere;
+  }
+  .wf-studio-modal .wf-modal-sidebar { max-height: max(220px, 34dvh); overflow-y: auto; }
+  .wf-studio-modal .wf-studio-nav-item { flex: none; }
+  .wf-studio-modal .wf-studio-ai-pane { padding: 0; }
+  .wf-studio-modal .wf-studio-ai-body { overflow: visible; }
+  .wf-studio-modal :is(.wf-studio-prompt-bar, .wf-studio-foot-actions, .wf-studio-foot-left) { flex-wrap: wrap; }
+  .wf-studio-modal .wf-studio-foot { padding: 10px 12px; gap: 8px; }
+}
+
+@media (max-width: 520px) {
+  .wf-studio-head { padding: 8px 10px; }
+  .wf-studio-head .wf-modal-title { font-size: 14px; }
+  .wf-studio-head .wf-mode-pill { grid-column: 1 / -1; justify-self: stretch; }
+  .wf-studio-head .wf-mode-pill-btn { flex: 1; justify-content: center; padding: 6px 3px; min-height: 36px; font-size: 12px; }
+  .wf-studio-head .wf-mode-pill-btn svg { display: none; }
+  .wf-studio-head [data-testid="wf-studio-ai-toggle"] { grid-area: 3 / 1 / 4 / -1; min-height: 34px; }
+  .wf-studio-modal .wf-studio-foot { flex-direction: column; align-items: stretch; }
+  .wf-studio-modal .wf-studio-foot-actions { justify-content: flex-end; }
+  .wf-studio-modal .wf-studio-changenote { width: 100%; }
+  .wf-studio-modal .wf-studio-foot-actions .wf-btn { max-width: 100%; white-space: normal; height: auto; min-height: 40px; }
+}
+
+@media (max-height: 560px) and (max-width: 1024px) {
+  .wf-modal.wf-studio-modal { overflow-y: auto; }
+  .wf-studio-modal :is(.wf-studio-body, .wf-modal-split) { flex: none; overflow: visible; }
+}
+
 @media (max-width: 768px) {
   .wf-workbench-scroll {
     --wf-scroll-pad-top: 12px;

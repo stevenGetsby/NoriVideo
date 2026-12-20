@@ -1854,7 +1854,7 @@ try {
   await accounts.getByText('禁止生成 · 上限 0', { exact: true }).waitFor()
   await accounts.getByRole('button', { name: '编辑' }).click()
   assert.equal(await accountDialog.getByLabel('每日用量上限（积分）').inputValue(), '0', 'Zero must survive reopening the editor')
-  await accountDialog.getByLabel('每日用量模式').selectOption('unlimited')
+  await accountDialog.getByRole('button', { name: '不限量', exact: true }).click()
   await accountDialog.getByRole('button', { name: '保存修改' }).click()
   await accounts.getByText('unlimited · 不限量', { exact: true }).waitFor()
   assert.equal(await accounts.getByText('今日额度已用尽', { exact: true }).count(), 0)
