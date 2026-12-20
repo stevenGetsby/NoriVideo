@@ -8,6 +8,15 @@ const own = { projectId: 'project', metadata: { assetAuthor: 'me' } }
 const shared = { projectId: 'project', metadata: { creatorId: 'me' } }
 
 describe('explicit member rights', () => {
+  it('expires even an elevated member at the boundary without changing stored rights', () => {
+    const permissions = ['sharedMaterialTrash', 'bulkMaterialTrash', `memberUntil:${Date.now() - 1}`]
+    expect(effectiveAccountPermissions('writer', permissions)).toEqual(['read', 'memberViewer'])
+    expect(hasAccountPermissions({role:'writer', permissions}, ['assetWrite'])).toBe(false)
+    expect(trashRights({...member, projectLeader:true, accountPermissions:permissions})).toEqual({ own:false, shared:false, bulk:false })
+    expect(memberControls([`memberUntil:${Date.now() + 60000}`]).viewer).toBe(false)
+    expect(memberControls(['memberUntil:invalid']).viewer).toBe(true)
+  })
+
   it('keeps historical reviewer accounts creative unless explicitly changed', () => {
     expect(hasAccountPermissions({ role: 'reviewer', permissions: ['read'] }, ['assetWrite'])).toBe(true)
     const accountPermissions = effectiveAccountPermissions('reviewer', ['memberViewer'])

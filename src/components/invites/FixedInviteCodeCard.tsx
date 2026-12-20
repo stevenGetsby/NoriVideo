@@ -343,7 +343,7 @@ export function FixedInviteCodeCard({
             </div>
           )}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span>有效天数从保存起算，试用从注册起算。</span>
+            <span>有效天数从保存起算，个人试用从首次成功激活时起算。</span>
             <button type="button" className="fos-btn fos-btn-primary" data-testid="save-batch" onClick={submit}>
               {saving ? '保存中…' : '保存为新批次'}
             </button>

@@ -1,4 +1,4 @@
-import { MEMBER_FLAGS } from './member-controls'
+import { MEMBER_FLAGS, memberControls } from './member-controls'
 
 export const ACCOUNT_ROLES = ['super_admin', 'admin', 'personal', 'writer', 'asset', 'storyboard', 'reviewer'] as const
 export const MANAGEMENT_ROLES = ['super_admin', 'admin'] as const
@@ -185,7 +185,7 @@ export function effectiveAccountPermissions(
 ): AccountPermission[] {
   const normalizedRole = normalizeAccountRole(role)
   const flags = MEMBER_FLAGS.filter(flag => Array.isArray(assignedPermissions) && assignedPermissions.includes(flag))
-  if (isSubaccountRole(normalizedRole) && flags.includes('memberViewer')) return ['read', 'memberViewer']
+  if (isSubaccountRole(normalizedRole) && memberControls(assignedPermissions).viewer) return ['read', 'memberViewer']
   const granted = new Set<AccountPermission>()
   const isPersonalLayer = normalizedRole === 'personal' || context?.accountLayer === 'personal_user'
 
@@ -227,7 +227,7 @@ export function hasAccountPermissions(
   },
   required: readonly AccountPermission[],
 ): boolean {
-  const viewer = isSubaccountRole(normalizeAccountRole(account.role)) && Array.isArray(account.permissions) && account.permissions.includes('memberViewer')
+  const viewer = isSubaccountRole(normalizeAccountRole(account.role)) && memberControls(account.permissions).viewer
   if (viewer) return required.every(permission => permission === 'read' || permission === 'memberViewer')
   const granted = new Set(
     Array.isArray(account.permissions) && account.permissions.length > 0

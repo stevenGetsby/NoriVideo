@@ -17,6 +17,9 @@ interface TeamInvitePreview {
   label?: string
   remainingSeats?: number
   remainingUses?: number
+  identity?: string
+  memberDays?: number | null
+  dailyLimit?: number | null
   expiresAt?: string | null
   reason?: string
 }
@@ -130,6 +133,9 @@ export function TeamJoinClient({ initialCode = '' }: { initialCode?: string }) {
           ) : preview?.valid ? (
             <p className="mt-1.5 text-[12px] text-emerald-400" data-testid="team-join-preview-valid">
               将加入团队「<strong>{preview.teamName}</strong>」· 当前剩余 {preview.remainingSeats} 个可用席位
+              <br />{preview.identity}{preview.memberDays ? ` · 加入 ${preview.memberDays} 天后转为只读` : ''}
+              {preview.dailyLimit != null && preview.identity !== '只读成员' ? ` · 每日上限 ${preview.dailyLimit} 积分` : ''}
+              {preview.expiresAt && <><br />邀请码有效至 {new Date(preview.expiresAt).toLocaleString('zh-CN')}</>}
             </p>
           ) : preview && !preview.valid ? (
             <p className="mt-1.5 text-[12px] text-amber-300" data-testid="team-join-preview-invalid">

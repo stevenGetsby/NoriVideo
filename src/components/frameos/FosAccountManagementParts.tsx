@@ -70,6 +70,8 @@ interface CreditLedgerPayload {
 
 interface AccountDraft {
   memberControls?: MemberControls
+  memberUntil?: number | null
+  extendDays?: string
   accountType: 'manager' | 'subaccount'
   managerId: string
   username: string
@@ -287,6 +289,10 @@ export function AccountDialog({
 
               {controls ? <fieldset className="mt-5 min-w-0 text-[12px]">
                 <legend className="font-semibold text-[var(--fos-text-1)]">成员权限</legend>
+                {draft.memberUntil != null && <label className="mt-2 block leading-5">
+                  {draft.memberUntil <= Date.now() ? '已到期，续期后请同时选择成员身份' : '权限到期时间'} · {new Date(draft.memberUntil).toLocaleString('zh-CN')}
+                  <input className="fos-input mt-1 w-full" type="number" min={0} max={3650} value={draft.extendDays ?? ''} placeholder="续期天数，留空不变，0 表示长期有效" onChange={e=>onDraft({...draft,extendDays:e.target.value})}/>
+                </label>}
                 <div className="mt-2 flex flex-wrap gap-2">
                   {(['只读成员', '创作成员', '项目组长'] as const).map((label, index) => {
                     const selected = index === (controls.viewer ? 0 : draft.projectLeader ? 2 : 1)

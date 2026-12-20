@@ -61,6 +61,15 @@ describe('account session policy', () => {
     userFindUniqueMock.mockResolvedValue(account())
   })
 
+  it('withdraws a timed leader grant on the next request after expiry', async () => {
+    const { requireUserPermission, isErrorResponse } = await import('@/lib/api-auth')
+    userFindUniqueMock.mockResolvedValue(account({ permissions: [`memberUntil:${Date.now() - 1}`], projectLeader: true }))
+    const read = await requireUserPermission(['read'])
+    expect(isErrorResponse(read)).toBe(false)
+    if (!isErrorResponse(read)) expect(read.session.user.projectLeader).toBe(false)
+    expect(await requireUserPermission(['assetWrite'])).toMatchObject({ status: 403 })
+  })
+
   it('allows explicit viewers to read while refusing creative and project mutations, then refreshes the grant', async () => {
     const { requireUserPermission, requireUserAuth, isErrorResponse } = await import('@/lib/api-auth')
     const { withAccountPermissionContext } = await import('@/lib/account/request-context')
