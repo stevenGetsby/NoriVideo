@@ -66,6 +66,7 @@ const ACTION_KEY_PATTERN = /^[a-z][a-z0-9_]*$/
 type ServiceTask = Awaited<ReturnType<typeof readTaskRows>>[number]
 type UsageCostRow = Awaited<ReturnType<typeof readUsageCosts>>[number]
 export interface BuildServiceRecordsOverviewOptions {
+  reportPeriod?: import('./report-period').ReportPeriod
   limit?: number
   actorId?: string | null
   session?: AuthSession
@@ -615,7 +616,7 @@ function extractModelFromDescription(description: string | null | undefined): st
 
 async function readVirtualConsumeUsageCosts(
   scope: RecordScope,
-  since?: Date,
+  period?: import('./report-period').ReportPeriod,
 ): Promise<{ rows: UsageCostRow[]; virtualIds: Set<string>; truncated: boolean }> {
   const txFindMany = (prisma as unknown as {
     balanceTransaction?: { findMany?: (args: unknown) => Promise<VirtualBalanceTxRow[]> }
@@ -624,8 +625,8 @@ async function readVirtualConsumeUsageCosts(
     return { rows: [], virtualIds: new Set(), truncated: false }
   }
   const fetched = await txFindMany({
-    where: since
-      ? { AND: [consumeTransactionWhere(scope), { projectId: null, createdAt: { gte: since } }] }
+    where: period && (period.gte || period.lt)
+      ? { AND: [consumeTransactionWhere(scope), { projectId: null, createdAt: period }] }
       : { AND: [consumeTransactionWhere(scope), { projectId: null }] },
     orderBy: { createdAt: 'desc' },
     take: SERVICE_REPORT_QUERY_LIMIT + 1,
@@ -669,7 +670,7 @@ async function readVirtualConsumeUsageCosts(
   return { rows, virtualIds, truncated }
 }
 
-async function buildFilterableReport(scope: RecordScope, session?: AuthSession) {
+async function buildFilterableReport(scope: RecordScope, session?: AuthSession, period?: import('./report-period').ReportPeriod) {
   const userId = scope.ownerId
   const actorId = scope.kind === 'self' ? scope.actorId : userId
   const prismaModels = prisma as unknown as {
@@ -688,7 +689,9 @@ async function buildFilterableReport(scope: RecordScope, session?: AuthSession) 
     }
   }
 
-  const since = new Date(Date.now() - 180 * 24 * 60 * 60 * 1_000)
+  // Preserve the original window for clients that do not request a report range.
+  const window = period ?? { gte: new Date(Date.now() - 180 * 86_400_000) }
+  const dates = window.gte || window.lt ? { createdAt: window } : {}
   const [accounts, projects] = await Promise.all([
     prismaModels.user.findMany({
       where: scope.kind === 'self'
@@ -707,7 +710,7 @@ async function buildFilterableReport(scope: RecordScope, session?: AuthSession) 
   const [rawRecordsFetched, teamUsageCostsFetched, virtualUsage] = accountIds.length > 0
     ? await Promise.all([
       prismaModels.serviceUsageRecord.findMany({
-        where: { userId: scope.kind === 'self' ? actorId : { in: accountIds }, createdAt: { gte: since } },
+        where: { userId: scope.kind === 'self' ? actorId : { in: accountIds }, ...dates },
         select: {
           id: true,
           userId: true,
@@ -726,11 +729,11 @@ async function buildFilterableReport(scope: RecordScope, session?: AuthSession) 
         take: SERVICE_REPORT_QUERY_LIMIT + 1,
       }),
       prisma.usageCost.findMany({
-        where: { AND: [usageCostWhere(scope), { createdAt: { gte: since } }] },
+        where: { AND: [usageCostWhere(scope), dates] },
         orderBy: { createdAt: 'desc' },
         take: SERVICE_REPORT_QUERY_LIMIT + 1,
       }),
-      readVirtualConsumeUsageCosts(scope, since),
+      readVirtualConsumeUsageCosts(scope, window),
     ])
     : [[], [], { rows: [], virtualIds: new Set<string>(), truncated: false }] as [RawServiceUsage[], UsageCostRow[], { rows: UsageCostRow[]; virtualIds: Set<string>; truncated: boolean }]
   const rawTruncated = rawRecordsFetched.length > SERVICE_REPORT_QUERY_LIMIT
@@ -1538,7 +1541,7 @@ export async function buildServiceRecordsOverview(userId: string, options: Build
   const usageRows = buildUsageRows(tasks, usageCosts)
   const dailyUsage = buildDailyUsage(tasks, usageCosts)
   const usageSummary = buildUsageSummary(tasks, usageCosts, usageRows)
-  const report = await buildFilterableReport(scope, options.session)
+  const report = await buildFilterableReport(scope, options.session, options.reportPeriod)
   const visibleTotalSpent = scope.kind === 'self'
     ? Math.abs(toMoneyNumber((totalSpent as Prisma.GetBalanceTransactionAggregateType<{
       _sum: { amount: true }

@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma'
 import type { AuthSession } from '@/lib/api-auth'
 import { buildMockRequest } from '../../helpers/request'
 
+import { isComposeFixture } from '../../helpers/compose-fixture'
 const enabled = process.env.NORI_ASSETS_DB_TEST === '1'
 const state = vi.hoisted(() => ({ owner: '', leader: '', member: '', outsider: '' }))
 vi.mock('@/lib/api-auth', async (importOriginal) => {
@@ -49,7 +50,7 @@ describe.skipIf(!enabled)('project asset boundaries against disposable real MySQ
 
   beforeAll(async () => {
     const database = new URL(process.env.DATABASE_URL || '')
-    if (database.hostname !== '127.0.0.1' || database.port !== '33079' || database.pathname !== '/nori_assets_check') {
+    if (!isComposeFixture(database) && (database.hostname !== '127.0.0.1' || database.port !== '33079' || database.pathname !== '/nori_assets_check')) {
       throw new Error('Refusing project asset fixtures outside the disposable MySQL database')
     }
     state.owner = `owner-${randomUUID()}`

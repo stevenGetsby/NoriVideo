@@ -115,25 +115,49 @@ def severity(percent):
     return 'critical' if percent >= 90 else 'warning' if percent >= 80 else 'normal'
 
 
+def protected():
+    versions = json.loads((ROOT / 'retained.json').read_text())
+    require(isinstance(versions, list) and len(versions) == KEEP and len(set(versions)) == KEEP, 'invalid retention state')
+    images = [successful(v) for v in versions]
+    live = docker('inspect', '-f', '{{.Image}} {{.State.Health.Status}}', 'nori-app', 'norivideo-admin-1')
+    require(live.splitlines() == [images[0] + ' healthy'] * 2, 'unaccepted release or rollback')
+    for current, previous in zip(versions, images[1:]):
+        require(docker('image', 'inspect', 'norivideo:before-' + current, '-f', '{{.Id}}') == previous, 'broken rollback chain')
+    return versions
+
+
 def watch():
+    healthy = True
     for mount in ['/', '/data']:
-        _, used, free = shutil.disk_usage(mount)
+        try:
+            if mount == '/data':
+                require(os.path.ismount(mount) and os.stat(mount).st_dev != os.stat('/').st_dev, 'missing independent data mount')
+            _, used, free = shutil.disk_usage(mount)
+            require(used + free > 0, 'no usable capacity')
+        except (OSError, RuntimeError) as exc:
+            syslog.syslog(syslog.LOG_CRIT, f'{mount} unavailable: {exc}')
+            healthy = False
+            continue
         percent = (100 * used + used + free - 1) // (used + free)
         level = severity(percent)
         message = f'{mount} {level} {percent}% free={free // 2**20}MiB'
         print(message)
         if level != 'normal':
             syslog.syslog(syslog.LOG_CRIT if level == 'critical' else syslog.LOG_WARNING, message)
+    return healthy
 
 
 if __name__ == '__main__':
     os.umask(0o077)
     syslog.openlog('norivideo-build-space')
     if sys.argv[1:] == ['watch']:
-        watch()
-        sys.exit(0)
+        sys.exit(0 if watch() else 1)
     require(os.path.ismount('/data') and ROOT.resolve() == ROOT and ROOT.is_dir(), 'data mount unavailable')
     require(ROOT.stat().st_uid == 0 and ROOT.stat().st_mode & 0o077 == 0, 'build root must be private')
+    # The maintenance caller holds the common lock throughout its cleanup.
+    if sys.argv[1:] == ['protected']:
+        print(*protected(), sep='\n')
+        sys.exit(0)
     with open('/run/norivideo-cleanup.lock', 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         command, name = sys.argv[1:]

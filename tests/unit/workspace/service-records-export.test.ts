@@ -49,6 +49,15 @@ describe('service record account/model export', () => {
     })
   })
 
+  it('keeps image and video units separate regardless of order for a named model', () => {
+    const input = [record({ serviceType: 'image', units: 1 }), record({ serviceType: 'video', units: 9 })]
+    for (const order of [input, [...input].reverse()]) {
+      const rows = buildAccountModelUsageRows(order)
+      expect(rows).toHaveLength(2)
+      expect(Object.fromEntries(rows.map(r => [r.serviceType, r.units]))).toEqual({ image: 1, video: 9 })
+    }
+  })
+
   it('keeps unknown models from different service types separate', () => {
     const rows = buildAccountModelUsageRows([
       record({ modelKey: 'unknown', modelName: '未记录模型', serviceType: 'text' }),

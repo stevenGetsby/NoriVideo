@@ -23,6 +23,15 @@ describe('/api/service-records', () => {
     vi.clearAllMocks()
   })
 
+  it('queries a historical Shanghai calendar day with an exclusive upper bound', async () => {
+    const { GET } = await import('@/app/api/service-records/route')
+    const response = await GET(new NextRequest('http://localhost/api/service-records?from=2024-02-29&to=2024-02-29') as never, { params: Promise.resolve({}) })
+    expect(response.status).toBe(200)
+    expect(serviceMock.buildServiceRecordsOverview).toHaveBeenCalledWith('user-1', expect.objectContaining({
+      reportPeriod: { gte: new Date('2024-02-28T16:00:00Z'), lt: new Date('2024-02-29T16:00:00Z') },
+    }))
+  })
+
   it('passes bounded task limit query to service records overview', async () => {
     const { GET } = await import('@/app/api/service-records/route')
 

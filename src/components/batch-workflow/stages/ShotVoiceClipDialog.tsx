@@ -44,7 +44,7 @@ export function ShotVoiceClipDialog({ shotId, title, take, videoUrl, characters,
   const [sample, setSample] = useState<(VoiceClipResult & { start: number; end: number }) | null>(null)
   const [characterId, setCharacterId] = useState('')
   const [confirmed, setConfirmed] = useState(false)
-  const [sync, setSync] = useState(!!onPreviewLibrary)
+  const [sync, setSync] = useState(false)
   const [plan, setPlan] = useState<VoiceLibraryPlan | null>(null)
   const [previewError, setPreviewError] = useState('')
   const [retry, setRetry] = useState(0)
@@ -71,6 +71,7 @@ export function ShotVoiceClipDialog({ shotId, title, take, videoUrl, characters,
     audio.current?.pause()
     setListening(false)
     setConfirmed(false)
+    setSync(false)
   }, [start, end, characterId])
 
   useEffect(() => {
@@ -95,6 +96,7 @@ export function ShotVoiceClipDialog({ shotId, title, take, videoUrl, characters,
     setError('')
     try {
       const result = await onExtract({ shotId, takeIndex: take.takeIndex, taskId: take.taskId ?? null, startSec: start, endSec: end })
+      setSync(false)
       setSample({ ...result, start, end })
       setListening(false)
       setConfirmed(false)

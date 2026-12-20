@@ -266,6 +266,7 @@ describe('TopenRouter Wan 3.0 video synthesis & task polling', () => {
       resultUrl: 'https://example.com/result/video.mp4',
       videoUrl: 'https://example.com/result/video.mp4',
       durationSeconds: 6.5,
+      inputVideoSeconds: 2,
       resolution: '720p',
       aspectRatio: '9:16',
       fps: 30,

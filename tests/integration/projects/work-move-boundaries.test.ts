@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma'
 import { moveProjects } from '@/lib/works/service'
 
 // Only the dedicated disposable local MySQL runner may execute these tests.
+import { isComposeFixture } from '../../helpers/compose-fixture'
 const enabled = process.env.NORI_CORNER_DB_TEST === '1'
 const hooks = vi.hoisted(() => ({
   beforeTransaction: null as (() => Promise<unknown>) | null,
@@ -71,8 +72,8 @@ async function makeStoryProject(workId: string) {
 describe.skipIf(!enabled)('work moves against disposable real MySQL', () => {
   beforeEach(async () => {
     const database = new URL(process.env.DATABASE_URL || '')
-    if (database.hostname !== 'norivideo-corner-mysql'
-      || database.pathname !== '/nori_corner_check') {
+    if (!isComposeFixture(database) && (database.hostname !== 'norivideo-corner-mysql'
+      || database.pathname !== '/nori_corner_check')) {
       throw new Error('Refusing to run destructive test fixtures outside the isolated corner database')
     }
     const suffix = randomUUID()

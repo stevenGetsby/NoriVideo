@@ -56,7 +56,7 @@ function aggregateKey(record: ServiceUsageRecord) {
   const model = record.modelKey && record.modelKey !== 'unknown'
     ? record.modelKey
     : `unknown:${record.serviceType}`
-  return JSON.stringify([account, model])
+  return JSON.stringify([account, model, record.serviceType])
 }
 
 export function buildAccountModelUsageRows(records: ServiceUsageRecord[]): AccountModelUsageRow[] {
@@ -129,6 +129,7 @@ function exportTime(value: string) {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
   return new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',

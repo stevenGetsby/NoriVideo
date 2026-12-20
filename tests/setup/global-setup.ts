@@ -2,6 +2,7 @@ import { execSync } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
 import mysql from 'mysql2/promise'
 import Redis from 'ioredis'
+import { isComposeFixture } from '../helpers/compose-fixture'
 import { loadTestEnv } from './env'
 import { runGlobalTeardown } from './global-teardown'
 
@@ -73,6 +74,11 @@ export default async function globalSetup() {
   const shouldBootstrap = process.env.BILLING_TEST_BOOTSTRAP === '1' || process.env.SYSTEM_TEST_BOOTSTRAP === '1'
   if (!shouldBootstrap) {
     return async () => {}
+  }
+
+  if ((process.env.NORI_ASSETS_DB_TEST === '1' || process.env.NORI_CORNER_DB_TEST === '1') &&
+      !isComposeFixture(new URL(process.env.DATABASE_URL || ''))) {
+    throw new Error('The state integration suite requires the disposable loopback nori_test database')
   }
 
   execSync('docker compose -f docker-compose.test.yml down -v --remove-orphans', {

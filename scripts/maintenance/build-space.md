@@ -8,4 +8,10 @@ Only issue `success` or `finish` after confirming the new release, public resour
 
 Run `norivideo-build-space watch` at 15 minute intervals. It reports `df`-style usage and logs warnings at 80% and critical messages at 90% for `/` and `/data` via the local `norivideo-build-space` syslog tag. No external notification is sent.
 
+## Daily maintenance upgrade
+
+Install the matching `build-space.py` before updating `scripts/disk-maintenance.sh`. Verify `norivideo-build-space protected` lists the three accepted versions and compare their release directories and rollback images. The daily task holds the same lock as acceptance and excludes those names even if newer failed builds are present. An inconsistent state or missing data mount stops cleanup. If rolling back the monitoring helper, keep the guarded daily task disabled until the pair is compatible. The previous timestamp-only script does not honor these exclusions.
+
+`watch` sends a critical local log and exits nonzero if `/data` is absent, shares the root filesystem, or cannot be read. It never attempts to mount a device or remove files.
+
 Run `python3 -B scripts/maintenance/test_build_space.py` to verify the retention rules without Docker or production access.

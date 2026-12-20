@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { prisma } from '@/lib/prisma'
 import { buildMockRequest } from '../../helpers/request'
 
+import { isComposeFixture } from '../../helpers/compose-fixture'
 const enabled = process.env.NORI_ASSETS_DB_TEST === '1'
 const state = vi.hoisted(() => ({ owner: '', member: '', failCanvas: false }))
 vi.mock('@/lib/api-auth', async (importOriginal) => {
@@ -53,7 +54,7 @@ describe.skipIf(!enabled)('canvas-first work creation against disposable real My
 
   beforeEach(async () => {
     const database = new URL(process.env.DATABASE_URL || '')
-    if (database.hostname !== '127.0.0.1' || database.port !== '33079' || database.pathname !== '/nori_assets_check') {
+    if (!isComposeFixture(database) && (database.hostname !== '127.0.0.1' || database.port !== '33079' || database.pathname !== '/nori_assets_check')) {
       throw new Error('Refusing project creation fixtures outside the disposable MySQL database')
     }
     state.owner = `owner-${randomUUID()}`
