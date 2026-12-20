@@ -67,6 +67,7 @@ import {
 import { getCompletionContent } from '@/lib/llm-client'
 import { runModelGatewayTextCompletion } from '@/lib/model-gateway/llm'
 import { safeParseJsonObject } from '@/lib/json-repair'
+import { legacyBoardRecovery, type LegacyBoardCheckpoint } from './legacy-board-checkpoint'
 import { inlineAssetPrompt, isSkillToolText } from './asset-json-prompt'
 import { withInternalLLMStreamCallbacks } from '@/lib/llm-observe/internal-stream-context'
 import { NORI_DEFAULT_MODEL_KEYS, resolveRuntimeModelKey } from '@/lib/nori-model-catalog'
@@ -866,6 +867,8 @@ export async function callWorkflowLlmJson(params: {
   userPrompt: string
   /** Used only for pre-freeze billing estimation; upstream LLM output is intentionally uncapped. */
   maxTokens?: number
+  /** Legacy parallel S4 owns its retry budget and can stop queued calls before billing. */
+  boardRequest?: { stopped: boolean }
   /** Internal raw turn. The outer package session owns validation and tool dispatch. */
   packageTextOnly?: boolean
   /** Optional active Skill DTO enabling progressive-disclosure tool calls (`read_skill_file`, `run_skill_script`). */
@@ -941,7 +944,7 @@ export async function callWorkflowLlmJson(params: {
 
   // Package attempts are already metered by the outer stage. Never initiate a
   // second billed request underneath a one-call review or an exhausted budget.
-  const emptyRetries = params.packageTextOnly ? 0 : 1
+  const emptyRetries = params.packageTextOnly || params.boardRequest ? 0 : 1
   for (let emptyRetry = 0; emptyRetry <= emptyRetries; emptyRetry += 1) {
     const attemptUserPrompt = emptyRetry === 0
       ? params.userPrompt
@@ -961,7 +964,7 @@ export async function callWorkflowLlmJson(params: {
         options: {
           temperature,
           reasoning: false,
-          maxRetries: 1,
+          maxRetries: params.boardRequest ? 0 : 1,
           projectId: params.projectId,
           action: params.action,
           ...(tools?.length ? { tools } : {}),
@@ -990,6 +993,7 @@ export async function callWorkflowLlmJson(params: {
       }
 
       const runAttempt = async (): Promise<Awaited<ReturnType<typeof runModelGatewayTextCompletion>>> => {
+        if (params.boardRequest?.stopped) throw new Error('同轮分镜已停止，未发起新请求。')
         if (params.skipBilling === true) {
           return await invokeWithOptionalTools()
         }
@@ -1071,7 +1075,10 @@ export async function callWorkflowLlmJson(params: {
     return { json: { text: content }, modelKey: resolved.modelKey, usage, chargedCostCny, finishReason, truncated: finishReason === 'length' }
   }
   if (isSkillToolText(content)) {
-    throw attachPartialCallUsage(new ApiError('EXTERNAL_ERROR', { message: `文本模型（${resolved.displayName}）返回了读取 Skill 的工具指令，未生成 JSON 结果。请更换支持工具调用的文本模型后重试。` }))
+    throw attachPartialCallUsage(new ApiError('EXTERNAL_ERROR', {
+      message: `文本模型（${resolved.displayName}）返回了读取 Skill 的工具指令，未生成 JSON 结果。请更换支持工具调用的文本模型后重试。`,
+      skillToolText: true,
+    }))
   }
   const truncated = finishReason === 'length'
 
@@ -1087,7 +1094,9 @@ export async function callWorkflowLlmJson(params: {
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
     throw attachPartialCallUsage(new ApiError('EXTERNAL_ERROR', {
-      message: `模型输出未能解析为有效 JSON（${detail}），请微调 Skill 提示词或重试。`,
+      message: truncated && params.boardRequest
+        ? '分镜输出被截断，未获得完整的 JSON。'
+        : `模型输出未能解析为有效 JSON（${detail}），请微调 Skill 提示词或重试。`,
     }))
   }
 }
@@ -1983,6 +1992,9 @@ export function applyReviewActionToItemState(params: {
       }
     : { ...params.item.stageOutputs }
 
+  if (params.stage !== 'video_gen' && (outputChanged || params.action === 'skip')) {
+    delete nextOutputs.legacyBoardCheckpoint
+  }
   const stageLabel = WORKFLOW_STAGE_META[params.stage].label
   // Only mark downstream stages stale when the stage output actually changed (both save_draft and approve).
   const shouldMarkDownstreamStale = outputChanged
@@ -2100,6 +2112,7 @@ export function applyReviewActionToItemState(params: {
 // ============================================================
 
 export interface WorkflowStageExecutionMeta {
+  legacyBoardCheckpoint?: LegacyBoardCheckpoint
   qcReport?: ReturnType<typeof evaluateWorkflowQuality>
   modelKey?: string
   usage?: WorkflowStageUsage
@@ -4490,6 +4503,14 @@ async function executeStage4LongFormParallelCore(params: {
   const boardSession = currentPackageSession(params.skill)
   const planning = boardSession?.audit.planBoard
   const progress = boardSession?.audit
+  const boardRequest = boardSession ? undefined : { stopped: false }
+  const recovery = !boardSession && params.executionMeta && chunks.length > 1
+    ? legacyBoardRecovery(packageContextKey([
+        'legacy-board-v1', params.item.id, params.actorId, params.skill.id, params.skill.version,
+        params.skill.executionSource, params.skill.skillPackage, params.stageParams, modelKey, temperature,
+        params.videoModelKey, params.videoCaps, params.visualStyle, params.aspectRatio, params.s3, chunks,
+      ]), chunks.length, params.item.stageOutputs.legacyBoardCheckpoint)
+    : undefined
   const resumingSegments = !!progress?.segmentPlanKey && !!boardSession?.replay
   if (progress) {
     const planKey = packageContextKey([progress.contextKey,boardSession?.prompt,modelKey,temperature,params.maxShotDuration,params.videoModelKey,params.aspectRatio,params.visualStyle,params.assetSummaryForPrompt,chunks])
@@ -4532,6 +4553,21 @@ async function executeStage4LongFormParallelCore(params: {
     const baseUserPrompt = segmentPrompt + handoff(previousShot)
     const chunkMaxTokens = chunk.units.some(u=>'cuts' in u.payload && u.payload.cuts?.length) ? 20000 : Math.min(20000, Math.max(8000, 2500 + chunk.recommendedMaxShots * 900))
     const key = packageContextKey([progress?.contextKey,boardSession?.prompt,modelKey,temperature,chunkSystemPrompt,baseUserPrompt,chunkMaxTokens])
+    const remember = (shots: Record<string, unknown>[]) => {
+      if (depth === 0) recovery?.remember({ index: chunk.chunkIndex + 1, key, shots, pacingStyle: capturedPacingStyle })
+      return shots
+    }
+    if (recovery && depth === 0) {
+      const saved = recovery.reuse(chunk.chunkIndex + 1, key, shots => {
+        assertStrictWorkflowArtifact('storyboard', { shots }, availableAssetIds)
+        assertStoryboardCoverage({ shots, expectedUnitIndices, requireExplicitCoverage: true, contextLabel: chunk.label })
+        if (params.stageParams.boardMode === 'strict') verifyStrictShots(shots, chunk.units)
+      })
+      if (saved) {
+        if (!capturedPacingStyle) capturedPacingStyle = saved.pacingStyle
+        return saved.shots
+      }
+    }
     if (progress && depth === 0) {
       const saved = progress.segments?.find(s => s.index === chunk.chunkIndex + 1)
       if (saved) {
@@ -4556,6 +4592,7 @@ async function executeStage4LongFormParallelCore(params: {
           actorId: params.actorId,
           projectId: params.projectId,
           action: `batch-workflow.storyboard.chunk_${chunk.chunkIndex + 1}`,
+          boardRequest,
           modelKey,
           temperature,
           systemPrompt: chunkSystemPrompt,
@@ -4599,12 +4636,16 @@ async function executeStage4LongFormParallelCore(params: {
           )
         }
         if (progress && depth === 0) progress.segments!.push({index:chunk.chunkIndex+1,key,shots:remappedShots,pacingStyle:capturedPacingStyle})
-        return remappedShots
+        return remember(remappedShots)
       } catch (err) {
         recordPackageErrorUsage(params.executionMeta, err)
-        if (isNonRetryablePackageError(err)) throw err
+        if (isNonRetryablePackageError(err) || isBillingPassthroughError(err) || boardRequest?.stopped) throw err
         lastError = err
         const msg = err instanceof Error ? err.message : String(err)
+        if (boardRequest && attempt === 0 && err instanceof ApiError && err.details?.skillToolText) {
+          currentPrompt = `${baseUserPrompt}\n\n上一次只返回了工具指令。请直接依据已提供的资料完成本段，禁止输出工具调用、XML 或 DSML。仅返回包含完整 shots 数组的 JSON 对象。`
+          continue
+        }
         if (err instanceof StrictBoardError) throw new ApiError('QC_FAILED',{message:`第 ${chunk.chunkIndex+1} 段未通过。${err.message}`})
         if (progress) progress.events.push(`第 ${chunk.chunkIndex+1} 段 · 第 ${attempt+1} 次未通过 · ${msg.slice(0,300)}`)
         const isTruncationOrCoverage =
@@ -4626,7 +4667,7 @@ async function executeStage4LongFormParallelCore(params: {
             joined = halves.flat()
           }
           progress?.segments?.push({index:chunk.chunkIndex+1,key,shots:joined,pacingStyle:capturedPacingStyle})
-          return joined
+          return remember(joined)
         }
         if (attempt === 0) {
           currentPrompt = `${baseUserPrompt}\n\n【上一次分段输出校验未通过，请严格修正后重新输出完整 JSON】：\n- 失败原因：${msg}\n- 要求：只输出合法 JSON { "shots": [...] }，必须完整覆盖第 ${chunk.startUnitIndex}–${chunk.endUnitIndex} ${unitNoun}（每条 shot 填写对应 sceneIndex），语言精炼避免冗长超限。`
@@ -4667,11 +4708,18 @@ async function executeStage4LongFormParallelCore(params: {
       nextUnit,
       `第 ${chunk.chunkIndex + 1}/${chunks.length} 段`,
       0,
-    )
+    ).catch(error => {
+      if (boardRequest) boardRequest.stopped = true
+      throw error
+    })
     if (planning) previousShot = shots.at(-1)
     await currentPackageSession(params.skill)?.onChunk?.(chunk.chunkIndex + 1, chunks.length)
     return shots
-  }, planning ? 1 : STAGE4_PARALLEL_CHUNK_CONCURRENCY)
+  }, planning ? 1 : STAGE4_PARALLEL_CHUNK_CONCURRENCY).catch(error => {
+    // Wait for all in-flight workers before taking the failure snapshot.
+    if (recovery && params.executionMeta) params.executionMeta.legacyBoardCheckpoint = recovery.partial()
+    throw error
+  })
 
   const audit = currentPackageSession(params.skill)?.audit
   if (audit) {
@@ -8536,9 +8584,10 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
         executionMeta,
         ...(isPastedScriptS1 ? { skipReview: true, nextStageOverride: requestedTargetStage } : {}),
       })
-      if (params.stage === 'storyboard' && session && (scriptIdentity(item) !== scriptIdentity(current) || assetIdentities(item) !== assetIdentities(current))) {
+      if (params.stage === 'storyboard' && (scriptIdentity(item) !== scriptIdentity(current) || assetIdentities(item) !== assetIdentities(current))) {
         throw new Error('生成期间剧本或资产已修改，未覆盖当前分镜。请核对最新版本。')
       }
+      if (params.stage !== 'video_gen') delete transition.stageOutputs.legacyBoardCheckpoint
       if (params.stage === 'asset_extraction') transition.stageOutputs.assetScriptKey = scriptIdentity(item)
       if (params.stage === 'storyboard') {
         if (current.stageOutputs.boardReview) transition.stageOutputs.boardReviewHistory = boardHistory(current.stageOutputs)
@@ -8627,9 +8676,11 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
     return { item: savedItem, run: (await recomputeBatchRunSummary(run.id)) || run, stage: params.stage, outcome }
   } catch (error) {
     const isQcFailed = error instanceof ApiError && error.code === 'QC_FAILED'
-    const message = isQcFailed
+    const reason = isQcFailed
       ? (error.message && error.message.trim() ? error.message.trim() : '质量检查失败')
       : error instanceof Error ? error.message : String(error)
+    const savedCount = executionMeta.legacyBoardCheckpoint?.segments.length
+    const message = savedCount ? `${reason} 已暂存 ${savedCount} 个完整分段。以相同输入和设置重试时，将复用通过复核的分段。` : reason
     const rawQc = isQcFailed ? asRecord(error.details || {}).qc : null
     const qcReport = error instanceof ProductProtectionError
       ? { status: 'failed' as const, checkedAt: new Date().toISOString(), retryCount: 0,
@@ -8671,9 +8722,18 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
       if (failed) failed.failure = message
       const retainedFailures = {...current.stageOutputs.packageFailures}
       if (failed) delete retainedFailures[params.stage]
+      const outputs = { ...current.stageOutputs }
+      if (params.stage === 'storyboard') {
+        delete outputs.legacyBoardCheckpoint
+        if (executionMeta.legacyBoardCheckpoint) outputs.legacyBoardCheckpoint = executionMeta.legacyBoardCheckpoint
+      }
+      if (failed) {
+        outputs.packageFailures = retainedFailures
+        outputs.packageReports = { ...current.stageOutputs.packageReports, [params.stage]: failed }
+      }
       return {
         ...(otherRunning ? {} : { currentStage: params.stage, status: 'failed', errorMessage: message }),
-        ...(failed ? { stageOutputs: { ...current.stageOutputs, packageFailures:retainedFailures, packageReports: { ...current.stageOutputs.packageReports, [params.stage]: failed } } } : {}),
+        ...(failed || params.stage === 'storyboard' ? { stageOutputs: outputs } : {}),
         ...(current.executionKey === executionKey ? { executionKey: null } : {}),
         stageStates: {
           ...current.stageStates,

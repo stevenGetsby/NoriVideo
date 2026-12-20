@@ -52,11 +52,12 @@ function summaries(reports: BatchItemDTO['stageOutputs']['packageReports'], item
 
 function publicItem(item: BatchItemDTO) {
   const outputs = item.stageOutputs
-  if (!outputs?.packageReports && !outputs?.packageFailures) return item
+  if (!outputs?.packageReports && !outputs?.packageFailures && !outputs?.legacyBoardCheckpoint) return item
   return {
     ...item,
     stageOutputs: {
       ...outputs,
+      legacyBoardCheckpoint: undefined,
       packageReports: summaries(outputs.packageReports, item),
       packageFailures: summaries(outputs.packageFailures, item),
     },
