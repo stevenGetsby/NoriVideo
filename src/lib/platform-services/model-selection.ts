@@ -152,14 +152,11 @@ export function hasActiveTeamModelMappingForViewer(
 }
 
 /**
- * Internal full-catalog view matches either the actor's own user ID OR their
- * workspaceOwnerId, so sub-accounts under an internal main account
- * automatically inherit the internal full view — UNLESS that manager enabled
- * custom sub-account model mapping, in which case sub-accounts switch to the
- * manager's white-label mapped catalog.
+ * Team mappings take priority. Only explicitly shared owner grants are inherited.
+ * Pre-scope configuration retains its existing inheritance until an admin changes it.
  */
 export function isInternalModelViewer(
-  config: Pick<PlatformServiceConfigResponse, 'internalModelViewUserIds' | 'teamModelMappings'>,
+  config: Pick<PlatformServiceConfigResponse, 'internalModelViewUserIds' | 'internalModelTeamOwnerIds' | 'teamModelMappings'>,
   viewer?: ModelViewerContext | string | null,
 ): boolean {
   if (!Array.isArray(config.internalModelViewUserIds) || config.internalModelViewUserIds.length === 0) {
@@ -175,8 +172,8 @@ export function isInternalModelViewer(
   const actorId = (viewer?.actorId || viewer?.userId)?.trim() || ''
   if (actorId && config.internalModelViewUserIds.includes(actorId)) return true
   const workspaceOwnerId = viewer?.workspaceOwnerId?.trim() || ''
-  if (workspaceOwnerId && config.internalModelViewUserIds.includes(workspaceOwnerId)) return true
-  return false
+  const inherited = config.internalModelTeamOwnerIds ?? config.internalModelViewUserIds
+  return Boolean(workspaceOwnerId && config.internalModelViewUserIds.includes(workspaceOwnerId) && inherited.includes(workspaceOwnerId))
 }
 
 export interface EffectiveModelRoute {

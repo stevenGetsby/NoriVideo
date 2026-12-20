@@ -576,6 +576,7 @@ describe('5/10 independent user concurrency management UI', () => {
     })
     await flush()
 
+    await act(async()=>{Array.from(host.querySelectorAll('button')).find(b=>b.textContent==='管理')?.click()})
     expect(host.querySelector('[data-testid="subaccount-concurrency-cell-sub-1"]')?.textContent).toContain('5/5/5 · 上限5')
     await act(async () => {
       (host.querySelector('[data-testid="subaccount-concurrency-sub-1"]') as HTMLButtonElement).click()

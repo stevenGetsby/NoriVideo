@@ -39,7 +39,7 @@ import {
   serializeDailyUsage,
   type DailyUsagePayload,
 } from '@/lib/billing/daily-limit'
-import { DEFAULT_POINT_MODE, parsePointMode } from '@/lib/billing/point-mode'
+import { parsePointMode } from '@/lib/billing/point-mode'
 
 import { tryNormalizeChinesePhone } from '@/lib/auth/personal-signup'
 import { isTeamWorkspaceSubscriptionExpired } from '@/lib/team/invite-codes'
@@ -363,7 +363,7 @@ export const POST = apiHandler(async (request: NextRequest) => {
   if (accountType === 'manager' && body.pointMode !== undefined) {
     throw new ApiError('INVALID_PARAMS', { message: '积分方式仅适用于子账号。' })
   }
-  const pointMode = body.pointMode === undefined ? DEFAULT_POINT_MODE : parsePointMode(body.pointMode)
+  const pointMode = body.pointMode === undefined ? 'allocated' : parsePointMode(body.pointMode)
   if (!pointMode) {
     throw new ApiError('INVALID_PARAMS', { message: '无效的积分方式。' })
   }

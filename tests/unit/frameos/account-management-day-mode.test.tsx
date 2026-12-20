@@ -211,6 +211,7 @@ describe('FosAccountManagement Day-mode sticky column & contrast polish', () => 
       expect(row.querySelector('.member-detail')).toBeNull()
       await act(async () => { buttons[2].click() })
       expect(table?.querySelectorAll('.member-detail')).toHaveLength(1)
+      expect(row.querySelector('.member-detail')?.textContent).toContain('成员权限与计费')
       expect(row.querySelector('.member-detail')?.textContent).toContain('编辑与设置额度')
       expect(row.querySelector('.member-detail')?.textContent).toContain('删除')
     }

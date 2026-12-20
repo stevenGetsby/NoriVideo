@@ -132,7 +132,7 @@ describe('project leader account administration', () => {
     expect(prismaMock.user.create.mock.calls.every(([input]) => input.data.role === 'writer' && input.data.workspaceOwnerId === 'manager-1')).toBe(true)
   })
 
-  it('stores an explicit point mode for subaccounts and defaults to unlimited', async () => {
+  it('stores an explicit point mode and defaults new subaccounts to allocated', async () => {
     const { POST } = await import('@/app/api/admin/accounts/route')
     prismaMock.user.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) =>
       account({ id: String(data.name), name: data.name, pointMode: data.pointMode }))
@@ -149,8 +149,10 @@ describe('project leader account administration', () => {
 
     const fallback = await create({ username: 'member-d' })
     expect(fallback.status).toBe(201)
-    expect(prismaMock.user.create.mock.calls[1][0].data.pointMode).toBe('unlimited')
-    expect((await fallback.json()).account.pointMode).toBe('unlimited')
+    expect(prismaMock.user.create.mock.calls[1][0].data.pointMode).toBe('allocated')
+    expect((await fallback.json()).account.pointMode).toBe('allocated')
+    const shared = await create({username:'member-e', pointMode:'unlimited'})
+    expect((await shared.json()).account.pointMode).toBe('unlimited')
   })
 
   it('rejects invalid point modes and point modes on management accounts', async () => {

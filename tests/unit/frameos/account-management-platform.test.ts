@@ -251,7 +251,7 @@ describe('three-level account management wiring', () => {
     // 默认无限积分：成员不足时由管理账号自动补足。
     expect(schema).toMatch(/pointMode\s+String\s+@default\("unlimited"\)\s+@db\.VarChar\(16\)/)
     expect(pointMode).toContain("export const DEFAULT_POINT_MODE: PointMode = 'unlimited'")
-    expect(createRoute).toContain('DEFAULT_POINT_MODE')
+    expect(createRoute).toContain("body.pointMode === undefined ? 'allocated'")
     expect(createRoute).toContain('积分方式仅适用于子账号。')
     expect(createRoute).toContain('无效的积分方式。')
     expect(updateRoute).toContain('积分方式仅适用于子账号。')

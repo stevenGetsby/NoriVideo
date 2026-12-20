@@ -109,6 +109,7 @@ export interface ServiceConfig {
   modelEnabled?: Record<string, boolean>
   customerVisibleModels?: Record<string, boolean>
   internalModelViewUserIds?: string[]
+  internalModelTeamOwnerIds?: string[]
   customerModelOverrides?: Record<string, Record<string, boolean>>
   customerModelRoutingOverrides?: Record<string, Record<string, string>>
   agentModels?: Record<string, CanvasAgentModelSettings>

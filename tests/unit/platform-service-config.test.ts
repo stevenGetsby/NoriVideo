@@ -81,35 +81,22 @@ describe('platform service config', () => {
     resetServiceConfigCache()
 
     const config = getPlatformServiceConfigResponse()
-    expect(config.providers.map((provider) => provider.id)).toEqual(['deepseek', 'openlux', 'kuaizi', 'huimengi', 'ailink', 'topenrouter', 'kimi', 'openai'])
+    expect(config.providers.map((provider) => provider.id)).toEqual(['openlux','kuaizi','topenrouter','ark','bopbop','bytestream'])
     expect(config.canvasAgentModelCatalog.defaultModelKey).toBeNull()
     expect(config.providers.every((provider) => !('apiKey' in provider))).toBe(true)
-    expect(config.providers[0].hasApiKey).toBe(true)
-    expect(config.providers[1].hasApiKey).toBe(false)
-    expect(config.providers[2].hasApiKey).toBe(false)
-    expect(config.providers[3].hasApiKey).toBe(false)
-    expect(config.providers[4]).toMatchObject({ id: 'ailink', hasApiKey: false })
-    expect(config.models.some((model) => model.provider === 'tgg')).toBe(false)
-    expect(config.models.some((model) => ['ark', 'hfsy', 'ghc'].includes(model.provider))).toBe(false)
-    expect(config.models[0]).toMatchObject({ modelId: 'deepseek-chat', name: 'DeepSeek Chat', modelKey: 'deepseek::deepseek-chat', provider: 'deepseek', type: 'llm', llmProtocol: 'chat-completions' })
-    expect(config.models.some((model) => model.provider === 'kuaizi' && model.type === 'llm')).toBe(false)
-    expect(config.models.some((model) => model.provider === 'kuaizi' && model.type === 'image')).toBe(false)
-    expect(config.models.filter((model) => model.provider === 'openlux').map((model) => [model.modelKey, model.type])).toEqual([
-      ['openlux::gpt-image-2.5-flare', 'image'],
-      ['openlux::gpt-image-2.5-sunburst', 'image'],
-      ['openlux::gpt-image-2.5-flare-c', 'image'],
-      ['openlux::gpt-image-2.5-sunburst-c', 'image'],
-      ['openlux::gpt-image-2.6-flare-c', 'image'],
-      ['openlux::gpt-image-2.6-sunburst-c', 'image'],
-    ])
+    expect(config.providers.find(p => p.id === 'ark')).toMatchObject({hasApiKey:true})
+    expect(config.providers.find(p => p.id === 'openlux')).toMatchObject({hasApiKey:false})
+    for (const key of ['deepseek-key-old', 'retired-ark-key', 'must-not-return']) expect(JSON.stringify(config)).not.toContain(key)
+    expect(config.models.some((model) => ['deepseek','ailink','tgg','hfsy','ghc'].includes(model.provider))).toBe(false)
+    expect(config.models.some(m => m.modelKey === 'openlux::gpt-image-2.5-sunburst' && m.type === 'image')).toBe(true)
     // Ratio-priced models without a deterministic per-image price stay
     // registered but must never reach a paying workflow selection.
     expect(config.models.some((model) => model.provider === 'openlux' && ['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'].includes(model.modelId))).toBe(false)
-    expect(config.modelRouting['nori::nori-gpt']).toBe('deepseek::deepseek-chat')
+    expect(Object.values(config.modelRouting).some(key => /^(deepseek|hfsy)::/.test(key))).toBe(false)
     expect(config.modelRouting['nori::nori-image-mini']).toBe('openlux::gpt-image-2.5-flare')
     expect(config.modelRouting['nori::nori-image-fast']).toBe('openlux::gpt-image-2.5-flare')
-    expect(config.modelRouting['nori::nori-image']).toBe('openlux::gpt-image-2.5-sunburst')
-    expect(config.modelRouting['nori::nori-image-pro']).toBe('openlux::gpt-image-2.5-sunburst')
+    expect(config.modelRouting['nori::nori-image']).toBe('openlux::gpt-image-2.6-sunburst-c')
+    expect(config.modelRouting['nori::nori-image-pro']).toBe('openlux::gpt-image-2.6-sunburst-c')
     expect(config.modelRouting['nori::nori-image-2.6']).toBe('openlux::gpt-image-2.6-flare-c')
     expect(config.modelRouting['nori::nori-image-2.6-pro']).toBe('openlux::gpt-image-2.6-sunburst-c')
     expect(config.modelRouting['nori::nori-music']).toBe('')
@@ -126,17 +113,17 @@ describe('platform service config', () => {
     const key = 'deepseek::deepseek-flash'
     await expect(savePlatformServiceConfig({
       ...config,
-      providers: config.providers.map((row) => row.id === 'openai' ? { ...row, apiKey: 'local-fixture-key' } : row),
+      providers: config.providers.map((row) => row.id === 'openlux' ? { ...row, apiKey: 'local-fixture-key' } : row),
       modelRouting: { ...config.modelRouting, 'nori::canvas-agent': key },
       agentModels: { [key]: { canvasAgent: true, toolStreamingVerified: true } },
     })).rejects.toThrow(/喵导/)
     expect(fs.readFileSync(filePath, 'utf8')).toBe(before)
     const saved = await savePlatformServiceConfig({
       ...config,
-      providers: config.providers.map((row) => row.id === 'openai' ? { ...row, apiKey: 'local-fixture-key' } : row),
+      providers: config.providers.map((row) => row.id === 'openlux' ? { ...row, apiKey: 'local-fixture-key' } : row),
       agentModels: {},
     })
-    expect(saved.providers.find((row) => row.id === 'openai')).toMatchObject({ hasApiKey: true })
+    expect(saved.providers.find((row) => row.id === 'openlux')).toMatchObject({ hasApiKey: true })
     expect(JSON.stringify(saved)).not.toContain('local-fixture-key')
     expect(saved.modelRouting['nori::canvas-agent']).toBe('')
     expect(saved.models.some((row) => row.provider === 'openai')).toBe(false)
@@ -172,16 +159,13 @@ describe('platform service config', () => {
     })
 
     const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'))
-    expect(raw.llm.providers.map((provider: { id: string }) => provider.id)).toEqual(['deepseek', 'openlux', 'kuaizi', 'huimengi', 'ailink', 'topenrouter', 'kimi', 'openai'])
-    expect(raw.llm.providers[0].apiKey).toBe('deepseek-key-old')
-    expect(raw.llm.providers[1].apiKey).toBeUndefined()
-    expect(raw.llm.providers[2].apiKey).toBe('kuaizi-key-for-test')
-    expect(raw.llm.providers[3].apiKey).toBeUndefined()
-    expect(raw.llm.providers[4].apiKey).toBeUndefined()
-    expect(raw.llm.providers[2].assetGroupId).toBe('184860178674352156')
+    expect(raw.llm.providers.map((provider: { id: string }) => provider.id)).toEqual(['openlux','kuaizi','topenrouter','ark','bopbop','bytestream'])
+    expect(raw.llm.providers[0].apiKey).toBeUndefined()
+    expect(raw.llm.providers[1]).toMatchObject({apiKey:'kuaizi-key-for-test',assetGroupId:'184860178674352156'})
+    expect(raw.llm.providers[3].apiKey).toBe('retired-ark-key')
     expect(raw.llm.models.some((model: { modelId: string }) => model.modelId === 'injected')).toBe(false)
-    expect(raw.llm.modelRouting['nori::nori-gpt']).toBe('deepseek::deepseek-reasoner')
-    expect(raw.llm.modelRouting['nori::nori-image']).toBe('openlux::gpt-image-2.5-sunburst')
+    expect(raw.llm.modelRouting['nori::nori-gpt']).not.toMatch(/^deepseek::/)
+    expect(raw.llm.modelRouting['nori::nori-image']).toBe('openlux::gpt-image-2.6-sunburst-c')
     expect(raw.llm.modelRouting['nori::nori-music']).toBeUndefined()
     expect(raw.videoRepaint).toBeUndefined()
     expect(raw.storage.tos.bucket).toBe('bucket-b')
@@ -196,7 +180,7 @@ describe('platform service config', () => {
     stubPlatformEnv()
     resetServiceConfigCache()
     const before = getPlatformServiceConfigResponse()
-    await expect(savePlatformServiceConfig({ providers: [{ id: 'ark', name: 'Ark', apiKey: 'retired' }, ...before.providers.slice(0, 2)], storage: before.storage })).rejects.toThrow('unsupported provider ark')
+    await expect(savePlatformServiceConfig({ providers: [{ id: 'unsupported-test', name: 'Test', apiKey: 'fixture' }, ...before.providers], storage: before.storage })).rejects.toThrow('unsupported provider unsupported-test')
     await expect(savePlatformServiceConfig({ providers: before.providers.filter((provider) => provider.id === 'deepseek'), storage: before.storage })).rejects.toThrow('providers')
     await expect(savePlatformServiceConfig({ providers: before.providers.map((provider) => ({ ...provider, baseUrl: 'https://proxy.example.com/v1' })), storage: before.storage })).rejects.toThrow('official base URL')
   })

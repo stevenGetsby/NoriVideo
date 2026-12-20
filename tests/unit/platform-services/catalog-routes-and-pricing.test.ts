@@ -122,6 +122,7 @@ describe('Unified catalogRoutes v2.0 (migration, displayName, switching, credent
     expect(baseResp.providers.map((p) => p.id)).toEqual(['openlux', 'kuaizi', 'topenrouter', 'ark', 'bopbop', 'bytestream'])
     const validStorage = {
       ...baseResp.storage,
+      accessKey: 'test-only', secretKey: 'test-only',
       endpoint: 'https://tos-cn-beijing.volces.com',
       publicEndpoint: 'https://tos-cn-beijing.volces.com',
       region: 'cn-beijing',
@@ -148,6 +149,7 @@ describe('Unified catalogRoutes v2.0 (migration, displayName, switching, credent
     // 2. Saving renamed Wan 3.0 + custom nori::m_prime1 pointing to keyed TopenRouter succeeds
     //    (legacy retired provider entries in payload are ignored without error)
     const saved = await savePlatformServiceConfig({
+      internalModelViewUserIds: ['test-owner-01'],
       providers: [
         ...baseResp.providers,
         { id: 'huimengi', name: 'HuiMeng', apiKey: 'ignored' },
@@ -199,12 +201,17 @@ describe('Unified catalogRoutes v2.0 (migration, displayName, switching, credent
     expect(calcVideo('nori::m_prime1', '720p', 1, { duration: 5 })).toBeCloseTo(2.25 * 1.8, 8)
 
     // 3. Switching nori::wan3.0 from wan3.0-video -> wan3.0-video-prime immediately updates both runtime route AND price
+    expect(saved.internalModelTeamOwnerIds).toEqual([])
     const switched = await savePlatformServiceConfig({
+      internalModelTeamOwnerIds: ['test-owner-01'],
       providers: saved.providers,
       storage: saved.storage,
       catalogRoutes: saved.catalogRoutes.map((route) =>
         route.key === 'nori::wan3.0' ? { ...route, targetModelKey: 'topenrouter::wan3.0-video-prime' } : route),
     })
+    expect(switched.internalModelTeamOwnerIds).toEqual(['test-owner-01'])
+    resetServiceConfigCache()
+    expect(getPlatformServiceConfigResponse().internalModelTeamOwnerIds).toEqual(['test-owner-01'])
     const effective = resolveEffectiveRoute(switched, 'nori::wan3.0', viewer)
     expect(effective?.displayName).toBe('万相 3.0 旗舰版')
     expect(effective?.targetModelKey).toBe('topenrouter::wan3.0-video-prime')
