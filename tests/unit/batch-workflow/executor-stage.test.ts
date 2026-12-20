@@ -136,6 +136,80 @@ describe('workflow execution queue and recovery', () => {
     expect(db.items[0].status).toBe('failed')
   })
 
+  it('sends legacy DeepSeek S4 reference text and downstream constraints without attaching tools', async () => {
+    const { compileSkillSystemPromptForLlm, resolveSkillPackage } = await import('@/lib/batch-workflow/skill-package')
+    const { callWorkflowLlmJson } = await import('@/lib/batch-workflow/executor')
+    const base = { ...skill('storyboard'), description: '', outputSchema: null,
+      systemPrompt: '镜头规则\n-> 详见 `references/guide.md`\n## Skill 目录与按需工具导航\nread_skill_file' }
+    const pkg = resolveSkillPackage(base as any)
+    pkg.files['references/guide.md'] = '逐段核对原文'
+    const board = { ...base, skillPackage: pkg } as any
+    const systemPrompt = compileSkillSystemPromptForLlm(board, { mode: 'progressive_tools' }) + '\n\n---\n\n保持场次和总时长'
+    llmMock.runModelGatewayTextCompletion.mockResolvedValueOnce({ content: '{"shots":[{"text":"<tool_call>"}]}' })
+    const result = await callWorkflowLlmJson({ workspaceOwnerId: 'ws-1', actorId: 'ws-1', projectId: 'proj-1',
+      action: 'batch-workflow.storyboard.chunk_7', modelKey: 'openlux::deepseek-v4.1-flash', skill: board,
+      systemPrompt, userPrompt: '生成分镜', boardRequest: { stopped: false } })
+    const request = llmMock.runModelGatewayTextCompletion.mock.calls[0][0]
+    expect(request.messages[0].content).toContain('逐段核对原文')
+    expect(request.messages[0].content).toContain('保持场次和总时长')
+    expect(request.messages[0].content).not.toContain('read_skill_file')
+    expect(request.options.tools).toBeUndefined()
+    expect(request.options.maxRetries).toBe(0)
+    expect(result.json.shots).toEqual([{ text: '<tool_call>' }])
+  })
+
+  it.each(['tool', 'empty', 'changed', 'asset', 'billing'] as const)('legacy S4 limits retries and revalidates partial results (%s)', async mode => {
+    const scenes = Array.from({ length: 20 }, (_, i) => ({
+      ...scene('人物走向小桌'), sceneIndex: i + 1, location: `room ${Math.floor(i / 4)}`, durationSec: 12,
+    }))
+    const previous = { shots: [{ shotId: 'old', videoPrompt: '已审核的旧版' }] }
+    db.items = [itemRow(0, {
+      currentStage: 'storyboard',
+      stageStates: { storyboard: { status: 'pending' }, script_rewrite: { status: 'approved' }, asset_extraction: { status: 'approved' } },
+      stageOutputs: { storyboard: previous, script_rewrite: { title: '测试', scenes, fullScriptText: '测试', estimatedDurationSec: 240 }, asset_extraction: { items: [] } },
+    })]
+    const args = { workspaceOwnerId: 'ws-1', actorId: 'ws-1', batchRunId: 'run-1', itemId: 'item-0', stage: 'storyboard' as const, skillIdOverride: 'skill-1' }
+    const calls: number[] = []
+    let retry = false
+    const { InsufficientBalanceError } = await import('@/lib/billing/errors')
+    llmMock.runModelGatewayTextCompletion.mockImplementation(async ({ messages }) => {
+      const text = messages.at(-1).content
+      const units = JSON.parse(text.split('\n').find((l: string) => l.startsWith('[{"sceneIndex"')))
+      const start = units[0].sceneIndex
+      calls.push(start)
+      if (!retry && start === 1 && mode === 'billing') throw new InsufficientBalanceError(1, 0)
+      if (!retry && start === 1) return { content: mode === 'empty' ? '' : '<｜DSML｜ calls>\n<｜DSML｜ invoke name="read_skill_file">' }
+      return { content: JSON.stringify({ shots: units.map(({ sceneIndex: n }: { sceneIndex: number }) => ({
+        shotId: `s${n}`, shotIndex: n, sceneIndex: n, durationSec: 12, videoPrompt: `人物走向小桌，镜尾实拍交接点${n}。`, referencedAssetIds: [],
+      })) }) }
+    })
+    async function run() {
+      await runBatchItemStage(args)
+      const { id, payload } = db.tasks.at(-1)
+      return runBatchItemStage({ ...args, taskId: id, executionKey: payload.executionKey, stageParamsOverride: payload.stageParamsOverride })
+    }
+    const failed = await run()
+    expect(failed.outcome).toBe('failed')
+    expect(calls.filter(start => start === 1)).toHaveLength(mode === 'billing' ? 1 : 2)
+    expect(failed.item.stageOutputs.storyboard).toEqual(previous)
+    expect(failed.item.errorMessage).toContain('已暂存')
+    expect(failed.item.stageOutputs.legacyBoardCheckpoint?.segments.length).toBeGreaterThan(0)
+    if (mode === 'tool') {
+      expect(failed.item.errorMessage).toContain('工具指令')
+      expect(llmMock.runModelGatewayTextCompletion.mock.calls.some(([req]) => req.messages.at(-1).content.includes('禁止输出工具调用'))).toBe(true)
+    }
+    if (mode === 'changed') db.items[0].stageOutputs.script_rewrite.scenes[0].dialogue = '新台词'
+    if (mode === 'asset') db.items[0].stageOutputs.asset_extraction.styleBible = '新画风'
+    retry = true
+    calls.length = 0
+    const done = await run()
+    expect(done.item.errorMessage).toBeFalsy()
+    expect(done.item.stageOutputs.storyboard?.shots).toHaveLength(20)
+    expect(done.item.stageOutputs.legacyBoardCheckpoint).toBeUndefined()
+    if (mode === 'changed' || mode === 'asset') expect(calls.length).toBeGreaterThan(1)
+    else expect(calls).toEqual([1])
+  })
+
   it('checkpoints out-of-order S4 batches and resumes only the missing first batch',async()=>{
     vi.stubEnv('WORKFLOW_PACKAGE_AGENT_ACTOR','ws-1');vi.stubEnv('WORKFLOW_PACKAGE_AGENT_IDS','skill-1')
     try {

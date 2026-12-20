@@ -1,3 +1,4 @@
+import { skillMenuEnd } from './asset-json-prompt'
 import type {
   WorkflowSkillDTO,
   WorkflowSkillFewShotExample,
@@ -891,7 +892,7 @@ export function compileSkillSystemPromptForLlm(
       '- `read_skill_file({ path })`：按需读取 `references/` 深度规则、`assets/` 标准模板与范例；',
       '- `run_skill_script({ scriptPath, inputJson })`：在需要校验 JSON 结构、耗时守恒或引用一致性时运行 `scripts/` 校验脚本；',
       '- `list_skill_files({})`：查看目录清单。',
-      '当核心指令已足以精准完成输出时可直接输出最终合法 JSON；遇到细则边界、格式模板或自检需求时再按需调取对应文件/脚本。',
+      skillMenuEnd,
     ].join('\n'))
     return sections.join('\n\n')
   }

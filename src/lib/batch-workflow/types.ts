@@ -1244,6 +1244,7 @@ export interface BatchItemStageOutputs {
   packageFailures?: Partial<Record<WorkflowStage, import('./package-agent').PackageAudit>>
   packageFallback?: Partial<Record<WorkflowStage, { executionKey: string; state: BatchStageState }>>
   script_analysis?: OriginalScriptArtifact
+  legacyBoardCheckpoint?: import('./legacy-board-checkpoint').LegacyBoardCheckpoint
   longVideoCheckpoint?: LongVideoAnalysisCheckpoint | null
   script_rewrite?: RewrittenScriptArtifact
   asset_extraction?: AssetsArtifact
@@ -2803,6 +2804,59 @@ function parseSceneHeadingMeta(rawHeading: string): {
   }
 }
 
+// Normalize only complete, unambiguous speaker records. Keep the original source separately.
+function normalizeDialogueLayouts(source: string): { normalized: string; dialogueRecords: Set<string> } {
+  const lines = source.split('\n')
+  const result: string[] = []
+  const cells = (line: string) => line.trim().replace(/^\||\|$/g, '').split('|').map(s => s.trim())
+  const validName = (name: string) => /^[\p{L}·][\p{L}\d·_-]{0,15}$/u.test(name)
+    && !/^(?:场景|镜头|动作|画面|地点|时间|人物|角色|场次|分镜|场景与动作)/.test(name)
+  const validText = (text: string) => text && !/^(?:[（(【]?\s*(?:无|无台词|无对白|静默|沉默|留白)\s*[）)】]?|[-—]+)$/.test(text)
+  const validTone = (tone: string) => !/[()（）]/.test(tone) && tone.length <= 32
+  const dialogueRecords = new Set<string>()
+  const format = (name: string, tone: string, text: string) => {
+    const record = `${name}${tone ? `（${tone}）` : ''}：${text}`
+    dialogueRecords.add(record)
+    return record
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim()
+    const label = line.match(/^(?:【([^】]+)】|(?:人物|角色|说话人)\s*[:：]\s*(.+))$/)
+    const name = (label?.[1] || label?.[2] || '').trim()
+    if (validName(name)) {
+      const tone = lines[i + 1]?.trim().match(/^(?:语气|情绪|台词情绪)\s*[:：]\s*(.+)$/)?.[1] || ''
+      const end = i + (tone ? 2 : 1)
+      const text = lines[end]?.trim().match(/^(?:台词|对白|对话)\s*[:：]\s*(.+)$/)?.[1]
+      if (text && validTone(tone) && validText(text)) {
+        result.push(format(name, tone, text))
+        i = end
+        continue
+      }
+    }
+    if (line.includes('|')) {
+      const headers = cells(line)
+      const speaker = headers.findIndex(c => /^(人物|角色|说话人)$/.test(c))
+      const dialogue = headers.findIndex(c => /^(台词|对白|对话)$/.test(c))
+      const emotion = headers.findIndex(c => /^(语气|情绪|台词情绪)$/.test(c))
+      if (speaker >= 0 && dialogue >= 0 && headers.length === (emotion >= 0 ? 3 : 2)) {
+        let row = i + 1
+        if (lines[row] && cells(lines[row]).every(c => /^:?-{3,}:?$/.test(c))) row++
+        const first = row
+        while (row < lines.length && lines[row].includes('|')) {
+          const values = cells(lines[row])
+          const tone = values[emotion] || ''
+          if (values.length !== headers.length || !validName(values[speaker]) || !validText(values[dialogue]) || !validTone(tone)) break
+          result.push(format(values[speaker], tone, values[dialogue]))
+          row++
+        }
+        if (row > first) { i = row - 1; continue }
+      }
+    }
+    result.push(lines[i])
+  }
+  return { normalized: result.join('\n'), dialogueRecords }
+}
+
 /**
  * Deterministically converts a user-pasted script into a clean `OriginalScriptArtifact`
  * so users can skip Stage 1 video analysis completely and jump straight to Stage 2 or Stage 3.
@@ -2822,7 +2876,8 @@ export function buildOriginalScriptFromPastedText(params: {
   const groupIssue = invalidLine < 0 ? undefined : `第 ${invalidLine + 1} 行时间码无效，请检查分秒范围并确保结束时间晚于开始时间。`
   const grouped = groupedScript(fullScriptText,params.title,parseExplicitTimecodeRange)
   if (grouped) return groupIssue ? { ...grouped, groupIssue } : grouped
-  const rawBlocks = fullScriptText
+  const { normalized, dialogueRecords } = normalizeDialogueLayouts(fullScriptText)
+  const rawBlocks = normalized
     .split(/\n{2,}/)
     .map((block) => block.trim())
     .filter(Boolean)
@@ -2931,6 +2986,7 @@ export function buildOriginalScriptFromPastedText(params: {
         lines.some((l) => actionMarkerPattern.test(l))
         || parseExplicitTimecodeRange(block) !== null
         || quotedDialogueLinePattern.test(block)
+        || lines.some(line => dialogueRecords.has(line))
       return looksLikeRealSceneContent
     })
     effectiveBlocks = [...keptBeforeScene, ...effectiveBlocks.slice(firstSceneBlockIdx)]
