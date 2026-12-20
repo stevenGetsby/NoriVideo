@@ -22,7 +22,8 @@ import {
 import { MAX_MATERIAL_TITLE_LENGTH } from '@/lib/frameos/upload-file-policy'
 import { characterVoiceMaterialId, withCharacterVoiceMaterial } from '@/lib/frameos/character-voice-reference'
 import { assertCharacterVoiceNotBound } from '@/lib/frameos/character-voice-service'
-import { isUserManagedMaterial } from '@/lib/frameos/material-inherit'
+import { canTrashMaterial, isUserManagedMaterial } from '@/lib/frameos/material-inherit'
+import { workflowClipConflicts } from '@/lib/frameos/workflow-clip-conflicts'
 import { materialNodeSyncPatch } from '@/lib/canvas/material-node-sync'
 import { syncMaterialToCanvasNodes } from '@/lib/canvas/sync-material-to-canvas-nodes'
 
@@ -296,9 +297,11 @@ export const DELETE = apiHandler(async (
     if (!material || !canActorAccessMaterial(session, material)) throw new ApiError('NOT_FOUND')
     await requireMaterialProjectAccess(tx, session, material.projectId)
     if (material.deletedAt) return material
-    if (!isUserManagedMaterial(material)) {
-      throw new ApiError('FORBIDDEN', { message: '这里只能删除本地上传或继承的素材；项目产物请在对应工作流中管理。' })
+    if (!canTrashMaterial(material)) {
+      throw new ApiError('FORBIDDEN', { message: '只能删除上传素材、继承素材或截取音频。其他产物请在对应工作流中管理。' })
     }
+    const held = (await workflowClipConflicts(tx, actor.workspaceOwnerId, [material])).get(material.id)
+    if (held) throw new ApiError('CONFLICT', { message: held })
     if (material.type === 'audio') await assertCharacterVoiceNotBound(tx, actor.workspaceOwnerId, [material.id])
 
     const references = await findCanvasMaterialReferences(tx, actor.workspaceOwnerId, material, { includeHistory: false })

@@ -19,19 +19,24 @@ describe('inherited copies in staff statistics', () => {
 })
 
 describe('who may change an inherited copy', () => {
-  it('lets the material, bulk-delete and replace-image routes act on uploads and inherited copies only', () => {
+  it('keeps replacement restricted while allowing clip trash with a workflow reference check', () => {
     for (const file of [
       'src/app/api/frameos/materials/[materialId]/route.ts',
       'src/app/api/frameos/materials/bulk-delete/route.ts',
       'src/lib/frameos/material-replace-image.ts',
     ]) {
       const text = source(file)
-      expect(text, file).toMatch(/import \{ isUserManagedMaterial \} from '(?:@\/lib\/frameos\/|\.\/)material-inherit'/)
-      expect(text, file).toContain('isUserManagedMaterial(')
+      if (file.endsWith('material-replace-image.ts')) {
+        expect(text).toContain('isUserManagedMaterial(')
+        expect(text).not.toContain('canTrashMaterial(')
+      } else {
+        expect(text).toContain('canTrashMaterial(')
+        expect(text).toContain('workflowClipConflicts(')
+      }
       expect(text, file).not.toMatch(/material\.source !== 'upload'/)
     }
-    expect(source('src/app/api/frameos/materials/[materialId]/route.ts')).toContain('这里只能删除本地上传或继承的素材；项目产物请在对应工作流中管理。')
-    expect(source('src/app/api/frameos/materials/bulk-delete/route.ts')).toContain('只能删除本地上传或继承的素材。')
+    expect(source('src/app/api/frameos/materials/[materialId]/route.ts')).toContain('只能删除上传素材、继承素材或截取音频。')
+    expect(source('src/app/api/frameos/materials/bulk-delete/route.ts')).toContain('只能删除上传素材、继承素材或截取音频。')
   })
 
   it('turns a replaced inherited picture into a fresh upload', () => {

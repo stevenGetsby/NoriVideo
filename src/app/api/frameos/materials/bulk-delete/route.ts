@@ -4,7 +4,8 @@ import { isErrorResponse, requireUserPermission } from '@/lib/api-auth'
 import { prisma } from '@/lib/prisma'
 import { getWorkspaceActor, projectReadWhere } from '@/lib/collaboration/access'
 import { findBoundCharacterVoices } from '@/lib/frameos/character-voice-service'
-import { isUserManagedMaterial } from '@/lib/frameos/material-inherit'
+import { canTrashMaterial } from '@/lib/frameos/material-inherit'
+import { workflowClipConflicts } from '@/lib/frameos/workflow-clip-conflicts'
 import { canActorAccessMaterial } from '@/lib/frameos/material-ownership'
 import {
   canvasMaterialReferenceConflictMessage,
@@ -46,11 +47,11 @@ export const POST = apiHandler(async (request: NextRequest) => {
         item.deleted = true
         continue
       }
-      if (!isUserManagedMaterial(material)) {
-        item.reason = '只能删除本地上传或继承的素材。'
+      if (!canActorAccessMaterial(session, material)) throw new ApiError('NOT_FOUND')
+      if (!canTrashMaterial(material)) {
+        item.reason = '只能删除上传素材、继承素材或截取音频。'
         continue
       }
-      if (!canActorAccessMaterial(session, material)) throw new ApiError('NOT_FOUND')
       if (material.personalOwnerId) continue
       if (material.projectId !== 'global' && material.projectId !== 'global-asset-hub') {
         const project = await tx.project.findFirst({
@@ -60,8 +61,8 @@ export const POST = apiHandler(async (request: NextRequest) => {
         if (!project) item.reason = '当前账号无权管理此项目素材。'
       }
     }
-    const candidates = materials.filter((material) => !material.deletedAt && !resultById.get(material.id)?.reason)
-    const activeMaterials = candidates.filter(isUserManagedMaterial)
+    const activeMaterials = materials.filter((material) => !material.deletedAt && !resultById.get(material.id)?.reason)
+    const workflowConflicts = await workflowClipConflicts(tx, actor.workspaceOwnerId, activeMaterials)
     const audioIds = activeMaterials.filter((material) => material.type === 'audio').map((material) => material.id)
     const voiceConflicts = await findBoundCharacterVoices(tx, actor.workspaceOwnerId, audioIds)
     const referencesById = activeMaterials.length > 0
@@ -72,7 +73,7 @@ export const POST = apiHandler(async (request: NextRequest) => {
       const item = resultById.get(material.id)!
       const voiceConflict = voiceConflicts.get(material.id)
       const references = referencesById.get(material.id)
-      const reason = voiceConflict || (references?.referenced
+      const reason = workflowConflicts.get(material.id) || voiceConflict || (references?.referenced
         ? canvasMaterialReferenceConflictMessage(references.counts)
         : null)
       if (reason) {
