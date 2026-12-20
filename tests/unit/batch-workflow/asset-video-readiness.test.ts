@@ -101,9 +101,10 @@ describe('asset and take readiness', () => {
       { id: 'mat-1', userId: 'ws', storageKey: 'image.png', updatedAt: new Date(now), metadata: { assetCategory: 'character' } },
       { id: 'clip', userId: 'ws', storageKey: 'voice.mp3', updatedAt: new Date(now), metadata: { originType: 'workflow-voice-clip', sourceRunId: 'run-1', sourceItemId: 'item-1' } },
     ]
-    const session = {} as AuthSession
+    const session = { user: { id: 'ws', actorId: 'ws', role: 'admin' } } as AuthSession
     const staged = structuredClone(db.materials)
-    const tx = { frameosMaterial: { findFirst: prismaMock.frameosMaterial.findFirst, findMany: async () => [],
+    const audit = vi.fn()
+    const tx = { opsAuditLog: { create: audit }, frameosMaterial: { findFirst: prismaMock.frameosMaterial.findFirst, findMany: async () => [],
       updateMany: async ({ where, data }: any) => { Object.assign(staged.find((m) => m.id === where.id), data); return { count: 1 } } },
       batchItem: { findFirst: prismaMock.batchItem.findFirst, updateMany: conflict ? async () => ({ count: 0 }) : prismaMock.batchItem.updateMany },
     } as unknown as Prisma.TransactionClient
@@ -115,6 +116,7 @@ describe('asset and take readiness', () => {
     if (conflict) await expect(result).rejects.toMatchObject({ code: 'STALE_REVISION' })
     else await result
     expect(prismaMock.$transaction).toHaveBeenCalledOnce()
+    expect(audit).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'material.workflowVoice', targetId: 'mat-1', operatorUserId: 'ws' }) })
     expect(characterVoiceMaterialId(staged[0].metadata)).toBe('clip')
     expect(characterVoiceMaterialId(db.materials[0].metadata)).toBe(conflict ? null : 'clip')
     expect(db.items[0].stageOutputs.asset_extraction.items[0].voiceMaterialId).toBe(conflict ? undefined : 'clip')

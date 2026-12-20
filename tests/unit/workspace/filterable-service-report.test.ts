@@ -95,6 +95,13 @@ describe('filterable team service report', () => {
     prismaMock.frameosToolboxAsset.findMany.mockResolvedValue([])
   })
 
+  it('removes the historical cutoff only on an explicit all-time request', async () => {
+    await buildServiceRecordsOverview('owner', { reportPeriod: {} })
+    expect(prismaMock.serviceUsageRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: { in: ['owner', 'child'] } }, take: 5001,
+    }))
+  })
+
   it('uses each management and child account exact billing bucket', async () => {
     const report = (await buildServiceRecordsOverview('owner')).report
 

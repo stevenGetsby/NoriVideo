@@ -82,8 +82,28 @@ export function InviteRow({
     typeof window === 'undefined'
       ? ''
       : `${window.location.origin}/${locale}/join/team?code=${encodeURIComponent(row.code)}`
-  const active = row.status === 'active' && !row.expired && row.usedCount < row.maxUses
-  const paused = row.status === 'paused' && !row.expired
+  const deadline = row.expiresAt ? Date.parse(row.expiresAt) : Infinity
+  const [expiredAt, setExpiredAt] = useState<number | null>(null)
+  const expired = row.expired || deadline === expiredAt || deadline <= Date.now()
+  useEffect(() => {
+    if (row.expired || !Number.isFinite(deadline)) return
+    let timer: ReturnType<typeof setTimeout>
+    function check() {
+      clearTimeout(timer)
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) {
+        setExpiredAt(deadline)
+        setQr(false)
+      } else {
+        timer = setTimeout(check, Math.min(remaining, 2_147_483_647))
+      }
+    }
+    check()
+    document.addEventListener('visibilitychange', check)
+    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', check) }
+  }, [deadline, row.expired])
+  const active = row.status === 'active' && !expired && row.usedCount < row.maxUses
+  const paused = row.status === 'paused' && !expired
   const policy = row.policy
   const c = policy?.memberControls
   useEffect(() => {
@@ -149,7 +169,7 @@ export function InviteRow({
               ? '已撤销'
               : row.status === 'exhausted'
                 ? '已用完'
-                : row.expired
+                : expired
                   ? '已过期'
                   : '已暂停'}
         </span>

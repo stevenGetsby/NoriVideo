@@ -1,5 +1,6 @@
 'use client'
 
+import { presetDates, reportDate as localDay, reportPeriod, type ReportPreset as RangePreset } from '@/lib/workspace/report-period'
 import { useEffect, useMemo, useState } from 'react'
 import { AppIcon } from '@/components/ui/icons'
 import { FosFilterSelect, type FilterSelectOption } from '@/components/frameos/FosFilterSelect'
@@ -35,6 +36,7 @@ type ReportOption = { id: string; name: string }
 type ReportProjectOption = ReportOption & { workId: string }
 
 type ServiceReport = {
+  truncated: boolean
   records: ReportRecord[]
   options: {
     works: ReportOption[]
@@ -50,7 +52,6 @@ type ServiceRecordsResponse = {
   report?: ServiceReport
 }
 
-type RangePreset = 'today' | 'yesterday' | '7d' | '30d' | 'month' | 'all' | 'custom'
 
 const SERVICE_LABELS: Record<string, string> = {
   text: '文本生成',
@@ -94,42 +95,6 @@ const ACTION_LABELS: Record<string, string> = {
 
 const CHART_COLORS = ['#3265ff', '#17b890', '#f59e0b', '#e0529a', '#3265ff', '#3265ff']
 
-function pad(value: number) {
-  return String(value).padStart(2, '0')
-}
-
-function dateInputValue(date: Date) {
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-}
-
-function startOfDay(value: Date) {
-  return new Date(value.getFullYear(), value.getMonth(), value.getDate())
-}
-
-function endOfDay(value: Date) {
-  return new Date(value.getFullYear(), value.getMonth(), value.getDate(), 23, 59, 59, 999)
-}
-
-function presetDates(preset: RangePreset) {
-  const today = startOfDay(new Date())
-  const end = endOfDay(today)
-  if (preset === 'today') return { start: today, end }
-  if (preset === 'yesterday') {
-    const day = new Date(today)
-    day.setDate(day.getDate() - 1)
-    return { start: day, end: endOfDay(day) }
-  }
-  if (preset === '30d') {
-    const start = new Date(today)
-    start.setDate(start.getDate() - 29)
-    return { start, end }
-  }
-  if (preset === 'month') return { start: new Date(today.getFullYear(), today.getMonth(), 1), end }
-  if (preset === 'all') return { start: new Date(2020, 0, 1), end }
-  const start = new Date(today)
-  start.setDate(start.getDate() - 6)
-  return { start, end }
-}
 
 function number(value: number, digits = 0) {
   return new Intl.NumberFormat('zh-CN', { maximumFractionDigits: digits }).format(Number.isFinite(value) ? value : 0)
@@ -159,11 +124,6 @@ function modelLabel(record: Pick<ReportRecord, 'modelName' | 'serviceType'>) {
   return value
 }
 
-function localDay(value: string) {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return ''
-  return dateInputValue(date)
-}
 
 function EmptyChart({ text = '当前筛选范围暂无用量' }: { text?: string }) {
   return <div className="flex h-[190px] items-center justify-center text-[12px] text-[var(--workspace-muted)]">{text}</div>
@@ -257,7 +217,7 @@ function ReportFilter({ label, allLabel, value, options, searchable = true, onCh
 
 export function FrameServiceRecordsDashboard() {
   const initialDates = useMemo(() => presetDates('7d'), [])
-  const [report, setReport] = useState<ServiceReport | null>(null)
+  const [result, setResult] = useState<{ query: string; report: ServiceReport } | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
@@ -268,8 +228,10 @@ export function FrameServiceRecordsDashboard() {
   const [modelKey, setModelKey] = useState('all')
   const [status, setStatus] = useState('all')
   const [rangePreset, setRangePreset] = useState<RangePreset>('7d')
-  const [startDate, setStartDate] = useState(dateInputValue(initialDates.start))
-  const [endDate, setEndDate] = useState(dateInputValue(initialDates.end))
+  const [startDate, setStartDate] = useState(initialDates.start)
+  const [endDate, setEndDate] = useState(initialDates.end)
+  const query = new URLSearchParams({ limit: '200', from: startDate, to: endDate }).toString()
+  const report = result?.query === query ? result.report : null
 
   useEffect(() => {
     let cancelled = false
@@ -277,11 +239,14 @@ export function FrameServiceRecordsDashboard() {
       setLoading(true)
       setError(null)
       try {
-        const response = await apiFetch('/api/service-records?limit=200', { cache: 'no-store' })
+        if (!reportPeriod(startDate, endDate)) throw new Error('请检查日期，开始日期不能晚于结束日期。')
+        const response = await apiFetch(`/api/service-records?${query}`, { cache: 'no-store' })
         if (!response.ok) throw new Error('报表数据暂时不可用')
         const payload = await response.json() as ServiceRecordsResponse
-        if (!cancelled) setReport(payload.report || null)
+        if (!payload.report || typeof payload.report.truncated !== 'boolean') throw new Error('无法确认报表完整性，请刷新重试。')
+        if (!cancelled) setResult({ query, report: payload.report })
       } catch (loadError) {
+        if (!cancelled) setResult(null)
         if (!cancelled) setError(loadError instanceof Error ? loadError.message : '加载报表失败')
       } finally {
         if (!cancelled) setLoading(false)
@@ -289,13 +254,13 @@ export function FrameServiceRecordsDashboard() {
     }
     void load()
     return () => { cancelled = true }
-  }, [refreshKey])
+  }, [refreshKey, query, startDate, endDate])
 
   const choosePreset = (preset: RangePreset) => {
     const dates = presetDates(preset)
     setRangePreset(preset)
-    setStartDate(dateInputValue(dates.start))
-    setEndDate(dateInputValue(dates.end))
+    setStartDate(dates.start)
+    setEndDate(dates.end)
   }
 
   const projectOptions = useMemo(() => (report?.options.projects || []).filter((project) => workId === 'all' || project.workId === workId), [report?.options.projects, workId])
@@ -304,11 +269,13 @@ export function FrameServiceRecordsDashboard() {
   }, [projectId, projectOptions])
 
   const filtered = useMemo(() => {
-    const start = startDate ? startOfDay(new Date(`${startDate}T00:00:00`)).getTime() : Number.NEGATIVE_INFINITY
-    const end = endDate ? endOfDay(new Date(`${endDate}T00:00:00`)).getTime() : Number.POSITIVE_INFINITY
+    const period = reportPeriod(startDate, endDate)
+    if (!period) return []
+    const start = period.gte?.getTime() ?? Number.NEGATIVE_INFINITY
+    const end = period.lt?.getTime() ?? Number.POSITIVE_INFINITY
     return (report?.records || []).filter((record) => {
       const created = new Date(record.createdAt).getTime()
-      return created >= start && created <= end
+      return created >= start && created < end
         && (workId === 'all' || record.workId === workId)
         && (projectId === 'all' || record.projectId === projectId)
         && (accountId === 'all' || record.accountId === accountId)
@@ -374,7 +341,7 @@ export function FrameServiceRecordsDashboard() {
   const accountModelRows = useMemo(() => buildAccountModelUsageRows(filtered), [filtered])
 
   const exportAccountModelUsage = () => {
-    if (accountModelRows.length === 0) return
+    if (loading || !report || report.truncated || accountModelRows.length === 0) return
     const blob = new Blob([buildAccountModelUsageCsv(accountModelRows)], { type: 'text/csv;charset=utf-8' })
     const href = URL.createObjectURL(blob)
     const anchor = document.createElement('a')
@@ -393,10 +360,11 @@ export function FrameServiceRecordsDashboard() {
       <header className="flex flex-wrap items-center justify-between gap-3 px-1">
         <div><h1 className="flex items-center gap-2 text-[17px] font-semibold"><AppIcon name="barChart" className="h-5 w-5 text-[var(--fos-primary-text)]" />用量报表</h1><p className="mt-1 text-[11px] text-[var(--workspace-muted)]">按项目、作品、账号、服务与模型查看真实生成用量</p></div>
         <div className="flex items-center gap-2">
-          <button type="button" className="inline-flex h-9 items-center gap-2 rounded-[7px] border border-[var(--fos-primary-border)] bg-[var(--fos-primary-soft)] px-3 text-[12px] text-on-brand hover:bg-[rgba(110,123,255,.22)] disabled:cursor-not-allowed disabled:opacity-40" disabled={loading || accountModelRows.length === 0} onClick={exportAccountModelUsage}><AppIcon name="download" className="h-4 w-4" />导出表格</button>
+          <button type="button" className="inline-flex h-9 items-center gap-2 rounded-[7px] border border-[var(--fos-primary-border)] bg-[var(--fos-primary-soft)] px-3 text-[12px] text-on-brand hover:bg-[rgba(110,123,255,.22)] disabled:cursor-not-allowed disabled:opacity-40" disabled={loading || !report || report.truncated || accountModelRows.length === 0} onClick={exportAccountModelUsage}><AppIcon name="download" className="h-4 w-4" />导出表格</button>
           <button type="button" className="inline-flex h-9 items-center gap-2 rounded-[7px] border border-[var(--workspace-border)] bg-[var(--workspace-control)] px-3 text-[12px] text-[var(--workspace-muted)] hover:bg-[var(--workspace-control)]" disabled={loading} onClick={() => setRefreshKey((key) => key + 1)}><AppIcon name="refresh" className={`h-4 w-4${loading ? ' animate-spin' : ''}`} />刷新</button>
         </div>
       </header>
+      {report?.truncated && <p role="alert" className="rounded-lg border border-amber-500/40 p-3 text-sm">记录超出查询上限，以下统计仅包含部分数据，已暂停导出。请缩小日期范围后重试。</p>}
 
       <section className="rounded-[12px] border border-[var(--workspace-border)] bg-[var(--fos-bg-2)] p-3">
         <div className="grid gap-2 xl:grid-cols-[1fr_1fr_1fr_1fr_1fr_.8fr]">
@@ -408,7 +376,7 @@ export function FrameServiceRecordsDashboard() {
           <ReportFilter label="状态" allLabel="全部状态" value={status} searchable={false} options={[{ value: 'success', label: '成功' }, { value: 'failed', label: '失败' }]} onChange={setStatus} />
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--workspace-border)] pt-3">
-          <span className="mr-1 text-[11px] text-[var(--workspace-muted)]">时间</span>
+          <span className="mr-1 text-[11px] text-[var(--workspace-muted)]">北京时间</span>
           <input aria-label="报表开始日期" type="date" className={selectClass} value={startDate} onChange={(event) => { setRangePreset('custom'); setStartDate(event.target.value) }} />
           <span className="text-[11px] text-[var(--workspace-muted)]">至</span>
           <input aria-label="报表结束日期" type="date" className={selectClass} value={endDate} onChange={(event) => { setRangePreset('custom'); setEndDate(event.target.value) }} />
@@ -437,7 +405,7 @@ export function FrameServiceRecordsDashboard() {
       </div>
 
       <ReportCard title="账号 × 模型积分消耗" subtitle={`${accountModelRows.length} 个账号模型组合 · 导出内容随当前筛选条件变化`}>
-        {loading ? <div className="flex h-28 items-center justify-center gap-2 text-[12px] text-[var(--workspace-muted)]"><AppIcon name="loader" className="h-4 w-4 animate-spin" />正在汇总账号模型用量…</div> : accountModelRows.length === 0 ? <EmptyChart text="当前筛选范围暂无账号模型用量" /> : <div className="overflow-x-auto"><div className="min-w-[1060px]"><div className="grid grid-cols-[1.1fr_1.3fr_.8fr_1.25fr_.7fr_.6fr_.8fr_.95fr] gap-3 border-b border-[var(--workspace-border)] px-2 py-2 text-[10px] font-medium text-[var(--workspace-muted)]"><span>账号 / 身份</span><span>模型 / 类型</span><span>调用</span><span>Token</span><span>生成单位</span><span>作品</span><span>积分消耗</span><span>最近使用</span></div>{accountModelRows.map((row) => <div key={row.id} className="grid grid-cols-[1.1fr_1.3fr_.8fr_1.25fr_.7fr_.6fr_.8fr_.95fr] items-center gap-3 border-b border-[var(--workspace-border)] px-2 py-3 text-[11px] last:border-0"><div className="min-w-0"><strong className="block truncate font-medium text-[var(--workspace-text)]">{row.accountName}</strong><small className="mt-0.5 block truncate text-[var(--workspace-muted)]">{row.accountRole || '身份未记录'}</small></div><div className="min-w-0"><span className="block truncate text-[var(--workspace-text)]">{row.modelName}</span><small className="mt-0.5 block text-[var(--workspace-muted)]">{serviceLabel(row.serviceType)}</small></div><div className="text-[var(--workspace-muted)]"><span>{number(row.calls)} 次</span><small className="mt-0.5 block text-[var(--workspace-muted)]">成功 {number(row.successCalls)} · 失败 {number(row.failureCalls)}</small></div><div className="font-mono text-[var(--workspace-muted)]"><span>{number(row.totalTokens)}</span><small className="mt-0.5 block text-[var(--workspace-muted)]">In {number(row.inputTokens)} · Out {number(row.outputTokens)}</small></div><span className="font-mono text-[var(--workspace-muted)]">{number(row.units, 2)}</span><span className="font-mono text-[var(--workspace-muted)]">{number(row.projectCount)}</span><strong className="font-mono font-semibold text-[rgb(var(--nori-t-efb64b))]">{number(row.points, 2)}</strong><time className="text-[10px] text-[var(--workspace-muted)]">{new Date(row.lastUsedAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</time></div>)}</div></div>}
+        {loading ? <div className="flex h-28 items-center justify-center gap-2 text-[12px] text-[var(--workspace-muted)]"><AppIcon name="loader" className="h-4 w-4 animate-spin" />正在汇总账号模型用量…</div> : accountModelRows.length === 0 ? <EmptyChart text="当前筛选范围暂无账号模型用量" /> : <div className="overflow-x-auto"><div className="min-w-[1060px]"><div className="grid grid-cols-[1.1fr_1.3fr_.8fr_1.25fr_.7fr_.6fr_.8fr_.95fr] gap-3 border-b border-[var(--workspace-border)] px-2 py-2 text-[10px] font-medium text-[var(--workspace-muted)]"><span>账号 / 身份</span><span>模型 / 类型</span><span>调用</span><span>Token</span><span>生成单位</span><span>作品</span><span>积分消耗</span><span>最近使用</span></div>{accountModelRows.map((row) => <div key={row.id} className="grid grid-cols-[1.1fr_1.3fr_.8fr_1.25fr_.7fr_.6fr_.8fr_.95fr] items-center gap-3 border-b border-[var(--workspace-border)] px-2 py-3 text-[11px] last:border-0"><div className="min-w-0"><strong className="block truncate font-medium text-[var(--workspace-text)]">{row.accountName}</strong><small className="mt-0.5 block truncate text-[var(--workspace-muted)]">{row.accountRole || '身份未记录'}</small></div><div className="min-w-0"><span className="block truncate text-[var(--workspace-text)]">{row.modelName}</span><small className="mt-0.5 block text-[var(--workspace-muted)]">{serviceLabel(row.serviceType)}</small></div><div className="text-[var(--workspace-muted)]"><span>{number(row.calls)} 次</span><small className="mt-0.5 block text-[var(--workspace-muted)]">成功 {number(row.successCalls)} · 失败 {number(row.failureCalls)}</small></div><div className="font-mono text-[var(--workspace-muted)]"><span>{number(row.totalTokens)}</span><small className="mt-0.5 block text-[var(--workspace-muted)]">In {number(row.inputTokens)} · Out {number(row.outputTokens)}</small></div><span className="font-mono text-[var(--workspace-muted)]">{number(row.units, 2)}</span><span className="font-mono text-[var(--workspace-muted)]">{number(row.projectCount)}</span><strong className="font-mono font-semibold text-[rgb(var(--nori-t-efb64b))]">{number(row.points, 2)}</strong><time className="text-[10px] text-[var(--workspace-muted)]">{new Date(row.lastUsedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</time></div>)}</div></div>}
       </ReportCard>
 
       <ReportCard title="服务明细" subtitle="仅展示产品名称，不暴露内部任务代码">
@@ -450,7 +418,7 @@ export function FrameServiceRecordsDashboard() {
               : record.serviceType === 'image'
                 ? `${number(Math.max(1, record.units), 2)} 张`
                 : `${number(Math.max(1, record.units), 2)} 次`
-          return <div key={record.id} className="grid grid-cols-[1.35fr_1fr_1fr_1fr_.72fr_.8fr] items-center gap-3 border-b border-[var(--workspace-border)] px-2 py-3 text-[11px] last:border-0"><div><strong className="block font-medium text-[var(--workspace-text)]">{operationLabel(record.operation, record.serviceType)}</strong><small className="mt-0.5 block text-[var(--workspace-muted)]">{serviceLabel(record.serviceType)}</small></div><div className="min-w-0"><span className="block truncate text-[var(--workspace-muted)]">{record.projectName}</span><small className="mt-0.5 block truncate text-[var(--workspace-muted)]">{record.accountName}{record.accountRole ? ` · ${record.accountRole}` : ''}</small></div><span className="truncate text-[var(--workspace-muted)]">{modelLabel(record)}</span><div className="text-[var(--workspace-muted)]">{usage}<small className="mt-0.5 block text-[rgb(var(--nori-t-e6a838))]">{number(record.points, 2)} 积分</small></div><span className={`w-fit rounded-full border px-2 py-1 text-[10px] ${record.status === 'success' ? 'border-emerald-400/20 bg-emerald-400/[.08] text-[var(--workspace-success)]' : 'border-red-400/20 bg-red-400/[.08] text-[var(--workspace-danger)]'}`}>{record.status === 'success' ? '成功' : '失败'}</span><time className="text-[10px] text-[var(--workspace-muted)]">{new Date(record.createdAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</time></div>
+          return <div key={record.id} className="grid grid-cols-[1.35fr_1fr_1fr_1fr_.72fr_.8fr] items-center gap-3 border-b border-[var(--workspace-border)] px-2 py-3 text-[11px] last:border-0"><div><strong className="block font-medium text-[var(--workspace-text)]">{operationLabel(record.operation, record.serviceType)}</strong><small className="mt-0.5 block text-[var(--workspace-muted)]">{serviceLabel(record.serviceType)}</small></div><div className="min-w-0"><span className="block truncate text-[var(--workspace-muted)]">{record.projectName}</span><small className="mt-0.5 block truncate text-[var(--workspace-muted)]">{record.accountName}{record.accountRole ? ` · ${record.accountRole}` : ''}</small></div><span className="truncate text-[var(--workspace-muted)]">{modelLabel(record)}</span><div className="text-[var(--workspace-muted)]">{usage}<small className="mt-0.5 block text-[rgb(var(--nori-t-e6a838))]">{number(record.points, 2)} 积分</small></div><span className={`w-fit rounded-full border px-2 py-1 text-[10px] ${record.status === 'success' ? 'border-emerald-400/20 bg-emerald-400/[.08] text-[var(--workspace-success)]' : 'border-red-400/20 bg-red-400/[.08] text-[var(--workspace-danger)]'}`}>{record.status === 'success' ? '成功' : '失败'}</span><time className="text-[10px] text-[var(--workspace-muted)]">{new Date(record.createdAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</time></div>
         })}</div></div>}
       </ReportCard>
     </div>

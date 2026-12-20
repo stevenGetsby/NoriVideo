@@ -2723,12 +2723,16 @@ function formatPastedScriptTimecode(sec: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
 }
 
+const pastedTimeRange = /(?<![\d:])(\d{1,5}:\d{2}(?::\d{2})?(?:[.,]\d{1,3})?)\s*(?:-->|[-–—~至])\s*(\d{1,5}:\d{2}(?::\d{2})?(?:[.,]\d{1,3})?)(?![\d:]|[.,]\d)/
+
 function parseExplicitTimecodeRange(text: string): { startSec: number; endSec: number } | null {
-  const match = text.replace(/(\d),(?=\d)/g, '$1.').match(/(\d{1,2}:\d{2}(?::\d{2})?(?:\.\d{1,3})?)\s*(?:-->|[-–—~至])\s*(\d{1,2}:\d{2}(?::\d{2})?(?:\.\d{1,3})?)/)
+  const match = text.match(pastedTimeRange)
   if (!match) return null
-  const startSec = parseTimecodeTokenToSec(match[1])
-  const endSec = parseTimecodeTokenToSec(match[2])
-  if (startSec === null || endSec === null || endSec < startSec) return null
+  const tokens = match.slice(1).map(t => t.replace(',', '.'))
+  if (tokens.some(t => t.split(':').slice(1).some(part => Number(part) >= 60))) return null
+  const startSec = parseTimecodeTokenToSec(tokens[0])
+  const endSec = parseTimecodeTokenToSec(tokens[1])
+  if (startSec === null || endSec === null || endSec <= startSec) return null
   return { startSec, endSec }
 }
 
@@ -2809,8 +2813,15 @@ export function buildOriginalScriptFromPastedText(params: {
   durationTargetSec?: number
 }): OriginalScriptArtifact {
   const fullScriptText = params.pastedScript.replace(/\r\n?/g, '\n').trim()
+  // Check explicit shot headings, leaving dialogue containing clock times alone.
+  const invalidLine = fullScriptText.split('\n').findIndex(line => {
+    if (!/^\s*(?:[#【\[（(]*\s*)?(?:shot\b|cut\b|镜头|镜组|镜号|分镜|小镜|大镜|时间码|\d{1,5}:\d{2})/i.test(line)) return false
+    const match = line.match(pastedTimeRange)
+    return !!match && !parseExplicitTimecodeRange(match[0])
+  })
+  const groupIssue = invalidLine < 0 ? undefined : `第 ${invalidLine + 1} 行时间码无效，请检查分秒范围并确保结束时间晚于开始时间。`
   const grouped = groupedScript(fullScriptText,params.title,parseExplicitTimecodeRange)
-  if(grouped) return grouped
+  if (grouped) return groupIssue ? { ...grouped, groupIssue } : grouped
   const rawBlocks = fullScriptText
     .split(/\n{2,}/)
     .map((block) => block.trim())
@@ -3190,6 +3201,7 @@ export function buildOriginalScriptFromPastedText(params: {
     sourceMode: 'pasted_script',
     title,
     summary: fullScriptText.slice(0, 140) + (fullScriptText.length > 140 ? '…' : ''),
+    ...(groupIssue ? { groupIssue } : {}),
     estimatedDurationSec: inferredDuration,
     hookAnalysis: '直接导入的文字剧本（已跳过视频解析阶段，可直接进入 S2 洗稿或 S3 资产提取）',
     characters: Array.from(characterNames).map((name, idx) => ({

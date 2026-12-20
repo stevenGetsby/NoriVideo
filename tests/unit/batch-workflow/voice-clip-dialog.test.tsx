@@ -79,8 +79,28 @@ async function openLibrary(preview = vi.fn().mockResolvedValue({ token: 'version
   await act(async () => { root.render(<ShotVoiceClipDialog key="sync" shotId="shot" title="来源镜头" take={take} videoUrl="/video/take.mp4"
     characters={characters} onExtract={extract} onPreviewLibrary={preview} onBind={bind} onClose={close} />) })
   await click('截取音频'); await click('林晚')
+  const toggle = document.querySelectorAll<HTMLInputElement>('input[type=checkbox]')[1]
+  expect(toggle.checked).toBe(false)
+  expect(preview).not.toHaveBeenCalled()
+  await act(async () => toggle.click())
   return [...document.querySelectorAll<HTMLInputElement>('input[type=checkbox]')]
 }
+it('defaults to the selected workflow character even when library preview is available', async () => {
+  const preview = vi.fn()
+  await act(async () => root.render(<ShotVoiceClipDialog key="local" shotId="shot" title="来源镜头" take={take} videoUrl="/video/take.mp4" characters={characters} onExtract={extract} onPreviewLibrary={preview} onBind={bind} onClose={close} />))
+  await click('截取音频'); await click('林晚')
+  expect(preview).not.toHaveBeenCalled()
+  await act(async () => document.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
+  await click('绑定到角色卡')
+  expect(bind).toHaveBeenCalledWith({ assetItemId: 'role', voiceMaterialId: 'voice' })
+})
+it('closes without changing either binding when replacement is cancelled', async () => {
+  const [speaker] = await openLibrary()
+  await act(async () => speaker.click())
+  await click('关闭')
+  expect(bind).not.toHaveBeenCalled()
+  expect(close).toHaveBeenCalledOnce()
+})
 it('requires separate confirmation to replace a library voice even for an inherited look', async () => {
   const [speaker, sync, replace] = await openLibrary()
   expect(sync.checked).toBe(true)

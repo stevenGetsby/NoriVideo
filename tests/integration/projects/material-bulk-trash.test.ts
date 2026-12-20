@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { prisma } from '@/lib/prisma'
 import { buildMockRequest } from '../../helpers/request'
 
+import { isComposeFixture } from '../../helpers/compose-fixture'
 const enabled = process.env.NORI_ASSETS_DB_TEST === '1'
 const state = vi.hoisted(() => ({ owner: '', conflictId: '' }))
 vi.mock('@/lib/api-auth', () => ({
@@ -55,7 +56,7 @@ describe.skipIf(!enabled)('material batch trash against isolated real MySQL', ()
     const url = new URL(process.env.DATABASE_URL || '')
     const disposable = (url.hostname === 'nori-assets-test-mysql-20261014' && !url.port)
       || (url.hostname === '127.0.0.1' && url.port === '33079')
-    if (!disposable || url.pathname !== '/nori_assets_check') {
+    if (!isComposeFixture(url) && (!disposable || url.pathname !== '/nori_assets_check')) {
       throw new Error('Refusing fixtures outside the disposable asset test database')
     }
     state.owner = `asset-owner-${randomUUID()}`

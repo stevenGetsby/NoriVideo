@@ -2,7 +2,8 @@
 
 ## Scope
 - `tests/integration/api/contract/**/*.test.ts`
-- `tests/integration/provider/**/*.test.ts`
+- `tests/unit/providers/**/*.test.ts`
+- `tests/integration/api/specific/speaker-voice-provider-contract.test.ts`
 - `tests/integration/chain/**/*.test.ts`
 - `tests/system/**/*.test.ts`
 - `tests/regression/**/*.test.ts`
