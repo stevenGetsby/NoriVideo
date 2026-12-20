@@ -52,7 +52,8 @@ import {
 } from './_helpers'
 import { useStuckToolbar } from './useStuckToolbar'
 import { ShotPicker } from './ShotPicker'
-import { takeMatch, usableMatch } from '@/lib/batch-workflow/video-version'
+import { ShotHistoryDialog, type AcceptHistory } from './ShotHistoryDialog'
+import { reviewableHistory, takeMatch, usableMatch } from '@/lib/batch-workflow/video-version'
 import { MediaStageProgress, StageCostMeta, type StageCostInfo } from './StageProgress'
 import type { VoiceLibraryConsent, VoiceLibraryPlan } from '@/lib/batch-workflow/voice-library'
 import { ShotVoiceClipDialog, type VoiceClipResult, type VoiceClipSelection } from './ShotVoiceClipDialog'
@@ -103,6 +104,7 @@ export interface Stage5ScreeningRoomViewProps {
   onPreviewVoiceLibrary?: (assetId: string, voiceId: string) => Promise<VoiceLibraryPlan>
   onBindVoiceClip?: (payload: { assetItemId: string; voiceMaterialId: string; librarySync?: VoiceLibraryConsent }) => Promise<void>
   onUpdateShotDuration?: (shotId: string, durationSec: number) => Promise<void>
+  onAcceptHistory?: AcceptHistory
   onSelectTake: (shotId: string, takeIndex: number) => Promise<void>
   onMaterializeCanvas: (forceNew?: boolean) => Promise<void>
   onJumpToStoryboard: () => void
@@ -196,6 +198,7 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
   onPreviewVoiceLibrary,
   onBindVoiceClip,
   onUpdateShotDuration,
+  onAcceptHistory,
   onSelectTake,
   onMaterializeCanvas,
   onJumpToStoryboard,
@@ -878,6 +881,11 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
     await safeGenerateVideos({ forceRerun: true }).catch(() => {})
   }
 
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const reviewRows = useMemo(() => reviewableHistory(item.stageOutputs).filter(({ shot, take }) =>
+    history.has(shot.shotId) && !submittingShotIdSet.has(shot.shotId) && resolveTakeVideoUrl(take)),
+  [item.stageOutputs, history, submittingShotIdSet])
+
   const allShotsSettled = history.size === 0 && pendingOrFailedShotIds.length === 0 && renderingCount === 0 && submittingShotIdSet.size === 0
 
   if (shots.length === 0) {
@@ -998,7 +1006,13 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
         </div>
       </div>
 
-      {history.size > 0 && <div role="status" className="wf-stale-banner">连播和导出将跳过待核对的第 {shots.filter(s=>history.has(s.shotId)).map(s=>s.shotIndex).join('、')} 镜。已有视频可单独预览。</div>}
+      {history.size > 0 && <div className="wf-stale-banner">
+        <span role="status">连播和导出将跳过待核对的第 {shots.filter(s=>history.has(s.shotId)).map(s=>s.shotIndex).join('、')} 镜。已有视频可单独预览。</span>
+        {onAcceptHistory && item.revision != null && reviewRows.length > 0 && <button type="button" className="wf-btn wf-btn-sm"
+          onClick={() => { playerRef.current?.pause(); setReviewOpen(true) }}>批量核对并沿用（{reviewRows.length}）</button>}
+      </div>}
+      {reviewOpen && onAcceptHistory && <ShotHistoryDialog rows={reviewRows} revision={item.revision ?? -1}
+        onAccept={onAcceptHistory} onClose={() => setReviewOpen(false)} />}
       <ShotPicker key={item.id} shots={shots} history={history} busy={submittingShotIdSet} assets={stage3Assets} prices={cost?.videoPerShotCny} bind={onJumpToAssets} submit={ids=>safeGenerateVideos({shotIds:ids,forceRerun:true})} />
       {measured && measured.url===activeVideoUrl && activeShot && Math.abs(measured.seconds-activeShot.durationSec)>0.25 && <div role="status" className="wf-stale-banner">成片实测 {measured.seconds.toFixed(2)} 秒，分镜计划 {activeShot.durationSec} 秒，请核对对白与收尾。</div>}
       {activeShot && history.has(activeShot.shotId) && activePlayableTake && <div className="wf-stale-banner" role="status">本镜为历史视频，当前分镜或素材尚未核实。可重新生成，或核对后沿用。
@@ -1226,7 +1240,7 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
               <span className="wf-screening-count wf-num">
                 镜头 {simpleMode ? activeShotIndex + 1 : String(activeShotIndex + 1).padStart(2, '0')} / {simpleMode ? shots.length : String(shots.length).padStart(2, '0')}
               </span>
-              <span className="wf-screening-spacer" />
+              <div className="wf-screening-actions">
               <button
                 type="button"
                 className="wf-btn wf-btn-ghost wf-btn-icon wf-btn-sm"
@@ -1256,6 +1270,7 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
                   <AppIcon name="download" className="h-3.5 w-3.5" />
                 </a>
               ) : null}
+              </div>
             </div>
             <div className="wf-screening-controls-row is-meta">
               <span className="wf-screening-now wf-num" title={activeShot?.title || undefined}>

@@ -8099,8 +8099,66 @@ html[data-nori-theme="light"] .wf-screening-count {
   color: var(--fos-text-3);
 }
 
-.wf-screening-spacer {
-  flex: 1 1 auto;
+.wf-screening-controls-row:not(.is-meta) {
+  height: auto;
+  min-height: 36px;
+  padding-block: 4px;
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.wf-screening-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.wf-screening-controls-row .wf-btn,
+.wf-screening-actions {
+  flex: none;
+  white-space: nowrap;
+}
+
+.wf-history-dialog {
+  max-width: calc(100vw - 24px);
+  max-height: 90dvh;
+  overflow-wrap: anywhere;
+}
+
+.wf-history-dialog .wf-modal-body {
+  display: block;
+  overflow: auto;
+  line-height: 1.6;
+}
+
+.wf-history-dialog section {
+  border-top: 1px solid var(--fos-border-soft);
+  margin-top: 14px;
+  padding-top: 12px;
+}
+
+.wf-history-dialog label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.wf-history-dialog p {
+  margin: 6px 0 10px;
+  white-space: pre-wrap;
+}
+
+.wf-history-dialog .wf-modal-foot {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.wf-history-dialog [role='alert'] {
+  flex: 1 1 200px;
+  color: var(--fos-warning);
 }
 
 .wf-screening-now {

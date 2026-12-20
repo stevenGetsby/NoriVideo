@@ -14,6 +14,20 @@ vi.mock('@/lib/account/request-context', async (importOriginal) => ({ ...(await 
 import { POST as assetsPOST } from '@/app/api/batch-workflow/runs/[runId]/items/[itemId]/assets/route'
 import { POST as videosPOST } from '@/app/api/batch-workflow/runs/[runId]/items/[itemId]/videos/route'
 import { POST as trialPOST } from '@/app/api/batch-workflow/runs/[runId]/items/[itemId]/trial/route'
+describe('bulk video review', () => {
+  const selections = [{ shotId: 's1', takeIndex: 0, acceptVersion: 'v1:sample' }]
+  it('uses the authenticated workspace and never generates', async () => {
+    await videosPOST(request({ action: 'accept_history', expectedRevision: 8, selections, workspaceOwnerId: 'other' }), context)
+    expect(executor.selectShotTake).toHaveBeenCalledWith({ workspaceOwnerId: 'ws', batchRunId: 'run', itemId: 'item', expectedRevision: 8, selections })
+    expect(executor.generateBatchItemVideos).not.toHaveBeenCalled()
+  })
+  it.each([{ selections }, { expectedRevision: 8, selections: [] }, { expectedRevision: 8, selections: [{ ...selections[0], takeIndex: -1 }] }])('rejects invalid input %j', async body => {
+    const response = await videosPOST(request({ action: 'accept_history', ...body }), context)
+    expect(response.status).toBe(400)
+    expect(executor.selectShotTake).not.toHaveBeenCalled()
+  })
+})
+
 const context = { params: Promise.resolve({ runId: 'run', itemId: 'item' }) }
 function request(body: Record<string, unknown>) { return new NextRequest('http://localhost/api/batch-workflow/runs/run/items/item', { method: 'POST', body: JSON.stringify(body) }) }
 beforeEach(() => {

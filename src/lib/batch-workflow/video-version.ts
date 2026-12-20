@@ -55,6 +55,25 @@ export function readyTake(entry: VideoGenShotEntry) {
   const ready = (t?: VideoShotTake) => t?.status === 'ready' && !!(t.storageKey || t.videoUrl)
   return ready(selected) ? selected : [...entry.takes].reverse().find(ready)
 }
+export type HistorySelection = { shotId: string; takeIndex: number; acceptVersion: string }
+
+// Only the current preview can be approved in bulk. Switching versions remains a single-shot action.
+export function reviewableHistory(outputs: BatchItemStageOutputs) {
+  const board = new Map(outputs.storyboard?.shots.map(shot => [shot.shotId, shot]))
+  const assets = outputs.asset_extraction?.items
+  return (outputs.video_gen?.shots ?? []).flatMap(entry => {
+    const shot = board.get(entry.shotId)
+    const take = readyTake(entry)
+    if (!shot || !take || !(take.videoUrl?.trim() || take.storageKey?.trim())
+      || entry.takes.some(t => t.status === 'queued' || t.status === 'processing')
+      || usableMatch(takeMatch(take, shot, assets))) return []
+    const selection: HistorySelection = {
+      shotId: entry.shotId, takeIndex: entry.takes.indexOf(take), acceptVersion: shotVersion(shot, assets),
+    }
+    return [{ shot, take, selection }]
+  })
+}
+
 export function currentVideoCounts(outputs: BatchItemStageOutputs) {
   const video = outputs.video_gen,
     board = outputs.storyboard?.shots

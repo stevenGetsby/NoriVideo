@@ -46,7 +46,7 @@ import { activeRewrite, assetIdentities, resolveReuse, scriptIdentity } from './
 import { runSteps } from './skill-steps'
 import { continuityWarnings } from './rewrite-continuity'
 import { stageEngine, requiredReferences } from './stage-engine'
-import { shotVersion, takeMatch, usableMatch, currentVideoCounts } from './video-version'
+import { shotVersion, takeMatch, usableMatch, currentVideoCounts, reviewableHistory, type HistorySelection } from './video-version'
 import { serverMaterials } from './server-materials'
 import { keepReviewedOutput, restoreReviewedOutput } from './package-attempt'
 import { outlineText, parseArtifact } from './skill-artifact'
@@ -9344,11 +9344,10 @@ export async function selectShotTake(params: {
   workspaceOwnerId: string
   batchRunId: string
   itemId: string
-  shotId: string
-  takeIndex: number
-  acceptVersion?: string
   expectedRevision?: number
-}): Promise<{ item: BatchItemDTO; run: BatchRunDTO }> {
+} & ({ shotId: string; takeIndex: number; acceptVersion?: string } | {
+  selections: HistorySelection[]; expectedRevision: number
+})): Promise<{ item: BatchItemDTO; run: BatchRunDTO }> {
   const runRow = await prisma.batchRun.findFirst({
     where: { deletedAt: null, id: params.batchRunId, userId: params.workspaceOwnerId },
     include: { items: { orderBy: { index: 'asc' } } },
@@ -9365,29 +9364,46 @@ export async function selectShotTake(params: {
   if (!s5 || !Array.isArray(s5.shots)) {
     throw new ApiError('INVALID_PARAMS', { message: '尚未生成 S5 视频镜头。' })
   }
-  const shotIdx = s5.shots.findIndex((sh) => sh.shotId === params.shotId)
-  if (shotIdx === -1) {
-    throw new ApiError('NOT_FOUND', { message: `未找到镜头：${params.shotId}` })
-  }
-  const shot = s5.shots[shotIdx]
-  if (!Number.isInteger(params.takeIndex) || params.takeIndex < 0 || params.takeIndex >= shot.takes.length) {
-    throw new ApiError('INVALID_PARAMS', { message: '所选 Take 索引超出范围。' })
-  }
-
-  const take = shot.takes[params.takeIndex]
-  if (take.status !== 'ready' || !cleanText(take.videoUrl)) {
-    throw new ApiError('ASSET_NOT_READY', { message: '仅可采纳已就绪且包含视频地址的 Take。', shotId: params.shotId, takeIndex: params.takeIndex })
-  }
-
-  const boardShot = item.stageOutputs.storyboard?.shots.find(s=>s.shotId===shot.shotId)
-  const assets = item.stageOutputs.asset_extraction?.items
-  const needsConsent = !!boardShot && !usableMatch(takeMatch(take,boardShot,assets))
-  if (needsConsent && (params.expectedRevision !== item.revision || params.acceptVersion !== shotVersion(boardShot!,assets))) {
-    throw new ApiError('INVALID_PARAMS',{message:'请核对历史视频，并确认沿用到当前分镜。'})
-  }
   const nextShots = [...s5.shots]
-  nextShots[shotIdx] = { ...shot, selectedTakeIndex: params.takeIndex,
-    ...(needsConsent ? { takes:shot.takes.map((t,i)=>i===params.takeIndex ? {...t,acceptedVersion:params.acceptVersion} : t) } : {}) }
+  if ('selections' in params) {
+    if (!params.selections.length || new Set(params.selections.map(s => s.shotId)).size !== params.selections.length) {
+      throw new ApiError('INVALID_PARAMS', { message: '请选择待核对镜头，镜头不能重复。' })
+    }
+    const candidates = new Map(reviewableHistory(item.stageOutputs).map(row => [row.selection.shotId, row.selection]))
+    const positions = new Map(s5.shots.map((s, index) => [s.shotId, index]))
+    for (const { shotId, takeIndex, acceptVersion } of params.selections) {
+      const candidate = candidates.get(shotId)
+      const index = positions.get(shotId)
+      if (params.expectedRevision !== item.revision || index === undefined || !candidate
+        || candidate.takeIndex !== takeIndex || candidate.acceptVersion !== acceptVersion) {
+        throw new ApiError('STALE_REVISION', { message: '分镜、素材或视频版本已变化，请刷新后重新核对。' })
+      }
+      const shot = s5.shots[index]
+      nextShots[index] = { ...shot, selectedTakeIndex: takeIndex,
+        takes: shot.takes.map((take, i) => i === takeIndex ? { ...take, acceptedVersion: acceptVersion } : take) }
+    }
+  } else {
+    const shotIdx = s5.shots.findIndex((sh) => sh.shotId === params.shotId)
+    if (shotIdx === -1) {
+      throw new ApiError('NOT_FOUND', { message: `未找到镜头：${params.shotId}` })
+    }
+    const shot = s5.shots[shotIdx]
+    if (!Number.isInteger(params.takeIndex) || params.takeIndex < 0 || params.takeIndex >= shot.takes.length) {
+      throw new ApiError('INVALID_PARAMS', { message: '所选 Take 索引超出范围。' })
+    }
+    const take = shot.takes[params.takeIndex]
+    if (take.status !== 'ready' || !cleanText(take.videoUrl)) {
+      throw new ApiError('ASSET_NOT_READY', { message: '仅可采纳已就绪且包含视频地址的 Take。', shotId: params.shotId, takeIndex: params.takeIndex })
+    }
+    const boardShot = item.stageOutputs.storyboard?.shots.find(s=>s.shotId===shot.shotId)
+    const assets = item.stageOutputs.asset_extraction?.items
+    const needsConsent = !!boardShot && !usableMatch(takeMatch(take,boardShot,assets))
+    if (needsConsent && (params.expectedRevision !== item.revision || params.acceptVersion !== shotVersion(boardShot!,assets))) {
+      throw new ApiError('INVALID_PARAMS',{message:'请核对历史视频，并确认沿用到当前分镜。'})
+    }
+    nextShots[shotIdx] = { ...shot, selectedTakeIndex: params.takeIndex,
+      ...(needsConsent ? { takes:shot.takes.map((t,i)=>i===params.takeIndex ? {...t,acceptedVersion:params.acceptVersion} : t) } : {}) }
+  }
   const nextS5 = recomputeVideoGenArtifactCounts({ ...s5, shots: nextShots }, item.stageOutputs)
 
   const updatedItemRow = await updateBatchItemForUser({

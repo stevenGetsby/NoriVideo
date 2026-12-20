@@ -23,6 +23,8 @@ import { resolveVoiceLibraryPlan } from '@/lib/batch-workflow/voice-library'
 import type { AuthSession } from '@/lib/api-auth'
 import type { Prisma } from '@prisma/client'
 import { characterVoiceMaterialId } from '@/lib/frameos/character-voice-reference'
+import { shotVersion } from '@/lib/batch-workflow/video-version'
+import { collectReadyWorkflowExportClips } from '@/lib/batch-workflow/jianying-export'
 import { WORKFLOW_STAGES } from '@/lib/batch-workflow/types'
 
 const now = new Date().toISOString()
@@ -55,6 +57,44 @@ beforeEach(() => {
   prismaMock.task.findMany.mockImplementation(async () => db.tasks)
   prismaMock.user.findMany.mockResolvedValue([])
   prismaMock.frameosMaterial.findFirst.mockImplementation(async ({ where }: any) => db.materials.find((m) => m.id === where.id && m.userId === 'ws') || null)
+})
+
+describe('bulk historical take review', () => {
+  function fixture() {
+    const shots = ['a', 'b', 'c'].map((shotId, i) => ({ shotId, shotIndex: i + 1, videoPrompt: 'new', durationSec: 4, referencedAssetIds: ['actor'] }))
+    setup({ storyboard: { shots }, video_gen: { shots: shots.map(s => ({ ...s, selectedTakeIndex: 0,
+      takes: [{ ...take('ready', s.shotId + '.mp4'), sourceVersion: 'old', takeIndex: 1 }, { ...take('ready'), takeIndex: 2 }],
+    })) } })
+    const board = db.items[0].stageOutputs.storyboard.shots
+    return { workspaceOwnerId: 'ws', batchRunId: 'run-1', itemId: 'item-1', expectedRevision: 2,
+      selections: [0, 2].map(i => ({ shotId: shots[i].shotId, takeIndex: 0, acceptVersion: shotVersion(board[i]) })) }
+  }
+  it('saves once, preserves other versions, enables export only for reviewed shots and rejects replay', async () => {
+    const input = fixture()
+    const { item } = await selectShotTake(input)
+    expect(item.stageOutputs.video_gen?.readyCount).toBe(2)
+    expect(collectReadyWorkflowExportClips(item).map(c => c.shotId)).toEqual(['a', 'c'])
+    expect(item.stageOutputs.video_gen?.shots.map(s => s.takes[1].acceptedVersion)).toEqual([undefined, undefined, undefined])
+    await expect(selectShotTake(input)).rejects.toMatchObject({ code: 'STALE_REVISION' })
+    expect(prismaMock.batchItem.updateMany).toHaveBeenCalledTimes(1)
+  })
+  it.each(['missing', 'duplicate', 'version', 'take', 'active', 'current', 'revision', 'asset', 'empty'])('rejects the entire batch for %s', async reason => {
+    const input = fixture()
+    const outputs = db.items[0].stageOutputs
+    const last = input.selections[1]
+    if (reason === 'missing') last.shotId = 'unknown'
+    if (reason === 'duplicate') last.shotId = 'a'
+    if (reason === 'version') last.acceptVersion = 'stale'
+    if (reason === 'take') last.takeIndex = 1
+    if (reason === 'active') outputs.video_gen.shots[2].takes[1].status = 'processing'
+    if (reason === 'current') outputs.video_gen.shots[2].takes[0].sourceVersion = last.acceptVersion
+    if (reason === 'revision') input.expectedRevision--
+    if (reason === 'asset') outputs.asset_extraction = { items: [{ id: 'actor', voiceMaterialId: 'new-voice' }] }
+    if (reason === 'empty') input.selections = []
+    await expect(selectShotTake(input)).rejects.toMatchObject({ code: ['duplicate', 'empty'].includes(reason) ? 'INVALID_PARAMS' : 'STALE_REVISION' })
+    expect(prismaMock.batchItem.updateMany).not.toHaveBeenCalled()
+    expect(outputs.video_gen.shots[0].takes[0].acceptedVersion).toBeUndefined()
+  })
 })
 
 describe('asset and take readiness', () => {

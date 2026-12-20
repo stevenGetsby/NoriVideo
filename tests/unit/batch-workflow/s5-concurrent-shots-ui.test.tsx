@@ -261,6 +261,31 @@ async function flushMicrotasks() {
 }
 
 describe('Stage5ScreeningRoomView concurrent per-shot controls', () => {
+  it('requires opt-in, clears selection on cancel and submits only reviewed historical previews once', async () => {
+    const old: VideoShotTake = { takeIndex: 1, status: 'ready', videoUrl: 'a.mp4', prompt: 'old', sourceVersion: 'old', modelKey: 'm', inputMode: 'text', aspectRatio: '9:16', resolution: '480p', durationSec: 5, generateAudio: true, submittedAt: new Date(0).toISOString() }
+    const item = makeItem({ revision: 8, videoArtifact: makeVideoArtifact({ S01: [old], S02: [old], S03: [{ ...old, status: 'queued' }] }) })
+    const accept = vi.fn(async () => {})
+    const generate = vi.fn(async () => {})
+    await act(async () => root.render(<Stage5ScreeningRoomView item={item} storyboardArtifact={item.stageOutputs.storyboard!}
+      artifact={item.stageOutputs.video_gen!} stageState={item.stageStates.video_gen} running={false} materializing={false}
+      onGenerateVideos={generate} onSelectTake={vi.fn()} onMaterializeCanvas={vi.fn()} onJumpToStoryboard={vi.fn()} onAcceptHistory={accept} />))
+    const button = (text: string) => Array.from(document.querySelectorAll('button')).find(b => b.textContent?.startsWith(text))!
+    const click = async (text: string) => act(async () => button(text).click())
+    await click('批量核对')
+    expect(button('确认沿用 0 镜').disabled).toBe(true)
+    await click('全选 2 镜')
+    await click('取消')
+    expect(accept).not.toHaveBeenCalled()
+    await click('批量核对')
+    expect(button('确认沿用 0 镜').disabled).toBe(true)
+    await click('全选 2 镜')
+    await act(async () => document.querySelector<HTMLInputElement>('.wf-history-dialog input')!.click())
+    const submit = button('确认沿用 1 镜')
+    await act(async () => { submit.click(); submit.click() })
+    expect(accept).toHaveBeenCalledTimes(1)
+    expect(accept).toHaveBeenCalledWith([{ shotId: 'S02', takeIndex: 0, acceptVersion: expect.stringMatching(/^v1:/) }], 8)
+    expect(generate).not.toHaveBeenCalled()
+  })
   it('tracks per-shot submitting state independently so clicking S01 does not lock S02, while guarding same-shot double-click', async () => {
     const s1Gate = deferred<void>()
     const s2Gate = deferred<void>()
