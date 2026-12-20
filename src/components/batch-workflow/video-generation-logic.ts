@@ -1,3 +1,5 @@
+import { confirmAction } from '@/lib/ui/feedback'
+import { formatPointsFromCny } from '@/lib/batch-workflow/progress-estimate'
 import type {
   BatchItemDTO,
   StoryboardArtifact,
@@ -6,6 +8,7 @@ import type {
 
 export interface VideoGenerationOptions {
   shotIds?: string[]
+  confirmReroll?: boolean
   forceRerun?: boolean
   updatedStoryboard?: StoryboardArtifact
   shotOverrides?: Record<string, VideoGenShotOverride>
@@ -36,6 +39,29 @@ export function buildVideoGenerationBody(
     ...(opts.forceRerun ? { forceRerun: true as const } : {}),
     ...(opts.shotOverrides && hasTargets ? { shotOverrides: opts.shotOverrides } : {}),
   }
+}
+
+export function confirmVideoBatch(
+  shots: readonly { shotId: string }[],
+  targetIds: readonly string[],
+  prices?: Record<string, number | null>,
+  reroll = false,
+): Promise<boolean> {
+  const ids = targetIds.length ? targetIds : shots.map(shot => shot.shotId)
+  if (!ids.length) return Promise.resolve(false)
+  const scope = reroll ? '重抽' : ids.length === shots.length ? '生成全部' : '生成剩余'
+  const costs = ids.map(id => prices?.[id])
+  const estimate = costs.every((cost): cost is number => typeof cost === 'number' && Number.isFinite(cost) && cost >= 0)
+    ? `预计消耗 ${formatPointsFromCny(costs.reduce((sum, cost) => sum + cost, 0), { unit: true })}`
+    : '暂无完整报价，生成将消耗积分'
+  return confirmAction({
+    title: `确认${scope} ${ids.length} 个镜头的视频？`,
+    message: `${estimate}，按实际用量结算。提交后任务可能立即开始，已提交的生成请求可能无法撤回。已有视频会保留。`,
+    confirmLabel: `确认生成 ${ids.length} 镜`,
+    cancelLabel: '取消',
+    focusCancel: true,
+    danger: true,
+  })
 }
 
 export function getRegenerateAllCostConfirmation(item: Pick<BatchItemDTO, 'stageOutputs'>): string | null {

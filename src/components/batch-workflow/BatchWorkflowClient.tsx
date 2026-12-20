@@ -165,6 +165,7 @@ import { estimateStageActionSeconds, expectedTakeSeconds, formatPointsFromCny } 
 import {
   buildVideoGenerationBody,
   deriveVideoShotOverrides,
+  confirmVideoBatch,
   getRegenerateAllCostConfirmation,
   type VideoGenerationOptions,
 } from './video-generation-logic'
@@ -711,6 +712,7 @@ export function BatchWorkflowClient({
   const [runningStageKey, setRunningStageKey] = useState<WorkflowStage | null>(null)
   const [submittingVideoKeys, setSubmittingVideoKeys] = useState<ReadonlySet<string>>(() => new Set())
   const submittingVideoKeysRef = useRef<Set<string>>(new Set())
+  const confirmingVideoBatchRef = useRef(false)
   const inFlightVideoRequestsRef = useRef(0)
   const [advancingRun, setAdvancingRun] = useState(false)
   const [generatingAssets, setGeneratingAssets] = useState(false)
@@ -2570,15 +2572,35 @@ export function BatchWorkflowClient({
     const confirmation = opts?.forceRerun && !isTargetedShots
       ? getRegenerateAllCostConfirmation(revisionItem)
       : null
-    if (confirmation) {
-      const ok = await confirmAction({
-        title: '确认整体重抽并重新消耗视频额度？',
-        message: confirmation,
-        confirmLabel: '确认整体重抽',
-        cancelLabel: '取消',
-        danger: true,
-      })
-      if (!ok) return
+    // Both the screening room and the action bar submit here. The shot picker
+    // already confirms explicit rerolls, while a single-shot reroll stays direct.
+    if (!opts?.forceRerun || !isTargetedShots || opts.confirmReroll) {
+      if (confirmingVideoBatchRef.current) return
+      confirmingVideoBatchRef.current = true
+      try {
+        const ok = confirmation
+          ? await confirmAction({
+              title: '确认整体重抽并重新消耗视频额度？',
+              message: confirmation,
+              confirmLabel: '确认整体重抽',
+              cancelLabel: '取消',
+              focusCancel: true,
+              danger: true,
+            })
+          : await confirmVideoBatch(
+              revisionItem.stageOutputs.storyboard?.shots ?? [], targetShotIds,
+              runCost?.estimates[targetItemId]?.videoPerShot, opts?.confirmReroll,
+            )
+        if (!ok) return
+        const latest = activeRevisionItemRef.current
+        if (activeRunRef.current?.id !== activeRun.id || latest?.id !== targetItemId ||
+            latest.revision !== revisionItem.revision || revisionItem.revision !== activeItem.revision) {
+          notify('作品已更新，本次未提交。请重新核对镜头和积分。', 'info')
+          return
+        }
+      } finally {
+        confirmingVideoBatchRef.current = false
+      }
     }
     let releaseVideoShotKeys: (() => void) | null = null
     if (isTargetedShots) {
@@ -2661,7 +2683,7 @@ export function BatchWorkflowClient({
         setRunningStageKey(null)
       }
     }
-  }, [acquireVideoShotSubmissionKeys, activeItem, activeRun, handleReviewStage, loadRunDetail, notify, syncRunState])
+  }, [acquireVideoShotSubmissionKeys, activeItem, activeRun, handleReviewStage, loadRunDetail, notify, runCost, syncRunState])
 
   const handleUpdateS5ShotDuration = useCallback(async (shotId: string, durationSec: number) => {
     const sb = activeItem?.stageOutputs.storyboard
