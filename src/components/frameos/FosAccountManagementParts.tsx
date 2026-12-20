@@ -325,17 +325,16 @@ export function AccountDialog({
           )}
 
           {canEditStatus ? (
-            <label className="mt-5 block">
-              <span className="mb-2 block text-[11px] font-semibold text-[var(--fos-text-2)]">账号状态</span>
-              <select
-                className="fos-input w-full"
-                value={draft.status}
-                onChange={(event) => onDraft({ ...draft, status: event.target.value as AccountStatus })}
-              >
-                <option value="active">启用</option>
-                <option value="disabled">停用</option>
-              </select>
-            </label>
+            <fieldset className="mt-5 min-w-0">
+              <legend className="mb-2 text-[11px] font-semibold text-[var(--fos-text-2)]">账号状态</legend>
+              <div className="grid grid-cols-2 gap-2">
+                {(['active', 'disabled'] as const).map(status => (
+                  <button key={status} type="button" aria-pressed={draft.status === status}
+                    className={`fos-btn min-h-[44px] ${draft.status === status ? 'fos-btn-primary' : 'fos-btn-soft'}`}
+                    onClick={() => onDraft({ ...draft, status })}>{status === 'active' ? '启用' : '停用'}</button>
+                ))}
+              </div>
+            </fieldset>
           ) : null}
 
           {draft.accountType === 'subaccount' && draft.pointMode !== undefined ? (
@@ -379,17 +378,17 @@ export function AccountDialog({
             <p className="text-xs sm:col-span-2">{draft.sponsored ? '平台承担本账号及无限模式成员的生成费用。固定积分成员仍使用自己的余额。' : '一次性分配，余额用完后停止生成。可在账号列表追加或收回。'}</p>
           </div>}
           <div className="mt-5 block">
-            <label className="mb-3 block">
-              <span className="mb-2 block text-[11px] font-semibold text-[var(--fos-text-2)]">每日用量模式</span>
-              <select className="fos-input w-full" aria-label="每日用量模式"
-                value={draft.dailyPointLimit === 'unlimited' ? 'unlimited' : draft.dailyPointLimit === '0' ? 'blocked' : 'limited'}
-                onChange={(event) => onDraft({ ...draft, dailyPointLimit: event.target.value === 'unlimited' ? 'unlimited' : event.target.value === 'blocked' ? '0' : '1000' })}
-              >
-                <option value="unlimited">不限量</option>
-                <option value="blocked">0 · 禁止生成</option>
-                <option value="limited">设置每日积分上限</option>
-              </select>
-            </label>
+            <fieldset className="mb-3 min-w-0">
+              <legend className="mb-2 text-[11px] font-semibold text-[var(--fos-text-2)]">每日用量模式</legend>
+              <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+                {(['不限量', '0 · 禁止生成', '设置每日积分上限'] as const).map((label, index) => {
+                  const selected = index === (draft.dailyPointLimit === 'unlimited' ? 0 : draft.dailyPointLimit === '0' ? 1 : 2)
+                  return <button key={label} type="button" aria-pressed={selected}
+                    className={`fos-btn min-h-[44px] sm:flex-auto ${index === 2 ? 'col-span-2' : ''} ${selected ? 'fos-btn-primary' : 'fos-btn-soft'}`}
+                    onClick={() => { if (!selected) onDraft({ ...draft, dailyPointLimit: ['unlimited', '0', '1000'][index] }) }}>{label}</button>
+                })}
+              </div>
+            </fieldset>
             <label className="block">
             <span className="mb-2 block text-[11px] font-semibold text-[var(--fos-text-2)]">每日用量上限（积分）</span>
             <input
