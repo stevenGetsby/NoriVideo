@@ -53,6 +53,7 @@ const db = vi.hoisted(() => ({
 }))
 
 const prismaMock = vi.hoisted(() => ({
+  opsAuditLog: { findFirst: vi.fn(async () => null) },
   batchRun: { findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
   batchItem: { findFirst: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
   task: { findUnique: vi.fn(), findMany: vi.fn() },
@@ -104,7 +105,8 @@ vi.mock('@/lib/model-capabilities/lookup', async (importOriginal) => {
 
 import { POST as stepPOST } from '@/app/api/batch-workflow/runs/[runId]/items/[itemId]/step/route'
 import { POST as videosPOST } from '@/app/api/batch-workflow/runs/[runId]/items/[itemId]/videos/route'
-import { WORKFLOW_STAGES } from '@/lib/batch-workflow/types'
+import { shotVersion } from '@/lib/batch-workflow/video-version'
+import { WORKFLOW_STAGES, type StoryboardShotItem } from '@/lib/batch-workflow/types'
 
 const routeContext = { params: Promise.resolve({ runId: 'run-1', itemId: 'item-1' }) }
 const now = new Date('2026-12-06T00:00:00.000Z')
@@ -265,6 +267,25 @@ beforeEach(() => {
 })
 
 describe('Batch Workflow S5 concurrent per-shot HTTP contract', () => {
+  it('accepts one concurrent batch and rejects the stale duplicate without submitting any generation', async () => {
+    const board = db.items[0].stageOutputs.storyboard!.shots as StoryboardShotItem[]
+    db.items[0].stageOutputs.video_gen = { shots: board.map(shot => ({
+      ...shot, prompt: shot.videoPrompt, selectedTakeIndex: 0,
+      takes: [{ takeIndex: 1, status: 'ready', videoUrl: `${shot.shotId}.mp4`, sourceVersion: 'old' }],
+    })) }
+    const post = () => videosPOST(makeReq('/api/batch-workflow/runs/run-1/items/item-1/videos', {
+      action: 'accept_history', expectedRevision: 0,
+      selections: board.slice(0, 2).map(shot => ({ shotId: shot.shotId, takeIndex: 0, acceptVersion: shotVersion(shot) })),
+    }), routeContext)
+    const responses = await Promise.all([post(), post()])
+    expect(responses.map(r => r.status).sort()).toEqual([200, 409])
+    await expect(responses.find(r => r.ok)!.json()).resolves.toMatchObject({
+      item: { revision: 1, stageOutputs: { video_gen: { readyCount: 2, pendingCount: 1 } } },
+    })
+    expect(db.items[0].revision).toBe(1)
+    expect(db.tasks).toHaveLength(0)
+  })
+
   it('POST /step accepts concurrent targeted shotIds (S01 + S02) with stale client revision and rejects duplicate same-shot with 409 STAGE_ALREADY_RUNNING', async () => {
     const [res1, res2] = await Promise.all([
       stepPOST(makeReq('/api/batch-workflow/runs/run-1/items/item-1/step', {

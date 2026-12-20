@@ -30,7 +30,7 @@ import {
 } from '@/lib/frameos/multipart-upload-client'
 import { apiFetch } from '@/lib/api-fetch'
 import { readApiErrorMessage } from '@/lib/api/read-error-message'
-import { takeMatch, shotVersion, usableMatch } from '@/lib/batch-workflow/video-version'
+import { takeMatch, shotVersion, usableMatch, type HistorySelection } from '@/lib/batch-workflow/video-version'
 import { stageConflict } from '@/lib/batch-workflow/stage-integrity'
 import { currentBoardWarnings } from '@/lib/batch-workflow/board-direction'
 import { stage3Reminder } from '@/lib/batch-workflow/rewrite-revision'
@@ -2709,6 +2709,24 @@ export function BatchWorkflowClient({
     }
   }, [activeItem, activeRun, activeStageSkill, activeTrialForStage?.draftPatch, notify])
 
+  const handleAcceptHistory = useCallback(async (selections: HistorySelection[], expectedRevision: number) => {
+    if (!activeRun || !activeItem || activeItem.revision !== expectedRevision) {
+      throw new Error('工作流已更新，请重新核对。')
+    }
+    const requestSeq = ++mutationSeqRef.current
+    const response = await apiFetch(
+      `/api/batch-workflow/runs/${encodeURIComponent(activeRun.id)}/items/${encodeURIComponent(activeItem.id)}/videos`,
+      {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'accept_history', selections, expectedRevision }),
+      },
+    )
+    if (!response.ok) throw await readWorkflowMutationError(response, '批量沿用失败，请刷新后重新核对', 'take')
+    const payload = await response.json() as { run: BatchRunDTO }
+    syncRunState(payload.run, activeItem.id, { requestSeq })
+    notify(`已沿用 ${selections.length} 个镜头，可连播和导出。`, 'success')
+  }, [activeItem, activeRun, notify, syncRunState])
+
   const handleSelectShotTake = useCallback(async (shotId: string, takeIndex: number) => {
     if (!activeRun || !activeItem) return
     const board = activeItem.stageOutputs.storyboard?.shots.find(s=>s.shotId===shotId)
@@ -5372,6 +5390,7 @@ export function BatchWorkflowClient({
                         onPreviewVoiceLibrary={previewVoiceLibrary}
                         onBindVoiceClip={handleBindAssetMaterial}
                         onSelectTake={handleSelectShotTake}
+                        onAcceptHistory={handleAcceptHistory}
                         onMaterializeCanvas={handleMaterializeCanvas}
                         onJumpToStoryboard={() => { void switchActiveStage('storyboard').catch(() => {}) }}
                         onJumpToAssets={handleJumpToAssetsAndGenerate}
