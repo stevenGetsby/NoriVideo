@@ -50,6 +50,8 @@ export function PackageStageControl({
   const [localLimit, setLimit] = useState(16)
   const [localSmart, setSmart] = useState(false)
   const {smart, stagedReview: staged, planBoard, limit} = control?.value ?? {smart:localSmart,stagedReview:localStaged,planBoard:localPlan,limit:localLimit}
+  const parallelScenes = planBoard && control?.value.parallelScenes === true
+  const planDescription = parallelScenes ? '转场按全剧规划衔接，最多并行 3 组，组内依次传入上一段实际末镜。' : '分批时逐段传入上一段实际末镜，耗时更长。'
   const [paths, setPaths] = useState<string[]>(required)
   const candidates = useMemo(()=>discoverSteps(instructions),[instructions])
   const [steps,setSteps] = useState<string[]>([])
@@ -109,7 +111,7 @@ export function PackageStageControl({
     setBusy(true)
     try {
       if (!await confirmAction(assemble ? {title:'重新合并已保存分镜？',message:[...(repair?.notes ?? []),'将重新核对输入与全部分段。不会发起新模型请求，校验失败会停止。'].join('\n'),confirmLabel:'免费重新合并'} : { title:'继续上次安装包任务？',
-        message:`将沿用原有资料、补充要求和${failure.planBoard?'全剧预规划与逐段交接':failure.stagedReview ? '分阶段审核' : '普通生成'}模式。上次已用 ${failure.requests} 次，最多再请求 ${remaining} 次。匹配的有效返回会重新校验，复用不扣费。新请求按量计费，失败也可能产生费用。`,
+        message:`将沿用原有资料、补充要求和${failure.parallelScenes?'全剧预规划与按场景并行':failure.planBoard?'全剧预规划与逐段交接':failure.stagedReview ? '分阶段审核' : '普通生成'}模式。上次已用 ${failure.requests} 次，最多再请求 ${remaining} 次。匹配的有效返回会重新校验，复用不扣费。新请求按量计费，失败也可能产生费用。`,
         confirmLabel:'确认继续并按量计费' })) return
       await onRun({ packageAgentV2:{ id:skill.id,version:skill.version,limit:assemble ? failure.requests : limit,paths:failure.preloaded,
         instruction:failure.instruction,resume:true,...(assemble ? {assembleOnly:true} : {}),stagedReview:!!failure.stagedReview } } as StageParams)
@@ -149,8 +151,8 @@ export function PackageStageControl({
       if (stagedReview && !await confirmAction({ title: question ? '继续付费审核？' : '生成并分阶段审核？',
         message: `在总纲及正文之外，增加 4 次模型审核，最多 2 轮局部修订和复查。工具续读和重试也会计费。整个阶段最多 ${limit} 次请求，按实际用量结算。审核未通过仍会收取已用费用，保留原稿。${estimatedCharge(item,question ? limit-(report?.requests || 0) : limit)}`,
         confirmLabel: '确认按量计费' })) return
-      if (question && report?.planBoard && !await confirmAction({title:'继续预规划及逐段分镜？',message:`沿用原规划选项，剩余上限 ${limit-report.requests} 次请求，新请求按量计费。`,confirmLabel:'确认按量计费'})) return
-      if (!question && planBoard && !await confirmAction({title:'预规划后逐段生成分镜？',message:`增加 1 次全剧规划请求。后续批次依次等待上一段末镜，耗时更长。工具续读、重试和准备步骤合计上限 ${limit} 次，失败也可能计费。`,confirmLabel:'确认按量计费'})) return
+      if (question && report?.planBoard && !await confirmAction({title:'继续按原规划设置生成分镜？',message:`沿用原规划选项，剩余上限 ${limit-report.requests} 次请求，新请求按量计费。`,confirmLabel:'确认按量计费'})) return
+      if (!question && planBoard && !await confirmAction({title:parallelScenes?'预规划后按场景并行生成？':'预规划后逐段生成分镜？',message:`增加 1 次全剧规划请求。${planDescription}工具续读、重试和准备步骤合计上限 ${limit} 次，失败也可能计费。`,confirmLabel:'确认按量计费'})) return
       if (!question && steps.length && !await confirmAction({title:'执行选中的准备步骤？',message:`生成前增加 ${steps.length} 次基础请求，工具续读和重试另计，合计上限 ${limit} 次。缺少原文证据将停止，已用请求照常计费。`,confirmLabel:'确认按量计费'})) return
       await onRun({
         packageAgentV2: {
@@ -161,7 +163,7 @@ export function PackageStageControl({
           instruction,
           ...(!question && steps.length ? {steps:candidates.filter(s=>steps.includes(s))} : {}),
           ...(!question && skill.stage === 'storyboard' && (reuse.excluded.length || Object.keys(reuse.roles).length) ? {reuse} : {}),
-          ...(!question && planBoard ? {planBoard:true} : {}),
+          ...(!question && planBoard ? {planBoard:true,...(parallelScenes ? {parallelScenes:true} : {})} : {}),
           ...(stagedReview ? { stagedReview: true } : {}),
           replyTo: question?.id,
         },
@@ -250,7 +252,7 @@ export function PackageStageControl({
                   </>}
                   {report.directions?.length && <details><summary>全剧预规划与分段交接</summary>{report.directions.map(d=><p key={d.start} className="break-words">第 {d.start}–{d.end} 场　{d.design}　{d.opening} → {d.closing}　原文「{d.quote}」</p>)}</details>}
                 </div>}
-                {skill.stage==='storyboard' && !question && <label className="block break-words"><input type="checkbox" className="wf-agent-check" checked={planBoard} disabled={busy||active} onChange={e=>control ? control.change({planBoard:e.target.checked}) : setPlanBoard(e.target.checked)}/> 下次生成前规划全剧 · 额外计费 1 次。分批时逐段传入上一段实际末镜，耗时更长。</label>}
+                {skill.stage==='storyboard' && !question && <label className="block break-words"><input type="checkbox" className="wf-agent-check" checked={planBoard} disabled={busy||active} onChange={e=>control ? control.change({planBoard:e.target.checked}) : setPlanBoard(e.target.checked)}/> 下次生成前规划全剧 · 额外计费 1 次。{planDescription}</label>}
                 {skill.stage === 'storyboard' && (warning || currentShotWarnings.length>0) && <details className="wf-engine-summary">
                   <summary>当前分镜与资产核对 · 只读，不收费</summary>
                   {warning && <p>{warning}</p>}
@@ -452,7 +454,7 @@ export function PackageStageControl({
                     ? '执行中'
                     : question
                       ? '答复并继续执行'
-                      : planBoard ? '预规划并逐段生成 · 按量计费'
+                      : parallelScenes ? '预规划并按场景生成 · 按量计费' : planBoard ? '预规划并逐段生成 · 按量计费'
                       : stagedReview ? '生成并分阶段审核 · 按量计费'
                       : steps.length ? `准备 ${steps.length} 步并生成 · 按量计费`
                       : item.stageOutputs[skill.stage]

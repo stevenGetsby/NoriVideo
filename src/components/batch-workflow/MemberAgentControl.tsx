@@ -59,7 +59,7 @@ export function MemberAgentControl({
           limit: free ? current.requests : limit,
           instruction: question ? answer.trim() : '',
           smart,
-          ...(fresh && control ? {stagedReview:control.value.stagedReview,planBoard:control.value.planBoard} : {}),
+          ...(fresh && control ? {stagedReview:control.value.stagedReview,planBoard:control.value.planBoard,parallelScenes:control.value.parallelScenes} : {}),
           ...(question ? { replyTo: question.id } : {}),
           ...(current?.failure ? { resume: true } : {}),
           ...(free ? { assembleOnly: true } : {}),
