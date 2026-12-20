@@ -281,6 +281,7 @@ async function validateSessionUser(
         opsScopes,
     })
 
+    const viewer = permissions.includes('memberViewer')
     const contextualPermissions = getAccountPermissionContext().filter(isAccountPermission)
     const allRequiredPermissions = Array.from(new Set([...contextualPermissions, ...requiredPermissions]))
     if (!hasAccountPermissions({
@@ -309,7 +310,7 @@ async function validateSessionUser(
     session.user.status = status
     session.user.permissions = permissions
     session.user.contentRestrictions = contentRestrictions
-    session.user.projectLeader = !isOwnerRole && user.projectLeader
+    session.user.projectLeader = !viewer && !isOwnerRole && user.projectLeader
     session.user.sessionVersion = user.sessionVersion
     session.user.actorId = user.id
     session.user.workspaceOwnerId = resolvedWorkspaceOwnerId
@@ -355,6 +356,9 @@ async function validateSessionUser(
     const requestPath = (getRoutePathnameContext() || '').toLowerCase()
     const isReadMethod = requestMethod === 'GET' || requestMethod === 'HEAD' || requestMethod === 'OPTIONS'
     const isAuthRoute = requestPath.startsWith('/api/auth/')
+    if (viewer && !isReadMethod && !isAuthRoute) {
+        return forbidden('当前账号为只读成员，仅可查看已授权的内容。')
+    }
     const isAuthOrPaymentRoute =
         isAuthRoute
         || requestPath.startsWith('/api/billing')

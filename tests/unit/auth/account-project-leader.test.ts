@@ -9,6 +9,7 @@ const authMock = vi.hoisted(() => ({
 }))
 const prismaMock = vi.hoisted(() => ({
   user: { findFirst: vi.fn(), update: vi.fn(), findUniqueOrThrow: vi.fn(), create: vi.fn() },
+  opsAuditLog: { create: vi.fn() },
   userBalance: { create: vi.fn() },
   $transaction: vi.fn(),
 }))
@@ -96,6 +97,20 @@ describe('project leader account administration', () => {
     expect(forbidden.status).toBe(403)
     const noFields = await PATCH(request({ role: 'storyboard', permissions: ['admin'] }), { params: Promise.resolve({ userId: 'child-1' }) })
     expect(noFields.status).toBe(400)
+    expect(prismaMock.user.update).toHaveBeenCalledTimes(1)
+  })
+
+  it('preserves content restrictions and rejects viewer leadership on save', async () => {
+    const { PATCH } = await import('@/app/api/admin/accounts/[userId]/route')
+    const memberControls = { viewer: true, trashOwn: false, trashShared: false, trashBulk: false }
+    const context = { params: Promise.resolve({ userId: 'child-1' }) }
+    prismaMock.user.findFirst.mockResolvedValueOnce(account({ permissions: ['deny:asset-library', 'bulkMaterialTrash'] }))
+    expect((await PATCH(request({ memberControls }), context)).status).toBe(200)
+    expect(prismaMock.opsAuditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'member.access', targetId: 'child-1', afterJson: expect.objectContaining({ viewer: true }) }) })
+    expect(prismaMock.user.update.mock.calls[0][0].data.permissions).toEqual(['deny:asset-library', 'memberViewer'])
+    expect((await PATCH(request({ memberControls, expectedUpdatedAt: 'stale' }), context)).status).toBe(409)
+    expect((await PATCH(request({ memberControls, projectLeader: true }), context)).status).toBe(400)
+    expect((await PATCH(request({ memberControls: { viewer: true } }), context)).status).toBe(400)
     expect(prismaMock.user.update).toHaveBeenCalledTimes(1)
   })
 

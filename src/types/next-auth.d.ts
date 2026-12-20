@@ -5,6 +5,7 @@ import type { AccountLayer, BillingOrigin, OpsScope } from '@/lib/account/hierar
 
 type NoriAccountRole = 'super_admin' | 'admin' | 'personal' | 'writer' | 'asset' | 'storyboard' | 'reviewer'
 type NoriAccountPermission =
+  | import('@/lib/account/member-controls').MemberFlag
   | 'read'
   | 'workCreate'
   | 'projectCreate'

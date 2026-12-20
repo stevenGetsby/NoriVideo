@@ -475,6 +475,7 @@ export async function completeFrameosVideoMultipartUpload(
     source: 'upload',
     storageKey: record.storageKey,
     metadata: {
+      assetAuthor: record.actorId,
       creatorId: record.actorId,
       assetCategory: record.assetCategory,
       originalName: record.fileName,

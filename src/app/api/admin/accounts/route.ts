@@ -1,3 +1,4 @@
+import { parseControls, setControls } from '@/lib/account/member-controls'
 import { readTeamPolicy, teamRemarkOf } from '@/lib/account/team-policy'
 import { cnyToPoints, pointsToCny } from '@/lib/billing/credit-policy'
 import { Prisma } from '@prisma/client'
@@ -342,7 +343,12 @@ export const POST = apiHandler(async (request: NextRequest) => {
   const billingOrigin = accountType === 'manager'
     ? 'b2b_managed'
     : (authResult.session.user.billingOrigin === 'self_serve' ? 'self_serve' : 'b2b_managed')
-  const permissions = effectiveAccountPermissions(role, undefined, { accountLayer, billingOrigin })
+  const defaults = effectiveAccountPermissions(role, undefined, { accountLayer, billingOrigin })
+  const controls = parseControls(body.memberControls, body.projectLeader === true)
+  if (body.memberControls !== undefined && (!controls || accountType !== 'subaccount')) {
+    throw new ApiError('INVALID_PARAMS', { message: '子账号权限组合无效。' })
+  }
+  const permissions = controls ? setControls(defaults, controls) : defaults
   const roleLabel = accountType === 'subaccount' ? readRoleLabel(body.roleLabel) : null
   const projectLeader = body.projectLeader === true && accountType === 'subaccount'
   if (body.projectLeader !== undefined && typeof body.projectLeader !== 'boolean') {

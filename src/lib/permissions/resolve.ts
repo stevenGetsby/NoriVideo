@@ -53,6 +53,7 @@ export function canAccessWork(
   _work: { createdById: string },
   member?: WorkMembershipGrant | null,
 ): boolean {
+  if (actor.accountPermissions?.includes('memberViewer')) return false
   if (actor.isManagement || actor.projectLeader === true) return true
   return effectiveWorkMemberPermissions(member).includes(permission)
 }
@@ -64,6 +65,7 @@ export function canAccessProject(
   workMember?: WorkMembershipGrant | null,
   projectMember?: ProjectMembershipGrant | null,
 ): boolean {
+  if (actor.accountPermissions?.includes('memberViewer')) return false
   if (actor.isManagement) return true
   if (actor.projectLeader === true) return true
   if (effectiveWorkMemberPermissions(workMember).includes(permission)

@@ -1,5 +1,6 @@
 'use client'
 
+import { defaultControls, type MemberControls } from '@/lib/account/member-controls'
 import { useEffect, useState } from 'react'
 import { TEAM_BATCH_LIMIT, MAX_MANAGED_MEMBERS } from '@/lib/account/team-limits'
 import { AppIcon } from '@/components/ui/icons'
@@ -68,6 +69,7 @@ interface CreditLedgerPayload {
 }
 
 interface AccountDraft {
+  memberControls?: MemberControls
   accountType: 'manager' | 'subaccount'
   managerId: string
   username: string
@@ -134,8 +136,8 @@ export function AccountCapabilitiesNotice() {
   return (
     <section className="fos-accounts-card mb-5 overflow-hidden rounded-[9px] border border-[var(--fos-border-mid)] bg-[rgb(var(--nori-bg-2))]">
       <div className="px-5 py-4">
-        <h2 className="text-[13px] font-bold text-[var(--fos-text-1)]">统一创作能力</h2>
-        <p className="mt-1 text-[10px] leading-5 text-[var(--fos-text-3)]">子账号均可使用剧本、资产、分镜、工具箱和无限画布。管理员仅管理账号、额度和项目组长身份；项目访问范围由项目成员关系决定。</p>
+        <h2 className="text-[13px] font-bold text-[var(--fos-text-1)]">成员权限与项目范围</h2>
+        <p className="mt-1 text-[10px] leading-5 text-[var(--fos-text-3)]">创作成员可使用剧本、资产、分镜、工具箱和画布。只读成员仅可查看。项目成员关系决定可见范围，素材删除权限可单独设置。</p>
       </div>
     </section>
   )
@@ -170,6 +172,7 @@ export function AccountDialog({
   onClose: () => void
   onSubmit: () => void
 }) {
+  const controls = draft.memberControls
   const platformOperator = operatorRole === 'super_admin'
   const creatingManager = mode === 'create' && draft.accountType === 'manager'
   const editingManagementAccount = mode === 'edit' && Boolean(target?.isManager)
@@ -196,7 +199,7 @@ export function AccountDialog({
         <div className="fos-dialog-head">
           <div>
             <h2 className="text-[16px] font-bold text-[var(--fos-text-1)]">{title}</h2>
-            <p className="mt-1 text-[11px] text-[var(--fos-text-3)]">子账号拥有统一创作能力；项目组长可创建项目并管理项目成员。</p>
+            <p className="mt-1 text-[11px] text-[var(--fos-text-3)]">选择成员权限。项目组长可创建项目并管理项目成员。</p>
           </div>
           <button type="button" className="fos-icon-btn" disabled={saving} onClick={onClose} aria-label="关闭"><AppIcon name="close" className="h-4 w-4" /></button>
         </div>
@@ -206,7 +209,7 @@ export function AccountDialog({
             <div className="mb-5 grid grid-cols-2 gap-2">
               {([
                 ['manager', '管理账号', '拥有独立工作区，可管理自己的角色子账号'],
-                ['subaccount', '子账号', '归属于指定管理账号，拥有统一创作能力'],
+                ['subaccount', '子账号', '归属于指定管理账号，按成员权限参与项目'],
               ] as const).map(([value, label, description]) => (
                 <button
                   key={value}
@@ -282,10 +285,27 @@ export function AccountDialog({
                 </label>
               ) : null}
 
-              <label className="mt-5 flex items-start gap-3 rounded-[10px] border border-[var(--fos-border-mid)] bg-[var(--fos-fill-soft)] p-4">
+              {controls ? <fieldset className="mt-5 min-w-0 text-[12px]">
+                <legend className="font-semibold text-[var(--fos-text-1)]">成员权限</legend>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {(['只读成员', '创作成员', '项目组长'] as const).map((label, index) => {
+                    const selected = index === (controls.viewer ? 0 : draft.projectLeader ? 2 : 1)
+                    return <button key={label} type="button" aria-pressed={selected} className={`fos-btn flex-1 ${selected ? 'fos-btn-primary' : 'fos-btn-soft'}`}
+                      onClick={() => { if (!selected) onDraft({ ...draft, projectLeader: index === 2, memberControls: index === 0 ? { ...defaultControls, viewer: true, trashOwn: false } : defaultControls }) }}>{label}</button>
+                  })}
+                </div>
+                <p className="my-2 leading-5 text-[var(--fos-text-3)]">{controls.viewer ? '仅查看已授权内容，不能编辑、生成或删除。' : draft.projectLeader ? '可立项、管理项目成员，也可批量清理项目素材。' : '保留创作能力。移除和恢复素材受以下设置限制。'}</p>
+                {!controls.viewer && !draft.projectLeader && <div className="flex flex-wrap gap-2">
+                  {(['trashOwn', 'trashShared', 'trashBulk'] as const).map((key, i) => <button type="button" key={key} aria-pressed={controls[key]}
+                    disabled={i > 0 && !controls.trashOwn} className={`fos-btn fos-btn-sm ${controls[key] ? 'fos-btn-primary' : 'fos-btn-soft'}`}
+                    onClick={() => onDraft({ ...draft, memberControls: key === 'trashOwn' ? { ...defaultControls, trashOwn: !controls.trashOwn } : { ...controls, [key]: !controls[key] } })}>
+                    {controls[key] && <AppIcon name="check" className="h-3.5 w-3.5" />}{['删除本人素材', '删除他人项目素材', '批量删除'][i]}
+                  </button>)}
+                </div>}
+              </fieldset> : <label className="mt-5 flex items-start gap-3 rounded-[10px] border border-[var(--fos-border-mid)] bg-[var(--fos-fill-soft)] p-4">
                 <input type="checkbox" className="mt-1 h-4 w-4 accent-[var(--fos-primary)]" checked={draft.projectLeader} onChange={(event) => onDraft({ ...draft, projectLeader: event.target.checked })} />
                 <span><strong className="block text-[12px] font-semibold text-[var(--fos-text-1)]">设为项目组长</strong><small className="mt-1 block text-[10px] leading-5 text-[var(--fos-text-3)]">可创建项目，并随时添加或移除项目成员。取消后保留已有项目可见性，但不再具有组长管理权。</small></span>
-              </label>
+              </label>}
             </>
           ) : (
             <div className="mt-5 rounded-[10px] border border-[var(--fos-primary-border)] bg-[var(--fos-primary-soft)] px-4 py-3">
