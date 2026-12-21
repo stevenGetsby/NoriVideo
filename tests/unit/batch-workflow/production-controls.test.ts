@@ -1,3 +1,4 @@
+import { workflowSkill } from './workflow-skill.fixture'
 import { it, expect, vi, afterEach } from 'vitest'
 import { currentVideoCounts, takeMatch, shotVersion } from '@/lib/batch-workflow/video-version'
 import { collectReadyWorkflowExportClips } from '@/lib/batch-workflow/jianying-export'
@@ -8,7 +9,6 @@ import {
   pickCreateWorkflowDefaultVideoModelKey,
   type BatchItemDTO,
   type StoryboardShotItem,
-  type WorkflowSkillDTO,
   type VideoShotTake,
   type WorkflowAssetItem,
 } from '@/lib/batch-workflow/types'
@@ -76,14 +76,14 @@ it('prefers available special model and keeps team identifier', () => {
 it.each(['script_rewrite', 'storyboard', 'asset_extraction'] as const)(
   'uses declared defaults and opt-out for %s',
   (stage) => {
-    const skill = {
+    const skill = workflowSkill({
       stage,
       id: 's',
       version: 2,
       persistedPackage: true,
       packageOrigin: 'stored',
       skillPackage: { files: { 'SKILL.md': 'G1 to G4' } },
-    } as WorkflowSkillDTO
+    })
     const item = { stageOutputs: { script_analysis: { beats: [{}] } } } as BatchItemDTO
     const value = executionChoices(skill, item)
     expect(value).toMatchObject({

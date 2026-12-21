@@ -9,6 +9,7 @@ const nextConfig: NextConfig = {
     ignoreDuringBuilds: true,
   },
   typescript: {
+    tsconfigPath: 'tsconfig.app-check.json',
     ignoreBuildErrors: false,
   },
   webpack(config, { dev }) {

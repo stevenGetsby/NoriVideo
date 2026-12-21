@@ -8,7 +8,7 @@ import {
 import {
   parseSkillPackageFileEntries,
 } from '@/lib/batch-workflow/skill-package-archive'
-import type { WorkflowSkillDTO } from '@/lib/batch-workflow/types'
+import { workflowSkill } from './workflow-skill.fixture'
 const entry = (relativePath: string, content = '示例') => ({ relativePath, content: Buffer.from(content) })
 const settings = { fallbackStage: 'script_analysis' as const }
 const main = '---\nname: demo\ndescription: demo\n---\n视频反推'
@@ -37,11 +37,13 @@ it('initializes four independent steps while preserving legacy bindings', () => 
   stages.script_rewrite!.skillSource = 'system_prompt'
   expect(stageSource(stages, 'storyboard')).toBe('skill_package')
   expect(stageSource(stages, 'video_gen')).toBeUndefined()
-  const old = {
+  const old = workflowSkill({
     stage: 'script_rewrite',
     systemPrompt: 'abc',
     skillPackage: { files: { 'references/a.md': 'def' } },
-  } as WorkflowSkillDTO
+  })
+  expect(old.skillPackage?.files).toEqual({ 'references/a.md': 'def' })
+  expect(old.persistedPackage).toBeUndefined()
   expect(selectSkillSource(old, stageSource({}, 'script_rewrite'))).toBe(old)
   expect(selectSkillSource(old, 'system_prompt')?.skillPackage).toBeNull()
   expect(selectSkillSource(old, 'skill_package')?.skillPackage).toBe(old.skillPackage)

@@ -143,12 +143,13 @@ try {
     ['?refs=1&voice=1', 'all'],
     ['?refs=1&voice=1&voicetoggle=1', 'all'],
   ]) {
+    const quote = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/frameos/generation-quote')
     await page.goto(`${base}/${query}`)
     const row = page.locator('.nori-canvas-generator-refs')
     await row.waitFor()
     const add = row.getByRole('button', { name: '添加引用素材' })
     assert.equal(await add.count(), 1, `expected exactly one add button for ${query || 'video'}`)
-    const boxes = await row.locator('> *').evaluateAll((items) => items.map((item) => {
+    const boxes = await row.locator(':scope > .nori-canvas-generator-ref-item, :scope > .nori-canvas-generator-ref-add').evaluateAll((items) => items.map((item) => {
       const r = item.getBoundingClientRect()
       return { label: item.getAttribute('aria-label') || item.textContent?.trim() || item.className, x: r.x, right: r.right }
     }))
@@ -177,12 +178,13 @@ try {
       assert.ok(badgeState.every((item) => item.insideCard), 'voice badges must not be clipped by the 52px reference card')
       assert.ok(badgeState.some((item) => item.tone.includes('is-bound')))
       assert.ok(badgeState.some((item) => item.tone.includes('is-missing')))
-      const hint = page.locator('.nori-canvas-generator-voice-hint')
-      await hint.waitFor()
-      const hintText = await hint.textContent()
-      assert.match(hintText, /全能参考将自动带入 1 个角色音色/)
-      assert.match(hintText, /另有 1 个角色缺音色/)
-      assert.ok((await hint.getAttribute('class'))?.includes('is-warning'), 'missing voice in reference mode must be warned')
+      const voiceMenu = row.getByRole('button', { name: '本镜音色 1' })
+      await voiceMenu.click()
+      const panel = page.locator('.lm-shot-voices')
+      assert.match(await panel.innerText(), /苏晚卿\s*携带音色/)
+      assert.match(await panel.innerText(), /顾北辰\s*请在快捷引用中绑定音色/)
+      await voiceMenu.click()
+      await panel.waitFor({ state: 'detached' })
     }
     if (query === '?refs=1&voice=1&voicetoggle=1') {
       const toggle = page.getByRole('button', { name: '拆卸角色音色 苏晚卿', exact: true })
@@ -195,17 +197,22 @@ try {
       const selectedBefore = await page.locator('.nori-canvas-generator-ref.is-selected').count()
       await toggle.click()
       await page.getByRole('button', { name: '恢复携带角色音色 苏晚卿', exact: true }).waitFor()
-      assert.equal(await page.getByTestId('voice-toggle-calls').textContent(), 'img-1', 'the toggle reports the character node id')
+      const calls = async () => JSON.parse(await page.getByTestId('voice-toggle-calls').textContent())
+      const detached = { overrides: { 'character-image-1': false } }
+      assert.deepEqual(await calls(), [detached], 'the shot override uses the image material ID')
       assert.equal(await page.locator('.nori-canvas-generator-ref.is-selected').count(), selectedBefore, 'toggling the voice must not change which references are used')
-      assert.match(await page.locator('.nori-canvas-generator-ref-voice-toggle').textContent(), /已拆卸/)
+      assert.match(await page.locator('.nori-canvas-generator-ref-voice-toggle').textContent(), /仅形象/)
       assert.ok((await page.locator('.nori-canvas-generator-ref-voice-toggle').getAttribute('class')).includes('is-detached'))
-      const detachedHint = await page.locator('.nori-canvas-generator-voice-hint').textContent()
-      assert.match(detachedHint, /1 个已拆卸|1 个角色音色已拆卸/)
-      assert.match(detachedHint, /另有 1 个角色缺音色|不会带入角色音频/)
+      await row.getByRole('button', { name: '本镜音色 0' }).click()
+      const detachedHint = await page.locator('.lm-shot-voices').innerText()
+      assert.match(detachedHint, /苏晚卿\s*仅用形象/)
+      assert.match(detachedHint, /顾北辰\s*请在快捷引用中绑定音色/)
+      await row.getByRole('button', { name: '本镜音色 0' }).click()
+      await page.locator('.lm-shot-voices').waitFor({ state: 'detached' })
       await page.screenshot({ path: path.join(artifacts, 'voice-detached.png') })
       await page.getByRole('button', { name: '恢复携带角色音色 苏晚卿', exact: true }).click()
       await page.getByRole('button', { name: '拆卸角色音色 苏晚卿', exact: true }).waitFor()
-      assert.equal(await page.getByTestId('voice-toggle-calls').textContent(), 'img-1,img-1')
+      assert.deepEqual(await calls(), [detached, { overrides: { 'character-image-1': true } }])
     }
     await add.click()
     const addMenu = page.getByRole('menu', { name: '添加引用素材', exact: true })
@@ -222,17 +229,22 @@ try {
       : query.includes('type=image')
         ? { key: 'openlux::gpt-image-2.5-sunburst', name: 'gpt-image-2.5-sunburst' }
         : { key: 'kuaizi::doubao-seedance-2-5-260628', name: 'doubao-seedance-2-5-260628' }
-    const modelSelect = page.locator(`.nori-canvas-generator-select select:has(option[value="${expectedModel.key}"])`)
-    assert.equal(await modelSelect.count(), 1, `exactly one model select must contain ${expectedModel.key} for ${query}`)
-    assert.equal(await modelSelect.inputValue(), expectedModel.key)
-    assert.equal(await modelSelect.locator('option:checked').textContent(), expectedModel.name, 'The UI must show the actual selected model id')
+    assert.equal(new URL((await quote).url()).searchParams.get('model'), expectedModel.key)
+    const modelTrigger = page.getByRole('button', { name: '选择生成模型' })
+    assert.equal(await modelTrigger.textContent(), expectedModel.name)
+    await modelTrigger.click()
+    const modelSelect = page.getByRole('menu', { name: '生成模型' })
+    const selectedModel = modelSelect.getByRole('menuitemradio', { checked: true })
+    assert.equal(await selectedModel.count(), 1)
+    assert.equal(await selectedModel.locator('span').first().textContent(), expectedModel.name)
     const modelText = await modelSelect.innerText()
+    await page.keyboard.press('Escape')
     assert.doesNotMatch(modelText, /LanMiaoTV|Nori Image|kuaizi|huimengi|openlux| · (?:Mini|Fast|标准|Pro)/i, 'No provider or packaged model tier is user-visible')
     if (expectedType !== 'audio') {
-      await page.locator('.nori-canvas-parameter-trigger').click()
+      await page.getByRole('button', { name: '生成参数', exact: true }).click()
       if (query === '?mode=firstlastframe') {
         // 已保存的首尾帧节点不能被错误降级成全能参考。
-        const modeButton = page.locator('.nori-canvas-parameter-segments [aria-pressed="true"]').first()
+        const modeButton = page.getByRole('group', { name: '视频生成方式' }).getByRole('button', { pressed: true })
         assert.equal(await modeButton.textContent(), '首尾帧', 'saved first/last frame mode must survive configuration loading')
       }
       await page.keyboard.press('Escape')
@@ -336,12 +348,13 @@ try {
   assert.deepEqual(await refsRow.locator('.nori-canvas-generator-ref-order').allTextContents(), ['1', '2', '3', '4'])
   assert.equal(await activeLabel(), '添加引用素材', 'focus returns to the add button')
   await page.screenshot({ path: path.join(artifacts, 'canvas-picker-confirmed.png') })
-  await refsRow.getByRole('button', { name: '移除引用素材 城市夜景', exact: true }).click()
+  await refsRow.getByRole('button', { name: '暂停使用 城市夜景', exact: true }).click()
   await waitForDraftIds(3)
   assert.deepEqual(await lastDraftIds(), ['img-1', 'pick-vid-1', 'pick-img-1'])
+  assert.deepEqual(await page.evaluate(() => window.__fixture.drafts.at(-1).generation.pausedReferenceNodeIds), ['pick-img-2'])
   await openPicker()
   assert.equal(await picker.locator('.nori-canvas-reference-picker-tile.is-referenced').count(), 3, 'every current reference is marked, nothing else')
-  assert.equal(await pickerTile('城市夜景').getAttribute('aria-disabled'), 'false', 'a removed reference can be picked again')
+  assert.equal(await pickerTile('城市夜景').getAttribute('aria-disabled'), 'false', 'a paused reference can be picked again')
   await picker.click({ position: { x: 6, y: 6 } })
   await picker.waitFor({ state: 'detached' })
   results.push({ canvasPickerBasics: true, pickedOrder: await lastDraftIds() })
@@ -389,7 +402,7 @@ try {
   results.push({ canvasPickerFirstLastFrame: true })
 
   await gotoPicker('?picker=1&wired=1')
-  assert.equal(await refsRow.locator('.nori-canvas-generator-ref-item').count(), 1, 'the wired asset is listed but not selected')
+  assert.equal(await refsRow.locator('.nori-canvas-generator-ref-item').count(), 0, 'an inactive wire stays in the picker until selected')
   assert.equal(await refsRow.locator('.nori-canvas-generator-ref.is-selected').count(), 0)
   await openPicker()
   assert.match(await pickerTile('城市夜景').locator('em.is-wired').textContent(), /已连线/)
@@ -498,9 +511,9 @@ try {
     ['?superresolve=4k&resolutions=1080p', '1080p 生成 → 4K'],
   ]) {
     await page.goto(`${base}/${query}`)
-    const trigger = page.locator('.nori-canvas-parameter-trigger')
+    const trigger = page.getByRole('button', { name: '生成参数', exact: true })
     await trigger.waitFor()
-    await page.waitForFunction((text) => document.querySelector('.nori-canvas-parameter-trigger')?.textContent?.includes(text), expected, { timeout: 3000 }).catch(async () => {
+    await page.waitForFunction((text) => document.querySelector('[aria-label="生成参数"]')?.textContent?.includes(text), expected, { timeout: 3000 }).catch(async () => {
       await page.screenshot({ path: path.join(artifacts, 'superresolve-failure.png') })
       throw new Error(`${query}: expected ${expected}, received ${await trigger.innerText()}`)
     })
@@ -513,7 +526,7 @@ try {
     results.push({ query, billedGenerationResolution: expected })
   }
   await page.goto(`${base}/?superresolve=720p&resolutions=720p`)
-  const unsupportedTrigger = page.locator('.nori-canvas-parameter-trigger')
+  const unsupportedTrigger = page.getByRole('button', { name: '生成参数', exact: true })
   await unsupportedTrigger.waitFor()
   assert.ok((await unsupportedTrigger.innerText()).includes('当前模型不支持'))
   assert.equal(await page.getByRole('button', { name: '生成', exact: true }).isDisabled(), true)

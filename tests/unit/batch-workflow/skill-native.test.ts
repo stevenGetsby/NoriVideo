@@ -5,7 +5,7 @@ import { buildStage4SingleStoryboardPrompts } from '@/lib/batch-workflow/executo
 import { directionNotices } from '@/lib/batch-workflow/direction-notices'
 import { readDirections, recheckDirectionPlan } from '@/lib/batch-workflow/board-direction'
 import { assertStrictWorkflowArtifact } from '@/lib/batch-workflow/quality'
-import type { WorkflowSkillDTO } from '@/lib/batch-workflow/types'
+import { workflowSkill } from './workflow-skill.fixture'
 const action = 'batch-workflow.storyboard'
 const table = '|镜头ID|来源场号|时长|视频提示词|引用资产ID|\n|---|---|---|---|---|\n|001|2|2.5秒|甲\\|乙<br>风|a,b|'
 const main = '## Workflow\n1. Choose\n2. Deliver\nOptional [form](forms/a.md)'
@@ -14,14 +14,14 @@ const opts = { id: 'custom', version: 1, limit: 4, paths: [], instruction: '' }
 function open(limit = 4) {
   vi.stubEnv('WORKFLOW_PACKAGE_AGENT_ACTOR', 'tester')
   vi.stubEnv('WORKFLOW_PACKAGE_AGENT_IDS', 'custom')
-  const skill = {
+  const skill = workflowSkill({
     id: 'custom',
     version: 1,
     stage: 'storyboard',
     systemPrompt: '[出镜角色-物品-场景]',
     skillPackage: { files },
     persistedPackage: true,
-  } as WorkflowSkillDTO
+  })
   const s = preparePackageSession(skill, 'storyboard', { ...opts, limit }, 'tester')!
   return { s, skill }
 }

@@ -48,7 +48,7 @@ createRoot(document.getElementById('root')!).render(
         }} />
         : view === 'assets' ? <FosAssetLibrary />
         : view === 'canvas-assets' ? <div className="nori-canvas-workspace" style={{ position: 'relative', flex: 1, minHeight: 0 }}>
-          <CanvasProjectAssets projectId="project-1" onInsert={() => {}} onInsertWorkflow={() => {}} onClose={() => {}} />
+          <CanvasProjectAssets canvasId="canvas-1" projectId="project-1" onInsert={() => {}} onInsertWorkflow={() => {}} onClose={() => {}} />
         </div>
         : view === 'toolbox' ? <FosToolbox />
         : view === 'materials-all' ? <FosMaterialLibrary initialProjectId={null} />

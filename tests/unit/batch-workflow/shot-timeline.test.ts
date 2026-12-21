@@ -11,7 +11,12 @@ const cuts = [
 const text =
   '[00:00-00:03] 全组 [00:00-00:00.75] 她说：“今天可以出发了。” [00:00,75 --> 02.5] 移到路边 [00:02.5-00:03] 静默'
 const scene = { sceneIndex: 1, dialogue: '甲：“今天可以出发了。”', cuts }
-const shot = {
+const shot: StoryboardArtifact['shots'][number] = {
+  title: '出发',
+  visualDescription: '移到路边',
+  referencedAssetNames: [],
+  inputMode: 'text',
+  negativeConstraints: '',
   shotId: 's',
   shotIndex: 1,
   sceneIndex: 1,
@@ -70,7 +75,7 @@ describe('shared shot timeline', () => {
     const run = (prompt: string, type: string) =>
       currentBoardWarnings(item, [
         { ...shot, videoPrompt: prompt, shotType: type },
-      ] as StoryboardArtifact['shots']).join()
+      ]).join()
     expect(run(text.replace('她说', '近景，跟拍，她说'), shot.shotType)).not.toContain('可能不一致')
     expect(run('近景，固定机位。她说“今天可以出发了。”', '全景')).toContain('可能不一致')
   })

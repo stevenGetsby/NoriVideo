@@ -6,7 +6,7 @@ import { formatRewrittenScriptSegments, type BatchItemDTO, type RewrittenScriptA
 
 const quote='Label moved to shelf'
 const row=(rule:string, scene:number, result='fixed', text=quote)=>({rule,scene,result,quote:text,finding:'Check the recorded placement.'})
-const proposed=(scene:number)=>({scene,field:'visualAction',before:'Door closed',after:quote,reason:'Update position'})
+const proposed=(scene:number)=>({scene,field:'visualAction' as const,before:'Door closed',after:quote,reason:'Update position'})
 function sample(){
   const script={title:'Map',characters:[{name:'Lin',voiceTone:'Quiet and slow'}],scenes:[1,2,5,8].map(sceneIndex=>({sceneIndex,visualAction:'Door closed',dialogue:'The map is still missing',location:'Port',durationSec:10,beat:'Map'}))} as RewrittenScriptArtifact
   script.fullScriptText=formatRewrittenScriptSegments(script)

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { ReactFlow, ReactFlowProvider } from '@xyflow/react'
 import { CanvasGenerator } from '../../src/features/canvas/components/CanvasGenerator'
 import { CanvasNodeVideo } from '../../src/features/canvas/nodes/CanvasNodeVideo'
+import type { ShotVoices } from '../../src/features/canvas/shot-voices'
 import type { CanvasFlowNode } from '../../src/features/canvas/editor-types'
 import '@xyflow/react/dist/style.css'
 import '../../src/features/canvas/canvas.css'
@@ -51,13 +52,12 @@ const pickerNodes: CanvasFlowNode[] = withPicker ? [
 function Fixture() {
   const [added, setAdded] = useState<string>('none')
   const [refreshed, setRefreshed] = useState(false)
-  const [voiceDetached, setVoiceDetached] = useState(false)
-  const [toggleCalls, setToggleCalls] = useState<string[]>([])
+  const [toggleCalls, setToggleCalls] = useState<ShotVoices[]>([])
   const referenceImage = node('img-1', 'image', {
     title: '苏晚卿',
     mediaType: 'image',
     contentUrl: swatch('b4478f'),
-    voiceDetached,
+    materialId: 'character-image-1',
     sourceMetadata: withVoice ? { assetCategory: 'character', voiceMaterialId: 'audio-1' } : null,
   })
   const missingVoiceImage = node('img-2', 'image', {
@@ -70,6 +70,7 @@ function Fixture() {
     title: '视频生成',
     mediaType,
     prompt: params.get('refresh') ? '正在编辑的草稿' : '',
+    shotVoices: toggleCalls[toggleCalls.length - 1],
     progress: refreshed ? 68 : 45,
     generation: {
       inputMode,
@@ -102,14 +103,14 @@ function Fixture() {
             onFocus={() => undefined}
             onAddReferences={(request) => setAdded(JSON.stringify(request))}
             onSelectLibraryMaterial={() => null}
-            onToggleReferenceVoice={withVoiceToggle ? (nodeId) => { setToggleCalls((current) => [...current, nodeId]); setVoiceDetached((current) => !current) } : undefined}
+            onToggleReferenceVoice={withVoiceToggle ? (state) => setToggleCalls((current) => [...current, state]) : undefined}
             injectedReferenceNodeIds={[]}
             panelWidth={420}
             onPanelWidthChange={() => undefined}
           />
         </div>
       </main>
-      <output data-testid="voice-toggle-calls" style={{ position: 'fixed', left: 8, bottom: 32, color: '#fff', zIndex: 9999 }}>{toggleCalls.join(',')}</output>
+      <output data-testid="voice-toggle-calls" style={{ position: 'fixed', left: 8, bottom: 32, color: '#fff', zIndex: 9999 }}>{JSON.stringify(toggleCalls)}</output>
       <output data-testid="added-request" style={{ position: 'fixed', left: 8, bottom: 8, color: '#fff', zIndex: 9999 }}>{added}</output>
       {params.get('refresh') ? <button data-testid="refresh-task" style={{ position: 'fixed', right: 8, bottom: 8, zIndex: 9999 }} onClick={() => setRefreshed(true)}>模拟任务刷新</button> : null}
     </>
