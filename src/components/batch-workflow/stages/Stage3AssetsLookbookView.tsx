@@ -1,6 +1,7 @@
 'use client'
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { isReverseLocation, needsBatchImage, removableImageLessIds } from '@/lib/batch-workflow/asset-safety'
 import { AppIcon } from '@/components/ui/icons'
 import { MediaImage } from '@/components/media/MediaImage'
 import ImagePreviewModal from '@/components/ui/ImagePreviewModal'
@@ -52,6 +53,7 @@ export interface Stage3AssetsLookbookViewProps {
   canManageSkills: boolean
   onRunExtract: (paramsOverride: AssetExtractionStageParams, forceRerun?: boolean) => Promise<void>
   onGenerateAssets: (assetItemIds?: string[]) => Promise<void>
+  onRemoveImageLess?: (ids: string[], revision: number) => Promise<number>
   onGenerateReverseAngle?: (sourceAssetItemId: string) => Promise<void>
   onUploadAssetImage?: (asset: WorkflowAssetItem, file: File) => Promise<void>
   onBindAssetMaterial: (payload: {
@@ -191,6 +193,7 @@ export const Stage3AssetsLookbookView = memo(function Stage3AssetsLookbookView({
   canManageSkills,
   onRunExtract,
   onGenerateAssets,
+  onRemoveImageLess,
   onGenerateReverseAngle,
   onUploadAssetImage,
   onBindAssetMaterial,
@@ -365,7 +368,7 @@ export const Stage3AssetsLookbookView = memo(function Stage3AssetsLookbookView({
       character: items.filter((a) => a.kind === 'character').length,
       location: items.filter((a) => a.kind === 'location').length,
       prop: items.filter((a) => a.kind === 'prop').length,
-      missing: items.filter((a) => a.status === 'pending' || a.status === 'failed').length,
+      missing: items.filter(needsBatchImage).length,
       failed: items.filter((a) => a.status === 'failed').length,
       ready: items.filter((a) => a.status === 'ready' || a.status === 'reused').length,
       inFlight: items.filter((a) => a.status === 'queued' || a.status === 'processing').length,
@@ -475,6 +478,36 @@ export const Stage3AssetsLookbookView = memo(function Stage3AssetsLookbookView({
     }
     draftVersionRef.current += 1
     setDirty(true)
+  }
+
+  const [cleaning, setCleaning] = useState(false)
+  const candidates = useMemo(() => removableImageLessIds(item), [item])
+  const cleanupBlocked = isTrialView || dirty || running || saving || generatingAssets || creatingManualAsset ||
+    Boolean(uploadingAssetId || reverseGeneratingSourceId || item.hasPendingAsyncTasks || item.executionKey || pickerState)
+  const cleanupState = useRef({ item, cleanupBlocked })
+  cleanupState.current = { item, cleanupBlocked }
+  const removeImageLess = async () => {
+    if (!onRemoveImageLess || cleaning || cleanupBlocked || !candidates.length) return
+    setCleaning(true)
+    try {
+      const confirmed = await confirmAction({
+        title: `删除 ${candidates.length} 个无图资产？`,
+        message: `仅从当前工作流条目「${item.title}」的全部分类中移除 ${candidates.length} 个无图且未引用的资产。资产描述和提示词将一并移除，无法撤销。不会删除共享资产库文件或其他条目的资产。`,
+        confirmLabel: `确认删除 ${candidates.length} 个`, cancelLabel: '取消', danger: true, focusCancel: true,
+      })
+      if (!confirmed) return
+      const latest = cleanupState.current
+      if (latest.cleanupBlocked || latest.item.id !== item.id || latest.item.revision !== item.revision ||
+          JSON.stringify(removableImageLessIds(latest.item)) !== JSON.stringify(candidates)) {
+        throw Error('资产已变化，请重新核对后再删除。')
+      }
+      const removed = await onRemoveImageLess(candidates, item.revision ?? 0)
+      onNotify(`已从当前条目删除 ${removed} 个无图资产。`, 'success')
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : '清理失败，请核对最新清单。', 'error')
+    } finally {
+      setCleaning(false)
+    }
   }
 
   const removeAssetItem = async (asset: WorkflowAssetItem) => {
@@ -1180,6 +1213,12 @@ export const Stage3AssetsLookbookView = memo(function Stage3AssetsLookbookView({
               {running ? <span className="wf-spinner" /> : <AppIcon name="refresh" className="h-3.5 w-3.5" />}
               <span>{running ? `解析中 ${elapsedSeconds}s` : '重新抽取'}</span>
             </button>
+            {onRemoveImageLess && <button type="button" className="wf-btn wf-btn-ghost" data-testid="wf-clean-imageless"
+              disabled={cleaning || cleanupBlocked || !candidates.length}
+              title={dirty ? '请先保存修改' : cleanupBlocked ? '请等待当前操作完成' : `可安全移除 ${candidates.length} 个无图资产`}
+              onClick={() => void removeImageLess()}>
+              一键删除无图资产 · {candidates.length}
+            </button>}
             <SaveState dirty={dirty} saving={saving} disabled={running} onSave={() => void handleSave()} />
             {imagesFirst ? (
               <button
@@ -1521,7 +1560,7 @@ export const Stage3AssetsLookbookView = memo(function Stage3AssetsLookbookView({
                           ) : null}
                           {!isTrialView ? (
                             <div className="wf-asset-overlay-actions">
-                              {asset.kind === 'location' && displayUrl && onGenerateReverseAngle ? (
+                              {asset.kind === 'location' && !isReverseLocation(asset) && displayUrl && onGenerateReverseAngle ? (
                                 <button
                                   type="button"
                                   className="wf-asset-overlay-btn is-reverse-angle"
@@ -1717,7 +1756,7 @@ export const Stage3AssetsLookbookView = memo(function Stage3AssetsLookbookView({
                                 <span>{isAwaitingSource ? '待主体出图' : blockedBySource ? '需先出主图' : isNeverGenerated ? '生成' : '重画'}</span>
                               </button>
                             ) : null}
-                            {!isTrialView && asset.kind === 'location' && displayUrl && onGenerateReverseAngle ? (
+                            {!isTrialView && asset.kind === 'location' && !isReverseLocation(asset) && displayUrl && onGenerateReverseAngle ? (
                               <button
                                 type="button"
                                 className="wf-btn wf-btn-ghost wf-btn-xs"

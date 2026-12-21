@@ -96,6 +96,7 @@ import {
 } from './model-config-normalize'
 import { SkillRefinementDock } from './SkillRefinementDock'
 import { SkillLibraryModal } from './SkillLibraryModal'
+import { isReverseLocation, needsBatchImage } from '@/lib/batch-workflow/asset-safety'
 import { ExecutionBar, executionChoices, executionCharge, type ExecutionChoices } from './ExecutionBar'
 import { PackageStageControl } from './PackageStageControl'
 import {
@@ -402,7 +403,7 @@ function predictNextAutoStage(
     if (state.status === 'waiting_review') {
       if (
         st === 'asset_extraction'
-        && item.stageOutputs?.asset_extraction?.items?.some((a) => a.status === 'pending')
+        && item.stageOutputs?.asset_extraction?.items?.some((a) => a.status === 'pending' && !isReverseLocation(a))
       ) {
         return st
       }
@@ -2514,15 +2515,43 @@ export function BatchWorkflowClient({
     }
   }, [activeItem, activeRun, notify, syncRunState])
 
+  const handleRemoveImageLess = useCallback(async (ids: string[], revision: number) => {
+    if (!activeRun || !activeItem || activeRunRef.current?.id !== activeRun.id || activeItemIdRef.current !== activeItem.id ||
+        activeStageRef.current !== 'asset_extraction' || activeStageDirtyRef.current || flushInFlightRef.current ||
+        (activeRevisionItemRef.current?.revision ?? 0) !== revision) throw Error('资产已变化，请先保存修改并重新确认。')
+    setSavingDraft(true)
+    try {
+      const requestSeq = ++mutationSeqRef.current
+      const response = await apiFetch(`/api/batch-workflow/runs/${encodeURIComponent(activeRun.id)}/items/${encodeURIComponent(activeItem.id)}/assets`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'delete_imageless', confirmed: true, assetItemIds: ids, expectedRevision: revision }),
+      })
+      if (!response.ok) throw await readWorkflowMutationError(response, '清理无图资产失败', 'asset')
+      const result = await response.json() as { run: BatchRunDTO; removed: number }
+      if (!syncRunState(result.run, activeItem.id, { requestSeq })) throw Error('清理已完成，请刷新核对最新清单。')
+      return result.removed
+    } finally {
+      setSavingDraft(false)
+    }
+  }, [activeItem, activeRun, syncRunState])
+
   const handleUploadAssetImage = useCallback(async (
     asset: Pick<WorkflowAssetItem, 'id' | 'name' | 'kind'>,
     file: File,
   ) => {
     if (!activeRun || !activeItem) return
+    const uploadLock = (action: 'begin_upload' | 'end_upload', token?: string) => apiFetch(
+      `/api/batch-workflow/runs/${encodeURIComponent(activeRun.id)}/items/${encodeURIComponent(activeItem.id)}/assets`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, assetItemId: asset.id, token }),
+      })
+    let lease: string | undefined
     try {
-      if (flushInFlightRef.current) {
-        await flushInFlightRef.current
-      }
+      if (flushInFlightRef.current) await flushInFlightRef.current
+      const locked = await uploadLock('begin_upload')
+      if (!locked.ok) throw await readWorkflowMutationError(locked, '无法开始上传', 'asset')
+      lease = (await locked.json()).token
+      if (!lease) throw Error('未取得上传保护，请稍后重试。')
       const targetProjectId = activeRun.projectId || projectId
       const uploaded = await uploadStage3AssetImageToProject({
         file,
@@ -2558,6 +2587,8 @@ export function BatchWorkflowClient({
     } catch (err) {
       notify(err instanceof Error ? err.message : '直接上传资产图片失败', 'error')
       throw err
+    } finally {
+      if (lease) await uploadLock('end_upload', lease).catch(() => undefined)
     }
   }, [activeItem, activeRun, notify, projectId, syncRunState])
 
@@ -3612,9 +3643,7 @@ export function BatchWorkflowClient({
   }, [activeItem?.id, flushDirtyDraftBeforeSwitch, notify])
 
   const handleJumpToAssetsAndGenerate = useCallback(() => {
-    const missingAssets = (activeItem?.stageOutputs.asset_extraction?.items || []).filter(
-      (a) => a.status === 'pending' || a.status === 'failed',
-    )
+    const missingAssets = (activeItem?.stageOutputs.asset_extraction?.items || []).filter(needsBatchImage)
     void (async () => {
       try {
         await switchActiveStage('asset_extraction')
@@ -5332,6 +5361,7 @@ export function BatchWorkflowClient({
                               forceRerun,
                             })}
                             onGenerateAssets={handleGenerateAssets}
+                            onRemoveImageLess={handleRemoveImageLess}
                             onGenerateReverseAngle={handleGenerateReverseAngleAsset}
                             onUploadAssetImage={handleUploadAssetImage}
                             onFlushBeforeRun={flushDirtyDraftBeforeSwitch}

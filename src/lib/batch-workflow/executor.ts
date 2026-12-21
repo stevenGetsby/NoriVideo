@@ -48,6 +48,7 @@ import { continuityWarnings } from './rewrite-continuity'
 import { stageEngine, requiredReferences } from './stage-engine'
 import { shotVersion, takeMatch, usableMatch, currentVideoCounts, reviewableHistory, type HistorySelection } from './video-version'
 import { serverMaterials } from './server-materials'
+import { isReverseLocation, needsBatchImage, removableImageLessIds } from './asset-safety'
 import { keepReviewedOutput, restoreReviewedOutput } from './package-attempt'
 import { outlineText, parseArtifact } from './skill-artifact'
 import { originalProducts, hasCommerceSignal, preservationPrompt, verifyProducts, ProductProtectionError } from './product-protection'
@@ -1438,7 +1439,8 @@ function recomputeAssetsArtifactCounts(artifact: AssetsArtifact): AssetsArtifact
   }
 }
 
-function normalizeStage3Assets(params: {
+export function normalizeStage3Assets(params: {
+  previous?: AssetsArtifact
   raw: Record<string, unknown>
   projectId: string
   videoAspectRatio: VideoAspectRatio
@@ -1450,7 +1452,8 @@ function normalizeStage3Assets(params: {
   const rawItems = Array.isArray(params.raw.items) ? params.raw.items : []
   const kindCounts: Record<WorkflowAssetKind, number> = { character: 0, location: 0, prop: 0 }
   const seenNames = new Set<string>()
-  const seenIds = new Set<string>()
+  const retainedViews = (params.previous?.items || []).filter(isReverseLocation)
+  const seenIds = new Set(retainedViews.map(view => view.id))
   const nowIso = new Date().toISOString()
 
   const items: WorkflowAssetItem[] = []
@@ -1469,6 +1472,7 @@ function normalizeStage3Assets(params: {
 
     const nextKindIndex = kindCounts[kind] + 1
     const rawName = cleanText(obj.name) || `${kind === 'character' ? '角色' : kind === 'location' ? '场景' : '道具'}${nextKindIndex}`
+    if (isReverseLocation({ kind, id: cleanText(obj.id), name: rawName, roleOrUsage: cleanText(obj.roleOrUsage) })) continue
     const safeName = rawName.replace(/[@\s]+/g, '').slice(0, 24) || `${kind}_${nextKindIndex}`
     const nameKey = safeName.toLowerCase()
     if (seenNames.has(nameKey)) continue
@@ -1608,6 +1612,12 @@ function normalizeStage3Assets(params: {
     }
   }
 
+  // Preserve manual views and their images across re-extraction. Never link a reused ID to a different scene.
+  for (const view of retainedViews) {
+    const oldParent = view.sourceAssetId && params.previous?.items.find(a => a.id === view.sourceAssetId)
+    const parent = oldParent && items.find(a => a.kind === 'location' && a.name === oldParent.name)
+    items.push({ ...view, sourceAssetId: parent ? parent.id : null, awaitingSourceAsset: false })
+  }
   return recomputeAssetsArtifactCounts({
     styleBible: cleanText(params.raw.styleBible, '高质感统一视觉摄影风格，自然光影，跨镜头外观一致'),
     colorPalette: cleanText(params.raw.colorPalette, '干净克制商业影调 + 核心主体高光点缀'),
@@ -3303,6 +3313,7 @@ async function executeStage3AssetExtractLlmCore(params: {
 
   const visualStyle = resolveEffectiveWorkflowVisualStyle(params.modelConfig)
   const userPrompt = [
+    '场景只提取主视图和剧情导致的实体状态变化。不要为反打、反向机位或其他拍摄角度另建资产。',
     '请基于以下剧本内容，提炼全片需要的视觉资产清单（character / location / prop），每条 imagePrompt 不超过 900 字符：',
     visualStyle.prompt
       ? `项目锁定画面风格（${visualStyle.name || '指定画风'}，必须严格写入 styleBible 并落实到每条资产的 imagePrompt 中）：${visualStyle.prompt}`
@@ -3373,6 +3384,7 @@ async function executeStage3AssetExtractLlmCore(params: {
     validateRaw: (json) => assertStrictWorkflowArtifact('asset_extraction', json),
     normalize: (json) => normalizeStage3Assets({
       raw: json,
+      previous: params.item.stageOutputs.asset_extraction,
       projectId: params.projectId,
       videoAspectRatio,
       imageAspectRatio: params.modelConfig.imageAspectRatio,
@@ -3527,7 +3539,7 @@ async function submitStage3AssetImageTasks(params: {
   const explicitSelection = Boolean(params.assetItemIds && params.assetItemIds.length > 0)
   const rawTargets = params.artifact.items.filter((asset) => (explicitSelection
     ? params.assetItemIds!.includes(asset.id)
-    : asset.status === 'pending' || asset.status === 'failed'))
+    : needsBatchImage(asset)))
   const itemById = new Map(params.artifact.items.map((asset) => [asset.id, asset]))
   const rawTargetIds = new Set(rawTargets.map((asset) => asset.id))
 
@@ -7267,6 +7279,11 @@ export async function syncBatchItemTaskStatuses(params: {
           for (let i = 0; i < nextS3Items.length; i += 1) {
             const asset = nextS3Items[i]
             if (asset.awaitingSourceAsset !== true) continue
+            if (isReverseLocation(asset)) {
+              nextS3Items[i] = { ...asset, awaitingSourceAsset: false, requestedByActorId: null }
+              s3Changed = true
+              continue
+            }
             const parent = asset.sourceAssetId ? byId.get(asset.sourceAssetId) : null
             if (!parent || hasAssetReadyImage(parent) || cleanText(asset.referenceImageUrl)) {
               // Atomically claim this deferred variant so only one sync worker triggers Wave 2+
@@ -8516,7 +8533,7 @@ export async function runBatchItemStage(params: RunBatchItemStageParams): Promis
       if (!skill) throw new ApiError('INTERNAL_ERROR', { message: '缺少当前阶段 Skill 配置。' })
       const s3Params = mergedStageParams as AssetExtractionStageParams
       let extracted = await executeStage3AssetExtractLlmCore({ workspaceOwnerId: params.workspaceOwnerId, actorId: params.actorId, projectId: run.projectId, modelConfig: run.modelConfig, item, skill, stageParams: s3Params, stageModelOverride: stageConfig.modelKey, executionMeta })
-      const hasPendingImageAssets = extracted.items.some((asset) => asset.status === 'pending')
+      const hasPendingImageAssets = extracted.items.some((asset) => asset.status === 'pending' && !isReverseLocation(asset))
       if (!session && (run.runMode === 'auto' || s3Params.autoGenerateImages === true) && hasPendingImageAssets) {
         const s3b = await submitStage3AssetImageTasks({ workspaceOwnerId: params.workspaceOwnerId, actorId: params.actorId, projectId: run.projectId, item, artifact: extracted, modelConfig: run.modelConfig, locale: params.locale || 'zh' })
         if (s3b.submittedCount === 0 && s3b.failedCount > 0 && s3b.artifact.readyCount === 0) {
@@ -8837,7 +8854,7 @@ export async function generateBatchItemAssets(params: {
     : null
   // BILL-048: Acquire optimistic DB CAS lock BEFORE submitting S3B TOOLBOX_IMAGE tasks to prevent 2x double-billing on concurrent clicks
   const targetItemsForCas = s3.items.filter((a) =>
-    targetAssetIds ? targetAssetIds.has(a.id) : (a.status === 'pending' || a.status === 'failed'),
+    targetAssetIds ? targetAssetIds.has(a.id) : needsBatchImage(a),
   )
   if (targetItemsForCas.some((a) => a.status === 'queued' || a.status === 'processing')) {
     throw new ApiError('STAGE_ALREADY_RUNNING', { message: '目标资产正在出图中，请勿重复提交。' })
@@ -8966,6 +8983,37 @@ export async function generateBatchItemAssets(params: {
   }
 }
 
+export async function deleteImageLessAssets(params: {
+  workspaceOwnerId: string; batchRunId: string; itemId: string; expectedRevision: number; ids: string[]
+}) {
+  const row = await prisma.batchRun.findFirst({
+    where: { deletedAt: null, id: params.batchRunId, userId: params.workspaceOwnerId },
+    include: { items: { orderBy: { index: 'asc' } } },
+  })
+  const run = row && mapBatchRunRow(row)
+  const item = run?.items?.find(entry => entry.id === params.itemId)
+  const artifact = item?.stageOutputs.asset_extraction
+  if (!run || !item || !artifact) throw new ApiError('NOT_FOUND', { message: '未找到当前资产清单。' })
+  const targets = new Set(removableImageLessIds(item))
+  if (params.expectedRevision !== (item.revision ?? 0) || !targets.size || targets.size !== params.ids.length ||
+      new Set(params.ids).size !== targets.size || params.ids.some(id => !targets.has(id))) {
+    throw new ApiError('STALE_REVISION', { message: '资产清单已变化，请刷新后重新确认。' })
+  }
+  if (item.stageStates.asset_extraction.status === 'running' || item.hasPendingAsyncTasks || item.executionKey) {
+    throw new ApiError('STAGE_ALREADY_RUNNING', { message: '请等待当前任务结束后再清理。' })
+  }
+  const items = artifact.items.filter(a => !targets.has(a.id))
+  const updated = await updateBatchItemForUser({
+    itemId: item.id, workspaceOwnerId: params.workspaceOwnerId, expectedRevision: params.expectedRevision,
+    patch: {
+      stageOutputs: { ...item.stageOutputs, asset_extraction: recomputeAssetsArtifactCounts({ ...artifact, items }) },
+      stageStates: markDownstreamStagesStale(item.stageStates, 'asset_extraction', '无图资产已移除，请核对分镜与视频。'),
+    },
+  })
+  const saved = mapBatchItemRow(updated)
+  return { removed: targets.size, item: saved, run: { ...run, items: run.items?.map(entry => entry.id === saved.id ? saved : entry) } }
+}
+
 function resolveAssetReferenceImageSource(asset: WorkflowAssetItem): string | null {
   const direct = cleanText(asset.storageKey) || cleanText(asset.imageUrl)
   if (direct) return direct
@@ -8996,6 +9044,9 @@ export function buildReverseAngleLocationAsset(params: {
 }): WorkflowAssetItem {
   if (params.sourceAsset.kind !== 'location') {
     throw new ApiError('INVALID_PARAMS', { message: '仅支持对「场景」类型的视觉资产生成反打视角图。' })
+  }
+  if (isReverseLocation(params.sourceAsset)) {
+    throw new ApiError('INVALID_PARAMS', { message: '请从场景主视图生成反打图。' })
   }
   const refImage = resolveAssetReferenceImageSource(params.sourceAsset)
   if (!refImage) {
@@ -10588,7 +10639,7 @@ export async function advanceBatchRun(params: {
     if (shouldAutoApproveWaiting && activeItem.status === 'waiting_review') {
       const waitingStage = activeItem.currentStage
       const pendingS3Assets = waitingStage === 'asset_extraction' && mappedRun.runMode === 'auto'
-        && Boolean(activeItem.stageOutputs.asset_extraction?.items?.some((asset) => asset.status === 'pending'))
+        && Boolean(activeItem.stageOutputs.asset_extraction?.items?.some((asset) => asset.status === 'pending' && !isReverseLocation(asset)))
       if (pendingS3Assets) {
         try {
           const generated = await generateBatchItemAssets({

@@ -1,5 +1,6 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
+import { ConfirmHost } from '../../src/components/ui/ConfirmHost'
 import { BatchWorkflowClient } from '../../src/components/batch-workflow/BatchWorkflowClient'
 import '../../src/styles/frameos-replica.css'
 
@@ -10,5 +11,5 @@ document.documentElement.dataset.noriThemePref = theme
 document.documentElement.dataset.noriTheme = theme
 
 createRoot(document.getElementById('root')!).render(
-  <BatchWorkflowClient canManageSkills={params.has('admin')} projectId={params.get('project') || undefined} />,
+  <><ConfirmHost /><BatchWorkflowClient canManageSkills={params.has('admin')} projectId={params.get('project') || undefined} /></>,
 )

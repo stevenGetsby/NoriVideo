@@ -2292,6 +2292,28 @@ html[data-nori-theme="light"] .wf-shot-estimate-points {
   min-width: 0;
 }
 
+.wf-param-group.wf-chapter-range {
+  flex: 1 1 100%;
+  min-width: 0;
+  max-width: 100%;
+  align-items: baseline;
+}
+.wf-chapter-range .wf-param-pills {
+  flex: 1 1 18rem;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  max-height: 12rem;
+  overflow-y: auto;
+  padding: 4px;
+  gap: 4px;
+}
+.wf-chapter-range .wf-param-pill[aria-pressed='true'] {
+  font-weight: 700;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
 .wf-param-group {
   display: inline-flex;
   flex-wrap: wrap;
