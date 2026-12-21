@@ -54,7 +54,7 @@ describe('public creator login homepage contracts', () => {
     expect(guide).toContain('element.showModal()')
     expect(guide).toContain('onCancel=')
     expect(guide).toContain('aria-labelledby={titleId}')
-    expect(guide).toContain('统一创作能力')
+    expect(guide).toContain('只读成员、创作成员和项目组长')
   })
   it('uses account-based error messages in both locales', () => {
     expect(zh.loginFailed).toContain('账号')
@@ -66,7 +66,7 @@ describe('public creator login homepage contracts', () => {
     const css = source('src/styles/nori-auth.css')
     expect(css).toContain('--auth-bg: var(--fos-bg-1)')
     expect(css).toContain('--auth-panel: var(--fos-bg-2)')
-    expect(css).toContain('--auth-accent: var(--fos-primary)')
+    expect(css).toContain('--auth-accent: var(--workspace-focus)')
     expect(css).not.toMatch(/#(?:0c0f0e|131715|e4e8ce|e2e7c8|191e1a|171e16)/i)
     expect(source('src/styles/frameos-replica.css')).toMatch(/\.fos-app,\s+\.fos-viewport-theme,\s+\.nori-auth,\s+\.nori-admin,\s+\.nori-admin-login\s*\{/)
     expect(source('src/components/frameos/FosAuthShell.tsx')).toContain('<NoriBrandMark')
