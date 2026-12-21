@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '@/lib/api-errors'
 import { buildMockRequest } from '../../../helpers/request'
 
 const auth = vi.hoisted(() => ({
@@ -23,10 +24,10 @@ const poster = vi.hoisted(() => ({ ensureVideoPoster: vi.fn(), normalizeVideoPos
 vi.mock('@/lib/media/video-poster', () => poster)
 import { GET } from '@/app/api/storage/sign/route'
 
-async function get(key = 'images/video.mp4', range?: string, playback = true) {
+async function get(key = 'images/video.mp4', range?: string, playback = true, proxy = false) {
   return GET(buildMockRequest({
     path: '/api/storage/sign', method: 'GET',
-    query: { key, ...(playback ? { playback: '1' } : {}) },
+    query: { key, ...(playback ? { playback: '1' } : {}), ...(proxy ? { proxy: '1' } : {}) },
     headers: range ? { range } : {},
   }), { params: Promise.resolve({}) })
 }
@@ -39,13 +40,44 @@ describe('range-capable canvas video playback', () => {
   })
   afterEach(() => vi.unstubAllGlobals())
 
+  it('refuses unauthorized objects before creating a playback URL or opening a stream', async () => {
+    const upstream = vi.fn()
+    vi.stubGlobal('fetch', upstream)
+    for (const proxy of [false, true]) {
+      accessGuard.assertAuthorizedStorageKeyForSession.mockRejectedValueOnce(new ApiError('FORBIDDEN'))
+      expect((await get('video/private.mp4', undefined, true, proxy)).status).toBe(403)
+    }
+    expect(storage.getCdnReadUrl).not.toHaveBeenCalled()
+    expect(storage.getSignedObjectUrl).not.toHaveBeenCalled()
+    expect(upstream).not.toHaveBeenCalled()
+  })
+
+  it('authorizes and redirects ordinary TOS range requests without loading the object', async () => {
+    const upstream = vi.fn()
+    vi.stubGlobal('fetch', upstream)
+    const result = await get('images/video.mp4', 'bytes=100-')
+    expect(accessGuard.assertAuthorizedStorageKeyForSession).toHaveBeenCalledWith('images/video.mp4', expect.anything())
+    expect(result.status).toBe(307)
+    expect(result.headers.get('vary')).toContain('Cookie')
+    expect(result.headers.get('location')).toBe('https://storage.test/video.mp4')
+    expect(result.headers.get('cache-control')).toMatch(/^private, max-age=\d+$/)
+    expect(storage.getSignedObjectUrl).toHaveBeenCalledWith('images/video.mp4', 3600, {
+      responseContentType: 'video/mp4', responseContentDisposition: 'inline',
+      signingBucketSeconds: 300, responseCacheControl: 'private, max-age=86400',
+    })
+    expect(upstream).not.toHaveBeenCalled()
+    expect(storage.getObjectBuffer).not.toHaveBeenCalled()
+  })
+
   it('streams a byte range with a playable MIME type and inline disposition', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(new Uint8Array([1, 2, 3]), {
       status: 206,
       headers: { 'Content-Type': 'binary/octet-stream', 'Content-Disposition': 'attachment', 'Content-Length': '3', 'Content-Range': 'bytes 0-2/100' },
     }))
     vi.stubGlobal('fetch', fetchMock)
-    const result = await get('images/video.mp4', 'bytes=0-2')
+    storage.getCdnReadUrl.mockReturnValue('https://cdn.test/video.mp4')
+    const result = await get('images/video.mp4', 'bytes=0-2', true, true)
+    expect(storage.getCdnReadUrl).not.toHaveBeenCalled()
     expect(result.status).toBe(206)
     expect(result.headers.get('content-type')).toBe('video/mp4')
     expect(result.headers.get('content-disposition')).toBe('inline')
@@ -58,7 +90,7 @@ describe('range-capable canvas video playback', () => {
 
   it('retains upstream 416 range semantics and rejects malformed range requests', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */100' } })))
-    const result = await get('video/clip.webm', 'bytes=1000-2000')
+    const result = await get('video/clip.webm', 'bytes=1000-2000', true, true)
     expect(result.status).toBe(416)
     expect(result.headers.get('content-range')).toBe('bytes */100')
     expect((await get('video/clip.webm', 'bytes=0-1,20-30')).status).toBe(400)
@@ -72,7 +104,7 @@ describe('range-capable canvas video playback', () => {
     }))
     vi.stubGlobal('fetch', fetchMock)
     const response = await GET(buildMockRequest({
-      path: '/api/storage/sign', method: 'GET', query: { key: 'video/clip.mp4', playback: '1' },
+      path: '/api/storage/sign', method: 'GET', query: { key: 'video/clip.mp4', playback: '1', proxy: '1' },
       headers: {
         'if-none-match': '"video-v1"',
         'if-modified-since': 'Sat, 15 Nov 2026 00:00:00 GMT',
@@ -110,7 +142,7 @@ describe('range-capable canvas video playback', () => {
       responseCacheControl: 'private, max-age=86400',
     })
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('private-upstream-diagnostic', { status: 403 })))
-    const failed = await get()
+    const failed = await get(undefined, undefined, true, true)
     expect(failed.status).toBe(502)
     expect(await failed.text()).not.toContain('private-upstream-diagnostic')
   })

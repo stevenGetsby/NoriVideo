@@ -163,12 +163,22 @@ describe('stage view local state', () => {
     expect(container.querySelector('.wf-reel-reroll')).toBeNull()
     expect(container.textContent).toContain('镜头 01 / 03')
     const mainPlayer = container.querySelector<HTMLVideoElement>('video.wf-screening-video')
-    expect(mainPlayer?.preload).toBe('auto')
-    const preloadVideos = container.querySelectorAll<HTMLVideoElement>('video[data-testid="wf-s5-next-shot-preload"]')
-    expect(preloadVideos).toHaveLength(1)
-    expect(preloadVideos[0].preload).toBe('auto')
-    expect(preloadVideos[0].src).toContain('three.mp4')
-    expect(Array.from(container.querySelectorAll<HTMLVideoElement>('.wf-shot-reel video')).every((video) => video.preload === 'none')).toBe(true)
+    expect(mainPlayer?.preload).toBe('none')
+    expect(container.querySelectorAll('video')).toHaveLength(1)
+    expect(container.querySelector('.wf-shot-reel video')).toBeNull()
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+    try {
+      const first = container.querySelector<HTMLButtonElement>('.wf-reel-media button')!
+      await act(async () => first.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
+      expect(play).not.toHaveBeenCalled()
+      await act(async () => first.click())
+      expect(play).toHaveBeenCalledTimes(1)
+      await act(async () => mainPlayer!.dispatchEvent(new Event('ended')))
+      expect(container.querySelector('video')?.src).toContain('three.mp4')
+      expect(play).toHaveBeenCalledTimes(2)
+    } finally {
+      play.mockRestore()
+    }
   })
 
   it('S5 keeps the reroll editor and exposes the rejection after generation fails', async () => {

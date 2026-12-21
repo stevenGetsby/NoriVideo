@@ -9,7 +9,8 @@ import { MediaImage } from '@/components/media/MediaImage'
 import { apiFetch } from '@/lib/api-fetch'
 import { readApiErrorMessage } from '@/lib/api/read-error-message'
 import { hasAccountPermissions } from '@/lib/account/permissions'
-import { toDisplayImageUrl } from '@/lib/media/image-url'
+import { toDisplayImageUrl, toPlayableVideoUrl, toVideoPosterUrl } from '@/lib/media/image-url'
+import { retryVideoProxy } from '@/lib/media/retry-video-proxy'
 import { isSeedance25VideoModelKey } from '@/lib/canvas/generator-options'
 import {
   extractSeedanceVideoPromptBody,
@@ -92,9 +93,9 @@ function flattenStoryboards(storyboards: RawStoryboard[]): Shot[] {
 }
 
 function ShotPreview({ shot }: { shot: Shot }) {
-  const video = toDisplayImageUrl(shot.lipSyncVideoUrl || shot.videoUrl)
+  const video = toPlayableVideoUrl(shot.lipSyncVideoUrl || shot.videoUrl)
   const image = toDisplayImageUrl(shot.imageUrl)
-  if (video) return <video key={video} src={video} controls playsInline className="h-full w-full object-contain" />
+  if (video) return <video key={video} src={video} controls playsInline preload="none" poster={toVideoPosterUrl(video, 480) || undefined} onError={event => { retryVideoProxy(event.currentTarget) }} className="h-full w-full object-contain" />
   if (image) return <MediaImage src={image} alt={shot.title} fill sizes="800px" style={{ objectFit: 'contain' }} />
   return <div className="nori-force-dark text-center text-[var(--fos-text-4)]"><AppIcon name="video" className="mx-auto mb-2 h-14 w-14" /><div className="text-[14px] font-bold">当前镜头暂无可用视频</div><div className="mt-1 text-[12px]">在右侧确认素材、提示词和输出参数后生成。</div></div>
 }

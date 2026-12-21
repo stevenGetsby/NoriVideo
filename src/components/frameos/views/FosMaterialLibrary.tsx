@@ -8,6 +8,7 @@ import { MediaImage } from '@/components/media/MediaImage'
 import { apiFetch } from '@/lib/api-fetch'
 import { readApiErrorMessage } from '@/lib/api/read-error-message'
 import { toCanvasDisplayImageUrl, toDisplayImageUrl, toPlayableVideoUrl, toPlayableAudioUrl, toVideoPosterUrl } from '@/lib/media/image-url'
+import { retryVideoProxy } from '@/lib/media/retry-video-proxy'
 import { hasAccountPermissions, isWorkspaceOwnerRole } from '@/lib/account/permissions'
 import { memberControls } from '@/lib/account/member-controls'
 import { ConfirmActionDialog } from '../works/FosWorksDialogs'
@@ -98,7 +99,7 @@ function MaterialPreview({ item, detail = false }: { item: FrameosMaterialItem; 
       const poster = toVideoPosterUrl(item.url, 480)
       return poster ? <img src={poster} alt="" loading="lazy" decoding="async" className="h-full w-full object-contain" /> : <AppIcon name="video" className="h-10 w-10 text-[var(--fos-text-4)] opacity-45" />
     }
-    return <video src={src} controls playsInline className="h-full w-full object-contain" />
+    return <video src={src} controls playsInline preload="none" poster={toVideoPosterUrl(src, 480) || undefined} onError={event => { retryVideoProxy(event.currentTarget) }} className="h-full w-full object-contain" />
   }
   if (src && item.type === 'audio') {
     return <audio src={src} controls className="w-[85%]" />

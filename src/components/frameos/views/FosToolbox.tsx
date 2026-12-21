@@ -9,6 +9,7 @@ import { apiFetch } from '@/lib/api-fetch'
 import { buildCanvasGenerationMaterialReferences } from '@/lib/canvas/generation-reference-contract'
 import { readApiErrorMessage } from '@/lib/api/read-error-message'
 import { toDisplayImageUrl, toPlayableVideoUrl, toVideoPosterUrl } from '@/lib/media/image-url'
+import { retryVideoProxy } from '@/lib/media/retry-video-proxy'
 import { FosFilterSelect } from '../FosFilterSelect'
 import { FosMaterialLibrary } from './FosMaterialLibrary'
 import { MaterialPickerDialog } from '../materials/MaterialPickerDialog'
@@ -256,7 +257,7 @@ function ResultPane({ type, history, selectedAsset, loading, refreshRevision, pa
     <main className="flex min-h-0 flex-1 flex-col overflow-y-auto p-6">
       <div className="relative flex min-h-[390px] flex-1 items-center justify-center overflow-hidden rounded-[12px] border border-[var(--fos-border-mid)] bg-[var(--fos-bg-2)]">
         {src && type === 'image' ? <MediaImage key={`${selected?.id}:${refreshRevision}`} src={src} alt="最近生成结果" fill sizes="900px" style={{ objectFit: 'contain' }} /> : null}
-        {src && type === 'video' ? <video key={`${selected?.id}:${refreshRevision}`} src={src} controls playsInline className="h-full max-h-[560px] w-full object-contain" /> : null}
+        {src && type === 'video' ? <video key={`${selected?.id}:${refreshRevision}`} src={src} controls playsInline preload="none" poster={toVideoPosterUrl(src, 480) || undefined} onError={event => { retryVideoProxy(event.currentTarget) }} className="h-full max-h-[560px] w-full object-contain" /> : null}
         {!src ? <div className="max-w-[620px] px-8 text-center text-[var(--fos-text-4)]"><AppIcon name={type === 'image' ? 'imageLandscape' : 'videoWide'} className="mx-auto mb-3 h-16 w-16" /><div className="text-[14px]">{selectedStatus === 'failed' ? '本次生成失败' : latestActive ? `正在生成 ${latestActive.task?.progress || 0}%` : '设置参数后点击生成'}</div>{selectedStatus === 'failed' ? <div className="mt-3 break-words rounded-lg border border-[color-mix(in_srgb,var(--fos-danger)_28%,transparent)] bg-[var(--fos-danger-soft)] px-4 py-3 text-left text-[12px] leading-5 text-[var(--fos-danger-text)]"><div className="mb-1 font-bold text-[var(--fos-danger-text)]">失败原因{selectedFailureCode ? ` · ${selectedFailureCode}` : ''}</div><p>{selectedFailureMessage || '生成服务没有返回错误详情。请检查所选模型的服务状态、参考素材格式与账户余额后重试。'}</p>{selected?.task?.id ? <p className="mt-2 text-[10px] text-[var(--fos-danger-text)] opacity-80">任务 ID：{selected.task.id}</p> : null}</div> : null}</div> : null}
       </div>
       {src && selected?.materialId ? <button type="button" className="fos-btn fos-btn-soft mt-3 self-start" disabled={downloading} onClick={() => {

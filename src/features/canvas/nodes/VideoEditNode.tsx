@@ -4,7 +4,8 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Handle, NodeResizer, Position, useStore, type NodeProps, type ReactFlowState } from '@xyflow/react'
 import { Clapperboard, FolderOpen, GitBranch, ImageIcon, Music2, Sparkles, Upload } from '@/components/ui/icons'
-import { toDisplayImageUrl, toPlayableVideoUrl } from '@/lib/media/image-url'
+import { toDisplayImageUrl, toPlayableVideoUrl, toVideoPosterUrl } from '@/lib/media/image-url'
+import { retryVideoProxy } from '@/lib/media/retry-video-proxy'
 import { MentionPromptEditor, type MentionPromptAsset } from '@/components/frameos/materials/MentionPromptEditor'
 import { useAccountBalance } from '@/hooks/common/useAccountBalance'
 import { useCanvasEditor, useCanvasMultiSelection } from '../CanvasEditorContext'
@@ -355,8 +356,9 @@ export const VideoEditNode = memo(function VideoEditNode({ id, data, selected }:
               src={sourceUrl}
               controls
               playsInline
-              preload="metadata"
-              poster={data.posterUrl ? toDisplayImageUrl(data.posterUrl) || undefined : undefined}
+              preload={selected ? 'metadata' : 'none'}
+              onError={event => { retryVideoProxy(event.currentTarget) }}
+              poster={toDisplayImageUrl(data.posterUrl) || toVideoPosterUrl(sourceUrl, 480) || undefined}
               className="nodrag nowheel"
               style={{ width: '100%', height: '100%', display: 'block', pointerEvents: 'auto', background: '#000' }}
               onClick={(event) => event.stopPropagation()}

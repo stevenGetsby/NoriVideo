@@ -24,7 +24,8 @@ import {
   canvasPlaylistMsToFrame,
   normalizeCanvasPlaylistItems,
 } from '@/lib/canvas/playlist'
-import { toDisplayImageUrl } from '@/lib/media/image-url'
+import { toDisplayImageUrl, toPlayableVideoUrl, toVideoPosterUrl } from '@/lib/media/image-url'
+import { retryVideoProxy } from '@/lib/media/retry-video-proxy'
 import { CANVAS_MATERIAL_DRAG_TYPE } from '../components/CanvasProjectAssets'
 import { useCanvasEditor, useCanvasEditorPersistence, useCanvasMultiSelection, useCanvasPlaylistDropTarget, type CanvasPlaylistVideoSource } from '../CanvasEditorContext'
 import { areCanvasNodePropsEqual } from '../drag-perf'
@@ -148,7 +149,8 @@ function PlaylistNodeImpl({ id, data, selected }: NodeProps<CanvasFlowNode>) {
   const requestedActiveIndex = resolvedItems.findIndex((item) => item.id === activeItemId)
   const activeIndex = requestedActiveIndex >= 0 ? requestedActiveIndex : 0
   const activeItem = resolvedItems[activeIndex] || null
-  const activeUrl = toDisplayImageUrl(activeItem?.videoUrl)
+  const activeUrl = toPlayableVideoUrl(activeItem?.videoUrl)
+  const [previewClipId, setPreviewClipId] = useState<string | null>(null)
   const timelineProject = useMemo(() => canvasPlaylistEditorProject(id, resolvedItems), [id, resolvedItems])
   const positions = useMemo(() => computeClipPositions(timelineProject.timeline), [timelineProject.timeline])
   const totalFrames = calculateTimelineDuration(timelineProject.timeline)
@@ -294,6 +296,7 @@ function PlaylistNodeImpl({ id, data, selected }: NodeProps<CanvasFlowNode>) {
     if (!target || !targetClip) return
     const targetFrame = clamp(sourceFrame ?? targetClip.trim?.from ?? 0, targetClip.trim?.from || 0, targetClip.trim?.to || targetClip.durationInFrames)
     const targetMs = canvasPlaylistFrameToMs(targetFrame)
+    setPreviewClipId(target.id)
     continuePlaybackRef.current = autoplay
     pendingSeekMsRef.current = targetMs
     setActiveItemId(target.id)
@@ -656,9 +659,10 @@ function PlaylistNodeImpl({ id, data, selected }: NodeProps<CanvasFlowNode>) {
                 ref={videoRef}
                 key={`${activeItem.id}:${activeUrl}`}
                 src={activeUrl}
-                poster={toDisplayImageUrl(activeItem.posterUrl) || undefined}
+                poster={toDisplayImageUrl(activeItem.posterUrl) || toVideoPosterUrl(activeUrl, 480) || undefined}
+                onError={event => { retryVideoProxy(event.currentTarget) }}
                 playsInline
-                preload="metadata"
+                preload={previewClipId === activeItem.id ? 'metadata' : 'none'}
                 onLoadedMetadata={(event) => {
                   rememberDuration(activeItem.id, event.currentTarget.duration)
                   applyPlaybackPosition(event.currentTarget)

@@ -62,6 +62,13 @@ describe('image-url helpers', () => {
     expect(toPlayableVideoUrl(null)).toBeNull()
   })
 
+  it('separates same-origin frame reads, posters, and ordinary playback', () => {
+    const proxy = toPlayableVideoUrl('/api/storage/sign?key=video%2Fclip.mp4&inline=1', { sameOrigin: true })
+    expect(proxy).toBe('/api/storage/sign?key=video%2Fclip.mp4&playback=1&proxy=1')
+    expect(toVideoPosterUrl(proxy, 480)).toBe('/api/storage/sign?key=video%2Fclip.mp4&poster=480')
+    expect(toPlayableVideoUrl(toVideoPosterUrl(proxy, 480))).toBe('/api/storage/sign?key=video%2Fclip.mp4&playback=1')
+  })
+
   it('derives cacheable posters only from storage-backed video URLs', () => {
     expect(toVideoPosterUrl('video/clip.mp4', 480)).toBe('/api/storage/sign?key=video%2Fclip.mp4&poster=480')
     expect(toVideoPosterUrl('/api/storage/sign?key=video%2Fclip.mp4&playback=1&expires=10&thumbnail=960', 960))

@@ -8,7 +8,8 @@ import { MediaImage } from '@/components/media/MediaImage'
 import { apiFetch } from '@/lib/api-fetch'
 import { readApiErrorMessage } from '@/lib/api/read-error-message'
 import { hasAccountPermissions } from '@/lib/account/permissions'
-import { toDisplayImageUrl, toPlayableAudioUrl, toPlayableVideoUrl } from '@/lib/media/image-url'
+import { toDisplayImageUrl, toPlayableAudioUrl, toPlayableVideoUrl, toVideoPosterUrl } from '@/lib/media/image-url'
+import { retryVideoProxy } from '@/lib/media/retry-video-proxy'
 import { resolveTaskResponse } from '@/lib/task/client'
 import type { FosAsset, FosProjectData } from '../useFosProject'
 import { useAccountBalance } from '@/hooks/common/useAccountBalance'
@@ -419,7 +420,7 @@ export function FosTimbre({ data }: { data: FosProjectData }) {
               <div className="fos-timbre-card fos-timbre-video-card">
                 <div className="fos-timbre-card-heading"><span>试镜视频</span><small>{videoUrl ? '已生成' : '等待生成'}</small></div>
                 <div className="fos-timbre-video-media">
-                  {videoUrl ? <video src={videoUrl} controls playsInline preload="metadata" /> : <div className="fos-timbre-empty"><AppIcon name="video" /><span>生成后在这里预览人物口型与表演</span></div>}
+                  {videoUrl ? <video src={videoUrl} controls playsInline preload="none" poster={toVideoPosterUrl(videoUrl, 480) || undefined} onError={event => { retryVideoProxy(event.currentTarget) }} /> : <div className="fos-timbre-empty"><AppIcon name="video" /><span>生成后在这里预览人物口型与表演</span></div>}
                 </div>
               </div>
 

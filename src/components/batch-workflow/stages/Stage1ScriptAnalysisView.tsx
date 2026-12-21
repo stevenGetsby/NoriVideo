@@ -17,7 +17,8 @@ import { confirmAction } from '@/lib/ui/feedback'
 import { useRegenSignal } from './useRegenSignal'
 import { WorkflowSourceInput } from '../WorkflowSourceInput'
 import { readMaterialDurationSec } from '../source-seed'
-import { toPlayableVideoUrl } from '@/lib/media/image-url'
+import { toPlayableVideoUrl, toVideoPosterUrl } from '@/lib/media/image-url'
+import { retryVideoProxy } from '@/lib/media/retry-video-proxy'
 import {
   SCRIPT_DIALOGUE_DELIVERIES,
   SCRIPT_DIALOGUE_DELIVERY_LABELS,
@@ -821,7 +822,9 @@ export const Stage1ScriptAnalysisView = memo(function Stage1ScriptAnalysisView({
                   className={`wf-s1-video${isPortraitVideo ? ' is-portrait' : ''}`}
                   controls
                   playsInline
-                  preload="metadata"
+                  preload="none"
+                  poster={toVideoPosterUrl(playableVideoUrl, 480) || undefined}
+                  onError={event => { retryVideoProxy(event.currentTarget) }}
                   onLoadedMetadata={(e) => {
                     const el = e.currentTarget
                     if (el.videoWidth && el.videoHeight) {
@@ -1107,7 +1110,9 @@ export const Stage1ScriptAnalysisView = memo(function Stage1ScriptAnalysisView({
                 className={`wf-s1-video${isPortraitVideo ? ' is-portrait' : ''}`}
                 controls
                 playsInline
-                preload="metadata"
+                preload="none"
+                poster={toVideoPosterUrl(playableVideoUrl, 480) || undefined}
+                onError={event => { retryVideoProxy(event.currentTarget) }}
                 onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
                 onLoadedMetadata={(e) => {
                   const el = e.currentTarget

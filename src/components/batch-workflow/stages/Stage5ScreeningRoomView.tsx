@@ -5,6 +5,7 @@ import { ViewportDialogLayer } from '@/components/frameos/ViewportDialogLayer'
 import { workflowFilename } from '@/lib/frameos/generation-source'
 import { AppIcon, Maximize2 } from '@/components/ui/icons'
 import { confirmAction } from '@/lib/ui/feedback'
+import { retryVideoProxy } from '@/lib/media/retry-video-proxy'
 import { toPlayableVideoUrl, toVideoPosterUrl } from '@/lib/media/image-url'
 import {
   reconcileShotAssetMentions,
@@ -235,10 +236,6 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
   const [actionError, setActionError] = useState<string | null>(null)
   const [exportModalOpen, setExportModalOpen] = useState(false)
   const [videoErrorByShotId, setVideoErrorByShotId] = useState<Record<string, boolean>>({})
-  const [loadedReelShotIds, setLoadedReelShotIds] = useState<Set<string>>(new Set())
-  const reelObserverRef = useRef<IntersectionObserver | null>(null)
-  const reelNodeMapRef = useRef<Map<string, HTMLElement>>(new Map())
-
   const shots: VideoGenShotEntry[] = useMemo(() => {
     if (artifact && Array.isArray(artifact.shots) && artifact.shots.length > 0) return artifact.shots
     if (storyboardArtifact && Array.isArray(storyboardArtifact.shots) && storyboardArtifact.shots.length > 0) {
@@ -271,50 +268,12 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
     setActionError(null)
     setExportModalOpen(false)
     setVideoErrorByShotId({})
-    setLoadedReelShotIds(new Set())
     setIsPlaying(false)
     pendingAutoplayRef.current = false
     if (playerRef.current) {
       playerRef.current.pause()
     }
   }, [item.id])
-
-  // Lazy-load reel videos via IntersectionObserver: only mount src when card
-  // becomes visible OR has been explicitly activated by the user.
-  useEffect(() => {
-    if (typeof IntersectionObserver === 'undefined') return
-    const obs = new IntersectionObserver((entries) => {
-      const toAdd: string[] = []
-      entries.forEach((entry) => {
-        if (entry.isIntersecting) {
-          const shotId = (entry.target as HTMLElement).dataset.shotId
-          if (shotId) toAdd.push(shotId)
-        }
-      })
-      if (toAdd.length > 0) {
-        setLoadedReelShotIds((prev) => {
-          const next = new Set(prev)
-          toAdd.forEach((id) => next.add(id))
-          return next
-        })
-      }
-    }, { rootMargin: '240px' })
-    reelObserverRef.current = obs
-    reelNodeMapRef.current.forEach((node) => obs.observe(node))
-    return () => {
-      obs.disconnect()
-      reelObserverRef.current = null
-    }
-  }, [item.id, shots.length])
-
-  const registerReelNode = useCallback((shotId: string, node: HTMLElement | null) => {
-    if (node) {
-      reelNodeMapRef.current.set(shotId, node)
-      reelObserverRef.current?.observe(node)
-    } else {
-      reelNodeMapRef.current.delete(shotId)
-    }
-  }, [])
 
   const stage3Assets = useMemo(() => assetsArtifact?.items || [], [assetsArtifact?.items])
   const stage3AssetById = useMemo(
@@ -390,8 +349,6 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
   const activePlayerError = Boolean(activePlayerErrorKey && videoErrorByShotId[activePlayerErrorKey])
   const hasScreeningVideo = Boolean(activeVideoUrl && !activePlayerError)
 
-  // Silently preload at most ONE upcoming playable shot into browser HTTP cache
-  // so sequential playback and shot switching start instantaneously.
   const history = useMemo(()=>{
     const board = new Map(storyboardArtifact?.shots?.map(s=>[s.shotId,s]))
     return new Set(shots.filter(entry=>{
@@ -404,12 +361,16 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
     () => findNextPlayableShotIndex(playlist, activeShotIndex, resolveTakeVideoUrl),
     [playlist, activeShotIndex],
   )
-  const nextVideoUrl = useMemo(() => {
-    if (nextPlayableShotIndex < 0) return null
-    const nextShot = shots[nextPlayableShotIndex]
-    if (!nextShot) return null
-    return resolveTakeVideoUrl(getPlayableTake(nextShot))
-  }, [shots, nextPlayableShotIndex])
+  // With preload disabled, waiting for canplay before calling play would
+  // deadlock on the next shot. Only clicks and sequential playback opt in.
+  useEffect(() => {
+    if (!pendingAutoplayRef.current) {
+      setIsPlaying(false)
+      return
+    }
+    pendingAutoplayRef.current = false
+    void playerRef.current?.play().catch(() => setIsPlaying(false))
+  }, [activeShotIndex, activePlayerErrorKey, activePlayerError])
 
   const submittingShotIdSet = useMemo(() => {
     const merged = new Set<string>(localSubmittingShotIds)
@@ -1105,27 +1066,23 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
                 onLoadedMetadata={e=>{const seconds=e.currentTarget.duration;if(Number.isFinite(seconds)) setMeasured({url:activeVideoUrl,seconds})}}
                 src={activeVideoUrl}
                 poster={activePosterUrl || undefined}
-                preload="auto"
+                preload="none"
                 className="wf-screening-video"
                 controls
                 playsInline
                 muted={isMuted}
-                onCanPlay={(e) => {
-                  if (pendingAutoplayRef.current) {
-                    pendingAutoplayRef.current = false
-                    void e.currentTarget.play().catch(() => {})
-                  }
-                }}
                 onPlay={() => setIsPlaying(true)}
                 onPause={() => setIsPlaying(false)}
                 onEnded={handleVideoEnded}
-                onError={() => {
+                onError={(event) => {
+                  if (retryVideoProxy(event.currentTarget)) return
+                  setIsPlaying(false)
                   if (activePlayerErrorKey) {
                     setVideoErrorByShotId((prev) => ({ ...prev, [activePlayerErrorKey]: true }))
                   }
                 }}
               />
-            ) : activeTake?.status === 'ready' && activePosterUrl ? (
+            ) : !activeVideoUrl && activeTake?.status === 'ready' && activePosterUrl ? (
               <img
                 src={activePosterUrl}
                 alt={activeShot?.title || `镜头 ${activeShotIndex + 1}`}
@@ -1195,18 +1152,6 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
                 })()}
               </div>
             )}
-            {nextVideoUrl && nextVideoUrl !== activeVideoUrl ? (
-              <video
-                key={`preload-${nextVideoUrl}`}
-                data-testid="wf-s5-next-shot-preload"
-                src={nextVideoUrl}
-                preload="auto"
-                muted
-                playsInline
-                aria-hidden="true"
-                style={{ position: 'absolute', width: 0, height: 0, opacity: 0, pointerEvents: 'none' }}
-              />
-            ) : null}
           </div>
 
           {/* Controls Bar */}
@@ -1350,17 +1295,28 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
               clampedShotDuration,
               workflowModelDurationOptions,
             )
-            const shouldMountVideo = Boolean(takeUrl) && (
-              isActive || loadedReelShotIds.has(shot.shotId)
-            )
-            const reelErrorKey = takeUrl ? `reel-${shot.shotId}:${takeUrl}` : `reel-${shot.shotId}`
-            const reelMediaError = Boolean(videoErrorByShotId[reelErrorKey])
-            const hasReelMedia = !reelMediaError && (Boolean(takeUrl) || Boolean(take?.status === 'ready' && takePoster))
+            const hasReelMedia = Boolean(takeUrl || (take?.status === 'ready' && takePoster))
+            const playShot = () => {
+              if (!takeUrl) {
+                pendingAutoplayRef.current = false
+                setActiveShotIndex(idx)
+                return
+              }
+              if (isActive && playerRef.current) {
+                togglePlayPause()
+                return
+              }
+              const errorKey = `${shot.shotId}:${takeUrl}`
+              if (videoErrorByShotId[errorKey]) {
+                setVideoErrorByShotId(prev => ({ ...prev, [errorKey]: false }))
+              }
+              pendingAutoplayRef.current = true
+              setActiveShotIndex(idx)
+            }
 
             return (
               <article
                 key={shot.shotId || `reel-${idx}`}
-                ref={(node) => registerReelNode(shot.shotId, node)}
                 data-shot-id={shot.shotId}
                 className={`wf-reel-card${isActive ? ' is-active' : ''}${isFailed ? ' is-failed' : ''}${isGenerating ? ' is-generating' : ''}`}
                 onClick={(e) => {
@@ -1372,68 +1328,23 @@ export const Stage5ScreeningRoomView = memo(function Stage5ScreeningRoomView({
                 {/* Media Frame */}
                 <div
                   className={`wf-reel-media${hasReelMedia ? ' has-media nori-force-dark' : ''}${mediaRatioClass}`}
-                  onClick={() => {
-                    pendingAutoplayRef.current = false
-                    setActiveShotIndex(idx)
-                    setLoadedReelShotIds((prev) => new Set(prev).add(shot.shotId))
-                  }}
+                  onClick={playShot}
                 >
-                  {shouldMountVideo && !reelMediaError ? (
-                    <video
-                      src={takeUrl || undefined}
-                      poster={takePoster || undefined}
-                      muted
-                      playsInline
-                      preload="none"
-                      onMouseEnter={(e) => {
-                        void e.currentTarget.play().catch(() => {})
-                      }}
-                      onMouseLeave={(e) => {
-                        e.currentTarget.pause()
-                        e.currentTarget.currentTime = 0
-                      }}
-                      onError={() => {
-                        setVideoErrorByShotId((prev) => ({ ...prev, [reelErrorKey]: true }))
-                      }}
-                    />
-                  ) : takeUrl && reelMediaError ? (
-                    <div className="wf-reel-state-overlay">
-                      <AppIcon name="alert" className="h-6 w-6 opacity-75" />
-                      <span className="wf-reel-overlay-text">视频加载失败</span>
-                      <button
-                        type="button"
-                        className="wf-btn wf-btn-xs"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          setVideoErrorByShotId((prev) => {
-                            const next = { ...prev }
-                            delete next[reelErrorKey]
-                            return next
-                          })
-                          setLoadedReelShotIds((prev) => new Set(prev).add(shot.shotId))
-                        }}
-                      >
-                        <AppIcon name="refresh" className="h-3 w-3" /><span className="wf-reel-overlay-label">重试</span>
-                      </button>
-                    </div>
-                  ) : takeUrl && !shouldMountVideo ? (
+                  {takeUrl ? (
                     <div className="wf-reel-state-overlay wf-reel-lazy">
                       {takePoster ? (
-                        <img src={takePoster} alt={shot.title} className="wf-reel-lazy-poster" loading="lazy" />
+                        <img src={takePoster} alt="" className="wf-reel-lazy-poster" loading="lazy" decoding="async"
+                          onError={event => { event.currentTarget.style.visibility = 'hidden' }} key={takePoster} />
                       ) : null}
                       <button
                         type="button"
-                        className="wf-btn wf-btn-xs"
-                        title="加载预览"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          setLoadedReelShotIds((prev) => new Set(prev).add(shot.shotId))
-                        }}
+                        className="wf-btn wf-btn-xs relative"
+                        aria-label={`${isActive && isPlaying ? '暂停' : '播放'}镜头 ${idx + 1}`}
                       >
-                        <AppIcon name="play" className="h-3 w-3" /><span className="wf-reel-overlay-label">加载预览</span>
+                        <AppIcon name={isActive && isPlaying ? 'pause' : 'play'} className="h-3 w-3" />
                       </button>
                     </div>
-                  ) : take?.status === 'ready' && takePoster && !takeUrl ? (
+                  ) : take?.status === 'ready' && takePoster ? (
                     <img src={takePoster} alt={shot.title} className="wf-reel-poster-img" loading="lazy" />
                   ) : isGenerating ? (
                     <>

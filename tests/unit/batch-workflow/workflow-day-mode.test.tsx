@@ -379,11 +379,10 @@ describe('Batch Workflow Day Mode (html[data-nori-theme="light"]) fixes', () => 
     expect(viewport.classList.contains('nori-force-dark')).toBe(false)
     expect(viewport.querySelector('.wf-screening-state')).not.toBeNull()
 
-    // Triggering video error on S01 reel thumbnail drops has-media + nori-force-dark cleanly
-    const reelVideo = reelMedia[0].querySelector<HTMLVideoElement>('video')!
-    await act(async () => reelVideo.dispatchEvent(new Event('error', { bubbles: true })))
-    expect(reelMedia[0].classList.contains('has-media')).toBe(false)
-    expect(reelMedia[0].classList.contains('nori-force-dark')).toBe(false)
+    // Thumbnails never mount a player, even for the selected shot.
+    expect(reelMedia[0].querySelector('video')).toBeNull()
+    expect(reelMedia[0].querySelector('button[aria-label="播放镜头 1"]')).not.toBeNull()
+    expect(reelMedia[3].querySelector('img')?.getAttribute('loading')).toBe('lazy')
 
     // Selecting empty/failed shot S03 keeps screening viewport in Day Mode (no has-video / nori-force-dark)
     const reelCards = Array.from(container.querySelectorAll<HTMLElement>('.wf-shot-reel .wf-reel-card'))

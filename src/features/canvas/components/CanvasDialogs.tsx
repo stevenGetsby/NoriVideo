@@ -80,7 +80,7 @@ function historyPreview(item: CanvasGenerationHistoryItem, mediaType: string) {
     const videoUrl = toPlayableVideoUrl(item.url)
     if (!videoUrl) return <div className="nori-canvas-history-empty"><History /></div>
     const poster = toVideoPosterUrl(item.url, 480)
-    return <video src={videoUrl} onError={event => { retryVideoProxy(event.currentTarget) }} poster={poster || undefined} controls playsInline preload="metadata" />
+    return <video src={videoUrl} onError={event => { retryVideoProxy(event.currentTarget) }} poster={poster || undefined} controls playsInline preload="none" />
   }
   if (mediaType === 'audio') {
     const audioUrl = toPlayableAudioUrl(item.url)

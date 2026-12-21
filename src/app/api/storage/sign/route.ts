@@ -133,6 +133,7 @@ function signedRedirect(
     ? Math.max(60, Math.ceil((bucketSeconds * 1000 - Date.now() % (bucketSeconds * 1000)) / 1000))
     : Math.min(600, Math.floor(ttl / 2))
   response.headers.set('Cache-Control', `private, max-age=${cacheSeconds}`)
+  response.headers.set('Vary', 'Cookie')
   return response
 }
 
@@ -308,15 +309,21 @@ export const GET = apiHandler(async (request: NextRequest) => {
         }
         return await streamLocalVideoResponse(localPath, videoType, range)
       }
-      // When Volcengine CDN is configured, redirect playback straight to CDN edge (302)
-      // so video streaming consumes zero Node.js / ECS outbound bandwidth.
-      const cdnUrl = typeof getCdnReadUrl === 'function'
-        ? getCdnReadUrl(key, ttl, MEDIA_SIGNING_BUCKET_SECONDS)
-        : null
-      if (cdnUrl) {
-        return signedRedirect(request, cdnUrl, ttl, MEDIA_SIGNING_BUCKET_SECONDS, 302)
+      const proxy = searchParams.get('proxy') === '1'
+      if (!proxy) {
+        const cdnUrl = getCdnReadUrl(key, ttl, MEDIA_SIGNING_BUCKET_SECONDS)
+        if (cdnUrl) return signedRedirect(request, cdnUrl, ttl, MEDIA_SIGNING_BUCKET_SECONDS, 302)
       }
-      const signedUrl = await getSignedObjectUrl(key, ttl, { responseContentType: videoType, responseContentDisposition: 'inline' })
+      const direct = !proxy && getStorageType() === 'tos'
+      const playbackBucket = 300
+      const signedUrl = await getSignedObjectUrl(key, ttl, {
+        responseContentType: videoType,
+        responseContentDisposition: 'inline',
+        ...(direct ? { signingBucketSeconds: playbackBucket, responseCacheControl: 'private, max-age=86400' } : {}),
+      })
+      // Preserve Range on the redirect. Frame extraction and playback recovery
+      // explicitly request proxy=1 to keep bytes readable on the app origin.
+      if (direct) return signedRedirect(request, signedUrl, ttl, playbackBucket, 307)
       const conditionalHeaders: Record<string, string> = {}
       for (const [header, name] of [['range', 'Range'], ['if-none-match', 'If-None-Match'], ['if-modified-since', 'If-Modified-Since'], ['if-range', 'If-Range']] as const) {
         const value = request.headers.get(header)

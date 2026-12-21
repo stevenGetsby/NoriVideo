@@ -101,7 +101,7 @@ export function toVideoPosterUrl(input: string | null | undefined, width: 480 | 
   }
   if (parsed?.pathname !== COS_SIGN_PATH || !parsed.searchParams.get('key')) return null
   parsed.searchParams.set('poster', String(width))
-  for (const name of ['expires', 'inline', 'playback', 'thumbnail']) parsed.searchParams.delete(name)
+  for (const name of ['expires', 'inline', 'playback', 'proxy', 'thumbnail']) parsed.searchParams.delete(name)
   return /^https?:\/\//i.test(displayUrl) ? parsed.toString() : `${parsed.pathname}${parsed.search}`
 }
 
@@ -114,9 +114,8 @@ function toSameOriginMediaProxy(displayUrl: string, parsed: URL | null): string 
   return /^https?:\/\//i.test(displayUrl) ? parsed.toString() : `${parsed.pathname}${parsed.search}`
 }
 
-/** Signed playback URLs fix legacy videos stored with download-only headers.
- * `sameOrigin` pins /m/ to the proxy for consumers that read bytes back
- * (frame sampler, waveform); plain playback leaves /m/ to redirect offload. */
+/** Plain playback redirects to storage. Byte consumers (e.g. frame sampling)
+ * request the same-origin Range proxy for either application URL format. */
 export function toPlayableVideoUrl(input: string | null | undefined, options?: { sameOrigin?: boolean }): string | null {
   const displayUrl = toDisplayImageUrl(input)
   if (!displayUrl) return null
@@ -129,7 +128,9 @@ export function toPlayableVideoUrl(input: string | null | undefined, options?: {
   parsed.searchParams.delete('expires')
   parsed.searchParams.delete('thumbnail')
   parsed.searchParams.delete('poster')
+  parsed.searchParams.delete('inline')
   parsed.searchParams.set('playback', '1')
+  if (options?.sameOrigin) parsed.searchParams.set('proxy', '1')
   return /^https?:\/\//i.test(displayUrl) ? parsed.toString() : `${parsed.pathname}${parsed.search}`
 }
 

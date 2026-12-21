@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ViewportDialogLayer } from '@/components/frameos/ViewportDialogLayer'
 import { useDismissableDialog } from '@/components/ui/useDismissableDialog'
 import { toPlayableVideoUrl } from '@/lib/media/image-url'
+import { retryVideoProxy } from '@/lib/media/retry-video-proxy'
 import type { HistorySelection, reviewableHistory } from '@/lib/batch-workflow/video-version'
 
 export type AcceptHistory = (selections: HistorySelection[], expectedRevision: number) => Promise<void>
@@ -82,7 +83,7 @@ export function ShotHistoryDialog({ rows, revision, onAccept, onClose }: Props) 
               <p><b>历史视频 v{take.takeIndex} · {take.durationSec} 秒</b>　{take.prompt}</p>
               {url && <button className="wf-btn wf-btn-sm" type="button" aria-expanded={preview === id}
                 onClick={() => setPreview(preview === id ? undefined : id)}>{preview === id ? '收起预览' : '预览历史视频'}</button>}
-              {preview === id && url && <video src={url} controls playsInline className="wf-voice-clip-video" />}
+              {preview === id && url && <video src={url} onError={event => { retryVideoProxy(event.currentTarget) }} controls playsInline className="wf-voice-clip-video" />}
             </section>
           })}
         </div>
