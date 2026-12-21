@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { executionChoices } from '@/components/batch-workflow/ExecutionBar'
+import { serverMaterials } from '@/lib/batch-workflow/server-materials'
+import type { BatchItemDTO, WorkflowSkillDTO } from '@/lib/batch-workflow/types'
 import { NextRequest } from 'next/server'
 
 const auth = vi.hoisted(() => ({
@@ -98,6 +101,70 @@ describe('POST step async contract', () => {
     const res = await stepPOST(request('/api/batch-workflow/runs/run-1/items/item-1/step', { stage: 'script_rewrite', expectedRevision: 1.5 }), stepContext)
     expect(res.status).toBe(400)
     expect(executor.runBatchItemStage).not.toHaveBeenCalled()
+  })
+
+  describe('S4 package execution settings', () => {
+    const skill: WorkflowSkillDTO = {
+      id: 'bound', version: 2, stage: 'storyboard', persistedPackage: true,
+      name: 'board', slug: 'board', userId: 'u-1', isBuiltin: false, isDefault: false, track: 'test',
+      parentSkillId: null, changeNote: null, description: null, systemPrompt: '', fewShotExamples: [],
+      outputSchema: null, modelPreferences: null, qcRules: null, createdAt: '2026-01-01', updatedAt: '2026-01-01',
+      packageOrigin: 'stored', skillPackage: {
+        dirName: 'board', frontmatter: { name: 'board', description: '', slug: 'board', stage: 'storyboard' },
+        instructions: 'Storyboard', skillMd: 'Storyboard', files: { 'SKILL.md': 'Storyboard' },
+      },
+    }
+    const item = { stageOutputs: {} } as BatchItemDTO
+    const base = { serverMaterials: true, id: skill.id, version: skill.version, instruction: '', limit: 16, planBoard: true }
+    function submit(options: Record<string, unknown>, stage = 'storyboard') {
+      return stepPOST(request('/api/batch-workflow/runs/run-1/items/item-1/step', {
+        stage, stageParamsOverride: { packageAgentV2: options },
+      }), stepContext)
+    }
+    beforeEach(() => {
+      auth.requireUserAuth.mockResolvedValue({ session: { user: { id: 'u-1', role: 'storyboard', permissions: [] } } })
+    })
+
+    it.each(['storyboard', 'personal', 'writer', 'owner'])('forwards default, serial and legacy settings for %s', async role => {
+      auth.requireUserAuth.mockResolvedValue({ session: { user: { id: 'u-1', role, permissions: role === 'owner' ? ['admin'] : [] } } })
+      for (const options of [
+        { ...base, ...executionChoices(skill, item) },
+        { ...base, ...executionChoices(skill, item, { parallelScenes: false }) },
+        base, { ...base, resume: true },
+      ]) {
+        expect((await submit(options)).status).toBe(200)
+        expect(executor.runBatchItemStage).toHaveBeenLastCalledWith(expect.objectContaining({
+          stage: 'storyboard', stageParamsOverride: { packageAgentV2: options },
+        }))
+      }
+    })
+
+    it.each([
+      { parallelScenes: 'true' }, { parallelScenes: null }, { planBoard: false }, { planBoard: undefined },
+      { resume: true }, { assembleOnly: true }, { replyTo: 'question' }, { paths: [] },
+      { serverMaterials: false }, { instruction: 'override' }, { unexpected: 1 },
+    ])('blocks invalid member requests before execution %j', async patch => {
+      expect((await submit({ ...base, parallelScenes: true, ...patch })).status).toBe(403)
+      expect(executor.runBatchItemStage).not.toHaveBeenCalled()
+    })
+
+    it('allows explicit admin materials but rejects changing parallel mode on resume', async () => {
+      auth.requireUserAuth.mockResolvedValue({ session: { user: { id: 'u-1', role: 'owner', permissions: ['admin'] } } })
+      const admin = { id: skill.id, version: skill.version, paths: [], planBoard: true, parallelScenes: true, limit: 16 }
+      expect((await submit(admin)).status).toBe(200)
+      expect((await submit({ ...admin, resume: true })).status).toBe(400)
+      expect(executor.runBatchItemStage).toHaveBeenCalledOnce()
+    })
+
+    it('restricts parallel settings to S4 and preserves server binding checks', async () => {
+      const options = { ...base, parallelScenes: false }
+      expect((await submit(options, 'script_rewrite')).status).toBe(403)
+      expect(executor.runBatchItemStage).not.toHaveBeenCalled()
+      for (const patch of [{ version: 1 }, { id: 'other' }]) {
+        expect(() => serverMaterials(skill, 'storyboard', 'skill_package', true, item, { ...options, ...patch }))
+          .toThrow('当前步骤绑定的安装包已变化')
+      }
+    })
   })
 
   it.each(['personal','writer','storyboard'])('allows %s to execute a server-managed package without exposing its internals', async role => {

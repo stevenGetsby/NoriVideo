@@ -1931,6 +1931,7 @@ export function BatchWorkflowClient({
     }
     if (!activeRun || !activeItem || isViewingTrial || activeStage === 'video_gen') return
     const snapshot = getStageDraft(activeStage)
+    if (!snapshot && activeStage === 'storyboard') throw new Error('无法读取当前分镜草稿，请先保存修改。')
     if (!snapshot) return
     mutationSeqRef.current += 1
     const requestSeq = mutationSeqRef.current
@@ -1962,13 +1963,16 @@ export function BatchWorkflowClient({
         const isSameScope = activeRunRef.current?.id === runId
           && activeItemIdRef.current === itemId
           && activeStageRef.current === stageToSave
+        const synced = syncRunState(payload.run, itemId, { requestSeq })
+        if (stageToSave === 'storyboard' && (!synced || !isSameScope ||
+          JSON.stringify(getStageDraft(stageToSave)) !== JSON.stringify(snapshot))) {
+          // Acknowledge the saved revision without replacing newer local edits or starting a paid step.
+          throw new Error('分镜已更新，请核对并保存最新修改。')
+        }
         if (isSameScope) {
           activeStageDirtyRef.current = false
           lastFlushSavedRef.current = true
-        }
-        if (!syncRunState(payload.run, itemId, { requestSeq })) return
-        if (isSameScope) {
-          setDraftSyncNonce((n) => n + 1)
+          if (synced) setDraftSyncNonce((n) => n + 1)
         }
       },
     })
