@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
 }))
 
 const prismaMock = vi.hoisted(() => ({
+  opsAuditLog: { findFirst: vi.fn(async () => null) },
   project: {
     findMany: vi.fn(async () => [{ id: 'project-1', name: 'Project 1', workId: 'work-1' }]),
   },

@@ -769,6 +769,7 @@ describe('BopBop async video polling, cross-origin auth stripping & generator-ap
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   })
 
@@ -796,6 +797,7 @@ describe('BopBop async video polling, cross-origin auth stripping & generator-ap
 
     const polled = await pollAsyncTask(externalId, 'user-1')
     expect(polled).toEqual({
+      downloadVideo: expect.any(Function),
       status: 'completed',
       resultUrl: 'https://media.cdn.example/final.mp4?sig=xyz',
       videoUrl: 'https://media.cdn.example/final.mp4?sig=xyz',
@@ -815,7 +817,8 @@ describe('BopBop async video polling, cross-origin auth stripping & generator-ap
         status: 'completed',
       }))
       .mockResolvedValueOnce(redirectResponse('https://bopbop.tv/v1/videos/task_content_1/edge', 302))
-      .mockResolvedValueOnce(redirectResponse('https://oss.cdn.example/video.mp4?Expires=123', 302))
+      .mockResolvedValueOnce(redirectResponse('https://oss.cdn.example/video.mp4?Expires=123', 307))
+      .mockResolvedValueOnce(new Response(Buffer.from('video')))
 
     const externalId = formatBopbopExternalId({
       providerId: 'bopbop',
@@ -830,13 +833,10 @@ describe('BopBop async video polling, cross-origin auth stripping & generator-ap
       modelToken: parsed.modelKeyToken,
     })
 
-    expect(polled).toEqual({
-      status: 'completed',
-      resultUrl: 'https://oss.cdn.example/video.mp4?Expires=123',
-      videoUrl: 'https://oss.cdn.example/video.mp4?Expires=123',
-    })
-    expect(polled.downloadHeaders).toBeUndefined()
-    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(polled.videoUrl).toBe('https://bopbop.tv/v1/videos/task_content_1/content')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(await polled.downloadVideo!(async () => {})).toEqual(Buffer.from('video'))
+    expect(fetchMock.mock.calls[3][1].headers).toEqual({})
     expect(fetchMock.mock.calls[1][0]).toBe('https://bopbop.tv/v1/videos/task_content_1/content')
     expect(fetchMock.mock.calls[1][1]).toMatchObject({
       redirect: 'manual',
@@ -848,6 +848,7 @@ describe('BopBop async video polling, cross-origin auth stripping & generator-ap
       headers: { Authorization: `Bearer ${TEST_API_KEY}` },
     })
 
+    fetchMock.mockClear()
     // Direct content fetch keeps Authorization permanently stripped after cross-origin hop
     fetchMock
       .mockResolvedValueOnce(redirectResponse('https://oss.cdn.example/step2', 302))
@@ -860,9 +861,9 @@ describe('BopBop async video polling, cross-origin auth stripping & generator-ap
     })
     expect(downloaded.usedAuth).toBe(false)
     expect(downloaded.finalUrl).toBe('https://bopbop.tv/back-to-origin')
-    expect(fetchMock.mock.calls[3][1].headers).toEqual({ Authorization: `Bearer ${TEST_API_KEY}` })
-    expect(fetchMock.mock.calls[4][1].headers).toEqual({})
-    expect(fetchMock.mock.calls[5][1].headers).toEqual({})
+    expect(fetchMock.mock.calls[0][1].headers).toEqual({ Authorization: `Bearer ${TEST_API_KEY}` })
+    expect(fetchMock.mock.calls[1][1].headers).toEqual({})
+    expect(fetchMock.mock.calls[2][1].headers).toEqual({})
   })
 
   it('keeps pending on unknown, recovery_required, and transient 503 errors, and sanitizes failure errors', async () => {
@@ -877,9 +878,9 @@ describe('BopBop async video polling, cross-origin auth stripping & generator-ap
     await expect(queryBopbopTaskStatus({ taskId: 't1', apiKey: TEST_API_KEY }))
       .resolves.toEqual({ status: 'pending' })
 
-    fetchMock.mockResolvedValueOnce(jsonResponse({ error: { message: 'upstream busy' } }, 503))
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: { message: 'upstream busy' } }, 503, { 'retry-after': '12' }))
     await expect(queryBopbopTaskStatus({ taskId: 't1', apiKey: TEST_API_KEY }))
-      .resolves.toEqual({ status: 'pending' })
+      .resolves.toEqual({ status: 'pending', transient: true, retryAfterMs: 12000 })
 
     fetchMock.mockResolvedValueOnce(jsonResponse({
       status: 'failed',
@@ -893,6 +894,84 @@ describe('BopBop async video polling, cross-origin auth stripping & generator-ap
     expect(failed.error).not.toContain(TEST_API_KEY)
     expect(failed.error).not.toContain('bopbop.tv')
     expect(failed.error).toContain('video_generation_failed')
+  })
+
+  it('retries the original file after 404, honors Retry-After and rejects truncated 206', async () => {
+    vi.useFakeTimers()
+    const url = 'https://cdn.example/result.mp4'
+    fetchMock.mockResolvedValueOnce(jsonResponse({ status: 'completed', video_url: url, metadata: { cache_status: 'ready' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'retry-after': '11' } }))
+      .mockResolvedValueOnce(new Response(Buffer.from('ab'), { status: 206, headers: { 'content-range': 'bytes 0-1/3' } }))
+      .mockResolvedValueOnce(new Response(Buffer.from('abc'), { status: 206, headers: { 'content-range': 'bytes 0-2/3' } }))
+    const result = await queryBopbopTaskStatus({ taskId: 't', apiKey: TEST_API_KEY })
+    const delivery = result.downloadVideo!(async () => {})
+    await vi.advanceTimersByTimeAsync(7499)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(11000)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(7501)
+    expect(await delivery).toEqual(Buffer.from('abc'))
+    expect(fetchMock.mock.calls.slice(1).map(([u]) => u)).toEqual([url, url, url, url])
+    expect(fetchMock.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true)
+  })
+
+  it('refreshes the same task after sustained file 404s and uses the rotated URL', async () => {
+    vi.useFakeTimers()
+    const taskUrl = 'https://bopbop.tv/v1/videos/t'
+    let queries = 0
+    fetchMock.mockImplementation(async url => {
+      if (url === taskUrl) return jsonResponse({ status: 'completed', download_url: '/video/' + (++queries) })
+      return url.endsWith('/2') ? new Response(Buffer.from('abc')) : new Response(null, { status: 404 })
+    })
+    try {
+      const result = await queryBopbopTaskStatus({ taskId: 't', apiKey: TEST_API_KEY })
+      const delivery = result.downloadVideo!(async () => {})
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(await delivery).toEqual(Buffer.from('abc'))
+      expect(queries).toBe(2)
+      expect(fetchMock.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true)
+    } finally {
+      fetchMock.mockReset()
+    }
+  })
+
+  it('backs off on 5xx and stops when a refresh reports an explicit failure', async () => {
+    vi.useFakeTimers()
+    const start = Date.now()
+    const attempts: number[] = []
+    fetchMock.mockImplementation(async url => {
+      if (!url.endsWith('/content')) return jsonResponse(attempts.length
+        ? { status: 'failed', error: { message: 'render rejected' }, metadata: { recovery_required: true } }
+        : { status: 'completed' })
+      attempts.push(Date.now() - start)
+      return new Response(null, { status: 503 })
+    })
+    try {
+      const result = await queryBopbopTaskStatus({ taskId: 't', apiKey: TEST_API_KEY })
+      const delivery = expect(result.downloadVideo!(async () => {})).rejects.toThrow('render rejected')
+      await vi.advanceTimersByTimeAsync(35_000)
+      await delivery
+      expect(attempts).toEqual([0, 5000, 15000])
+    } finally {
+      fetchMock.mockReset()
+    }
+  })
+
+  it('bounds persistent delivery failures and never submits another generation', async () => {
+    vi.useFakeTimers()
+    fetchMock.mockImplementation(async url => url.endsWith('/content')
+      ? new Response(null, { status: 404 }) : jsonResponse({ status: 'completed' }))
+    try {
+      const result = await queryBopbopTaskStatus({ taskId: 't', apiKey: TEST_API_KEY })
+      const delivery = expect(result.downloadVideo!(async () => {})).rejects.toThrow(/视频已生成.*404/)
+      await vi.advanceTimersByTimeAsync(180_000)
+      await delivery
+      expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/content'))).toHaveLength(24)
+      expect(fetchMock.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true)
+    } finally {
+      fetchMock.mockReset()
+    }
   })
 
   it('dispatches generateImage and generateVideo for bopbop via generator-api', async () => {

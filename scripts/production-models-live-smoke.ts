@@ -56,17 +56,21 @@ function configuredGenerationModels(): RoutedModel[] {
 async function pollMedia(externalId: string, userId: string) {
   const deadline = Date.now() + MEDIA_TIMEOUT_MS
   let transientFailures = 0
+  let backoff = POLL_INTERVAL_MS
   while (Date.now() < deadline) {
+    let delay = POLL_INTERVAL_MS
     try {
       const result = await pollAsyncTask(externalId, userId)
       transientFailures = 0
       if (result.status !== 'pending') return result
+      if (result.transient) delay = Math.max(POLL_INTERVAL_MS, result.retryAfterMs ?? backoff)
+      backoff = result.transient ? Math.min(30_000, backoff * 2) : POLL_INTERVAL_MS
     } catch (error) {
       transientFailures += 1
       if (transientFailures >= 12) throw error
       process.stdout.write(`[production-smoke] transient poll failure ${transientFailures}/12 for ${externalId}\n`)
     }
-    await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS))
+    await new Promise((resolve) => setTimeout(resolve, Math.min(delay, Math.max(0, deadline - Date.now()))))
   }
   return { status: 'failed' as const, error: 'media polling timed out' }
 }
@@ -95,15 +99,15 @@ async function resolveImageUrl(result: Awaited<ReturnType<typeof generateImage>>
   return completed.imageUrl
 }
 
-async function resolveVideoUrl(result: Awaited<ReturnType<typeof generateVideo>>, userId: string) {
+async function resolveVideo(result: Awaited<ReturnType<typeof generateVideo>>, userId: string) {
   if (!result.success) throw new Error(result.error || 'video submission failed')
-  if (result.videoUrl) return result.videoUrl
+  if (result.videoUrl) return { url: result.videoUrl, body: undefined }
   if (!result.externalId) throw new Error('video submission missing result URL and externalId')
   const completed = await pollMedia(result.externalId, userId)
   if (completed.status !== 'completed' || !completed.videoUrl) {
     throw new Error(completed.error || 'video generation did not complete')
   }
-  return completed.videoUrl
+  return { url: completed.videoUrl, body: await completed.downloadVideo?.(async () => {}) }
 }
 
 async function runStep(
@@ -159,6 +163,7 @@ async function main() {
   const steps: Step[] = []
   let firstImageUrl = ''
   let firstVideoUrl = ''
+  let firstVideoBody: Buffer | undefined
 
   for (const model of routedModels.filter((item) => item.type === 'llm')) {
     const result = await runStep('llm', model.businessModel, model.runtimeModel, async () => {
@@ -216,9 +221,10 @@ async function main() {
           watermark: false,
         },
       )
-      const videoUrl = await resolveVideoUrl(submitted, user.id)
-      await assertDownloadable(videoUrl, 'video')
-      return videoUrl
+      const video = await resolveVideo(submitted, user.id)
+      if (!video.body) await assertDownloadable(video.url, 'video')
+      if (!firstVideoUrl) firstVideoBody = video.body
+      return video.url
     })
     steps.push(result.step)
     if (!firstVideoUrl && result.output) firstVideoUrl = result.output
@@ -234,9 +240,12 @@ async function main() {
       async () => {
         if (!firstVideoUrl) throw new Error('no production video output available')
         const ark = await getProviderConfig(user.id, 'ark')
-        const response = await fetch(firstVideoUrl, { signal: AbortSignal.timeout(120_000) })
-        if (!response.ok) throw new Error(`video download HTTP ${response.status}`)
-        const body = Buffer.from(await response.arrayBuffer())
+        let body = firstVideoBody
+        if (!body) {
+          const response = await fetch(firstVideoUrl, { signal: AbortSignal.timeout(120_000) })
+          if (!response.ok) throw new Error(`video download HTTP ${response.status}`)
+          body = Buffer.from(await response.arrayBuffer())
+        }
         if (body.length === 0) throw new Error('video body is empty')
         const understood = await understandVideoWithArk({
           apiKey: ark.apiKey,
