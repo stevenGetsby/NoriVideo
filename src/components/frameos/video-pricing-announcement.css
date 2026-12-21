@@ -13,10 +13,7 @@
 }
 
 .vpa-card {
-  --vpa-bg:
-    radial-gradient(ellipse 58% 92% at 90% 10%, rgba(16, 185, 129, 0.11), transparent 62%),
-    radial-gradient(ellipse 64% 88% at 12% 8%, rgba(234, 179, 8, 0.14), transparent 64%),
-    linear-gradient(135deg, rgba(25, 21, 15, 0.96) 0%, rgba(15, 17, 22, 0.98) 58%, rgba(14, 22, 19, 0.96) 100%);
+  --vpa-bg: rgba(18, 17, 15, 0.98);
   --vpa-border: rgba(234, 179, 8, 0.35);
   --vpa-shadow: 0 12px 32px -20px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(253, 224, 71, 0.1);
   --vpa-dialog-shadow: 0 28px 80px -16px rgba(0, 0, 0, 0.86), 0 0 0 1px rgba(234, 179, 8, 0.16), inset 0 1px 0 rgba(253, 224, 71, 0.14);
@@ -85,10 +82,7 @@
 }
 
 html[data-nori-theme="light"] .vpa-card:not(.nori-force-dark) {
-  --vpa-bg:
-    radial-gradient(ellipse 60% 90% at 90% 10%, rgba(16, 185, 129, 0.09), transparent 62%),
-    radial-gradient(ellipse 64% 88% at 12% 8%, rgba(245, 158, 11, 0.14), transparent 64%),
-    linear-gradient(135deg, #fffdf6 0%, #fef8e7 56%, #f6fbf8 100%);
+  --vpa-bg: #fffdf6;
   --vpa-border: rgba(217, 119, 6, 0.34);
   --vpa-shadow: 0 2px 6px rgba(120, 53, 15, 0.05), 0 12px 28px -18px rgba(146, 64, 14, 0.18);
   --vpa-dialog-shadow: 0 24px 64px -16px rgba(120, 53, 15, 0.24), 0 0 0 1px rgba(217, 119, 6, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.85);

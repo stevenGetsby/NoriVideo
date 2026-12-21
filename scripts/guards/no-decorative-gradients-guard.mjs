@@ -67,6 +67,71 @@ const functionalLinePatterns = [
     pattern: /conic-gradient\(/,
     reason: '用量圆环为数据可视化',
   },
+  {
+    file: 'src/components/admin/admin-console.css',
+    pattern: /var\(--adm-surface-2\) 25%, var\(--adm-surface-3\) 50%/,
+    reason: '骨架屏加载微光为功能状态',
+  },
+  {
+    file: 'src/components/batch-workflow/batch-workflow.css',
+    pattern: /rgb\(8 9 14 \/ 0\.82\)|rgba\(0, 0, 0, 0\.82\)|rgba\(0, 0, 0, 0\.86\)|rgba\(6, 7, 12, 0\.86\)/,
+    reason: '媒体卡片底部遮罩，保证文字可读',
+  },
+  {
+    file: 'src/features/canvas/canvas-workspace.css',
+    pattern: /var\(--workspace-grid-dot\) 1px, transparent 1px/,
+    reason: '空画布点阵背景',
+  },
+  {
+    file: 'src/features/canvas/canvas.css',
+    pattern: /--nori-duration-progress/,
+    reason: '时长滑杆已填充区间表示实际进度',
+  },
+  {
+    file: 'src/features/canvas/canvas.css',
+    pattern: /canvas-editor-resize-corner::before/,
+    reason: '缩放角标斜线为可拖拽手柄',
+  },
+  {
+    file: 'src/features/interactive/interactive.css',
+    pattern: /--cover-x1|--cover-x2|linear-gradient\(rgb\(var\(--nori-ink\)|mask-image: linear-gradient\(125deg/,
+    reason: '影游生成封面与封面网格/渐隐为作品内容图形',
+  },
+  {
+    file: 'src/lib/auth/slider-captcha.ts',
+    pattern: /<linearGradient id="bgGrad"/,
+    reason: '滑块验证码背景（防机器识别）',
+  },
+  {
+    file: 'src/styles/frameos-replica.css',
+    pattern: /\.work-cover-art|\.work-cover-scene-visual/,
+    reason: '作品封面生成图形为内容，不是 UI 装饰',
+  },
+  {
+    file: 'src/styles/operations.css',
+    pattern: /radial-gradient\(circle, #649afa 2px/,
+    reason: '加载指示点阵（lm-dots）',
+  },
+  {
+    file: 'src/components/frameos/works/project-stacks.css',
+    pattern: /linear-gradient\(26deg, var\(--a\)|linear-gradient\(transparent, #051321e6\)/,
+    reason: '叠放封面色块与底部文字遮罩',
+  },
+  {
+    file: 'src/styles/studio-gallery.css',
+    pattern: /var\(--workspace-grid-dot\) 0\.85px|radial-gradient\(circle, #(?:383c43|393634|d6d9dd) 1px/,
+    reason: '画廊点阵背景与占位封面点阵',
+  },
+  {
+    file: 'src/styles/studio-surfaces.css',
+    pattern: /linear-gradient\(0deg, #08131fe0/,
+    reason: '登录页主视觉照片底部遮罩（文字可读性）',
+  },
+  {
+    file: 'src/styles/studio.css',
+    pattern: /--studio-dots|#171514 24%|#101a2a 23%/,
+    reason: '工作区点阵背景与继续创作卡片文字遮罩',
+  },
 ]
 
 export function inspectDecorativeGradients() {

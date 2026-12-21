@@ -301,7 +301,7 @@ export function PartnerCodesTab({
     <div className="space-y-6">
       {/* Default unified share code hero card */}
       {primaryCode ? (
-        <section className="rounded-[16px] border border-indigo-400/25 bg-[linear-gradient(135deg,rgba(99,102,241,0.12),rgba(18,22,34,0.95))] p-5">
+        <section className="rounded-[16px] border border-indigo-400/25 bg-indigo-500/10 p-5">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1.5">
               <div className="flex items-center gap-2">

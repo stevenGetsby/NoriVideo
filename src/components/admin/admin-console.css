@@ -16,11 +16,7 @@
   --adm-radius-lg: 16px;
   --adm-radius-md: 12px;
   --adm-radius-sm: 9px;
-  background-image:
-    radial-gradient(920px 360px at 14% -8%, color-mix(in srgb, var(--fos-primary) 12%, transparent), transparent 68%),
-    radial-gradient(760px 320px at 88% -6%, color-mix(in srgb, var(--fos-hue-video) 10%, transparent), transparent 64%),
-    var(--fos-grain),
-    var(--fos-ambient);
+  background-image: var(--fos-grain), var(--fos-ambient);
   background-color: var(--fos-bg-1);
 }
 
@@ -228,9 +224,7 @@
   margin-bottom: 18px;
   border-radius: var(--adm-radius-lg);
   border-color: color-mix(in srgb, var(--fos-primary) 18%, var(--adm-border));
-  background:
-    radial-gradient(520px 180px at 0% 0%, color-mix(in srgb, var(--fos-primary) 10%, transparent), transparent 68%),
-    var(--adm-surface-1);
+  background: var(--adm-surface-1);
   box-shadow: var(--adm-card-shadow);
 }
 
@@ -255,9 +249,7 @@
 .nori-admin .nori-admin-metric {
   border-radius: 13px;
   border-color: color-mix(in srgb, var(--hue, var(--fos-primary)) 20%, var(--adm-hairline));
-  background:
-    linear-gradient(155deg, color-mix(in srgb, var(--hue, var(--fos-primary)) 8%, transparent) 0%, transparent 65%),
-    var(--adm-surface-1);
+  background: var(--adm-surface-1);
   box-shadow: var(--adm-card-shadow);
   transition: border-color 0.2s ease, transform 0.2s ease;
 }
@@ -811,16 +803,12 @@
 
 .nori-admin-view-card.is-customer {
   border-color: color-mix(in srgb, var(--fos-success) 26%, var(--adm-hairline));
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--fos-success) 9%, transparent) 0%, transparent 70%),
-    var(--adm-surface-2);
+  background: var(--adm-surface-2);
 }
 
 .nori-admin-view-card.is-internal {
   border-color: color-mix(in srgb, var(--fos-hue-video) 28%, var(--adm-hairline));
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--fos-hue-video) 10%, transparent) 0%, transparent 70%),
-    var(--adm-surface-2);
+  background: var(--adm-surface-2);
 }
 
 .nori-admin-view-icon {

@@ -7440,12 +7440,7 @@ html[data-nori-theme="light"] .wf-asset-frame:not(:has(img)) .wf-asset-status.is
 .wf-asset-overlay {
   justify-content: flex-end;
   padding: 8px;
-  background: linear-gradient(
-    to top,
-    rgb(8 9 14 / 0.82) 0%,
-    rgb(8 9 14 / 0.24) 46%,
-    rgb(8 9 14 / 0.05) 100%
-  );
+  background: linear-gradient(to top, rgb(8 9 14 / 0.82) 0%, rgb(8 9 14 / 0.24) 46%, rgb(8 9 14 / 0.05) 100%);
   transition: opacity var(--wf-fast);
 }
 
@@ -11907,7 +11902,7 @@ html[data-nori-theme="light"] .wf-ctrl-chip.is-admin-tune { --wf-chip-accent: #b
   gap: 16px;
   padding: 18px 22px 14px;
   border-bottom: 1px solid var(--fos-border-soft);
-  background: linear-gradient(90deg, color-mix(in srgb, var(--fos-primary) 10%, transparent) 0%, color-mix(in srgb, var(--fos-primary) 3%, transparent) 45%, transparent 100%);
+  background: color-mix(in srgb, var(--fos-primary) 4%, transparent);
   flex-shrink: 0;
 }
 
@@ -11997,7 +11992,7 @@ html[data-nori-theme="light"] .wf-ctrl-chip.is-admin-tune { --wf-chip-accent: #b
   width: 3px;
   height: 15px;
   border-radius: 999px;
-  background: linear-gradient(180deg, var(--fos-primary), var(--fos-primary-hover));
+  background: var(--fos-primary);
 }
 
 .wf-style-section-count {
@@ -12769,12 +12764,7 @@ html[data-nori-theme="light"] .fos-viewport-theme .create-project-overlay.cpd-ov
   max-height: min(88dvh, 800px);
   border-radius: 18px;
   border: 1px solid color-mix(in srgb, var(--fos-border-strong) 82%, var(--fos-primary) 18%);
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--fos-primary) 5%, var(--fos-bg-2)) 0%,
-    var(--fos-bg-2) 104px,
-    var(--fos-bg-2) 100%
-  );
+  background: var(--fos-bg-2);
   box-shadow: 0 32px 96px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   color: var(--fos-text-1);
 }

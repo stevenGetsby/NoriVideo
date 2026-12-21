@@ -215,8 +215,7 @@ export function PersonalAccessGateModal() {
       aria-labelledby="personal-access-gate-title"
       data-testid="personal-access-gate-modal"
       style={{
-        background:
-          'radial-gradient(760px circle at 24% 16%, rgba(226, 189, 115, 0.14), transparent 58%), radial-gradient(620px circle at 82% 84%, rgba(124, 108, 246, 0.10), transparent 55%), rgba(5, 6, 10, 0.86)',
+        background: 'rgba(5, 6, 10, 0.86)',
         backdropFilter: 'blur(20px)',
         WebkitBackdropFilter: 'blur(20px)',
       }}
@@ -225,8 +224,7 @@ export function PersonalAccessGateModal() {
       <div
         className="relative w-full max-w-[920px] rounded-[24px] p-[1px]"
         style={{
-          background:
-            'linear-gradient(140deg, rgba(243, 217, 160, 0.52) 0%, rgba(255, 255, 255, 0.12) 40%, rgba(212, 175, 106, 0.28) 100%)',
+          background: 'rgba(243, 217, 160, 0.45)',
           boxShadow: '0 40px 120px rgba(0, 0, 0, 0.88), 0 0 60px rgba(218, 178, 102, 0.08)',
         }}
       >
@@ -236,15 +234,14 @@ export function PersonalAccessGateModal() {
             aria-hidden="true"
             className="pointer-events-none absolute inset-x-0 top-0 h-px"
             style={{
-              background:
-                'linear-gradient(90deg, transparent 5%, rgba(246, 224, 173, 0.72) 48%, transparent 95%)',
+              background: 'rgba(246, 224, 173, 0.5)',
             }}
           />
           {/* Subtle architectural ambient highlight */}
           <div
             aria-hidden="true"
             className="pointer-events-none absolute -left-24 -top-24 h-72 w-72 rounded-full opacity-35 blur-3xl"
-            style={{ background: 'radial-gradient(circle, rgba(229, 190, 116, 0.45), transparent 70%)' }}
+            style={{ background: 'rgba(229, 190, 116, 0.2)' }}
           />
 
           <div className="relative grid grid-cols-1 md:grid-cols-12">
@@ -275,7 +272,7 @@ export function PersonalAccessGateModal() {
                 {/* Display Headline */}
                 <h1
                   id="personal-access-gate-title"
-                  className="mt-6 bg-gradient-to-b from-white via-[#faf3e3] to-[#d9c396] bg-clip-text text-[26px] font-semibold leading-[1.22] tracking-[-0.02em] text-transparent sm:text-[30px]"
+                  className="mt-6 text-[#f3e2bd] text-[26px] font-semibold leading-[1.22] tracking-[-0.02em] sm:text-[30px]"
                 >
                   解锁电影级 AI 视频创作工作台
                 </h1>
@@ -322,13 +319,12 @@ export function PersonalAccessGateModal() {
             </div>
 
             {/* Right Pass + Invite Unlock Panel */}
-            <div className="flex flex-col justify-between bg-gradient-to-b from-[#121119] via-[#0e0e14] to-[#0a0b10] p-6 sm:p-8 md:col-span-5">
+            <div className="flex flex-col justify-between bg-[#0e0e14] p-6 sm:p-8 md:col-span-5">
               {/* ¥980 Luxury Pass Card */}
               <div
                 className="relative overflow-hidden rounded-2xl border border-[#e8c98a]/28 p-5"
                 style={{
-                  background:
-                    'linear-gradient(155deg, rgba(35, 29, 22, 0.92) 0%, rgba(18, 17, 25, 0.96) 52%, rgba(14, 15, 22, 0.98) 100%)',
+                  background: 'rgba(24, 21, 20, 0.96)',
                   boxShadow: 'inset 0 1px 0 rgba(248, 225, 173, 0.22)',
                 }}
               >
@@ -340,7 +336,7 @@ export function PersonalAccessGateModal() {
                 <div className="mt-4 flex items-baseline gap-1.5">
                   <span className="text-[20px] font-medium text-[#e6c687]">¥</span>
                   <span
-                    className="bg-gradient-to-b from-[#fff8e6] via-[#f1d598] to-[#c99b49] bg-clip-text text-[46px] font-semibold leading-none tracking-[-0.03em] text-transparent tabular-nums"
+                    className="text-[#f1d598] text-[46px] font-semibold leading-none tracking-[-0.03em] tabular-nums"
                     data-testid="access-gate-price-980"
                   >980</span>
                   <span className="ml-1 text-[12px] text-white/55">/ 永久准入资格</span>
@@ -354,7 +350,7 @@ export function PersonalAccessGateModal() {
                   data-testid="access-gate-pay-980-btn"
                   className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-[14px] font-semibold text-[#171106] transition-all hover:brightness-105 active:scale-[0.99]"
                   style={{
-                    background: 'linear-gradient(135deg, #f6e2b3 0%, #e1ba6f 52%, #c99944 100%)',
+                    background: '#e1ba6f',
                     boxShadow: '0 10px 28px rgba(212, 175, 106, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.45)',
                   }}
                 >
@@ -377,11 +373,11 @@ export function PersonalAccessGateModal() {
 
               {/* Hairline Divider */}
               <div className="my-5 flex items-center gap-3">
-                <div className="h-px flex-1 bg-gradient-to-r from-transparent to-white/12" />
+                <div className="h-px flex-1 bg-white/12" />
                 <span className="text-[11px] font-medium tracking-[0.14em] text-white/45">
                   {isTrialExpired ? '试用权限已到期' : '或输入邀请码免费解锁'}
                 </span>
-                <div className="h-px flex-1 bg-gradient-to-l from-transparent to-white/12" />
+                <div className="h-px flex-1 bg-white/12" />
               </div>
 
               {/* Expired Trial Notice or Invite Code Activation Form */}

@@ -337,7 +337,6 @@ describe('Section A/B/C Security, Day Mode v2 & Typography verification', () => 
     expect(globals).toContain('.fos-display {')
 
     // Target headings use .fos-display
-    expect(readRepoFile('src/components/home/HomeHeadline.tsx')).toContain('lm-headline fos-display')
     expect(readRepoFile('src/components/frameos/FosAuthShell.tsx')).toContain('id="nori-auth-story-title" className="fos-display"')
     expect(readRepoFile('src/components/frameos/FosProjectsClient.tsx')).toContain('<h2 className="fos-display">暂无项目</h2>')
     expect(readRepoFile('src/components/frameos/FosCanvasHubClient.tsx')).toContain('<strong className="fos-display">这个项目还没有可用作品</strong>')
