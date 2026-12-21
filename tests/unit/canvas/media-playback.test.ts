@@ -85,4 +85,42 @@ describe('media playback handoff between the card and the enlarged preview', () 
     expect(card.currentTime).toBe(3)
     detach()
   })
+
+  it('hands off and syncs playback between direct and same-origin proxy variants of the same media', () => {
+    const directPublic = '/m/m_same_video'
+    const proxyPublic = '/m/m_same_video?proxy=1'
+    const card = fakeVideo({ time: 18.5, paused: false, readyState: 3 })
+    const preview = fakeVideo({ time: 0, paused: true, readyState: 2 })
+    const detachCard = attachMediaPlayer(directPublic, card)
+    const detachPreview = attachMediaPlayer(proxyPublic, preview)
+    try {
+      const start = handOffMediaPlayback(proxyPublic, preview)
+      expect(card.paused).toBe(true)
+      expect(start).toEqual({ time: 18.5, playing: true })
+
+      rememberPlayback(proxyPublic, 31.2, false)
+      expect(recallPlayback(directPublic)).toEqual({ time: 31.2, playing: false })
+      syncMediaPlayers(proxyPublic, { keep: preview, resume: true })
+      expect(card.currentTime).toBe(31.2)
+      expect(card.playCalls).toBe(1)
+
+      const other = fakeVideo({ time: 4, paused: false })
+      const detachOther = attachMediaPlayer('/m/m_other_video', other)
+      try {
+        pauseOtherMedia(proxyPublic)
+        expect(card.paused).toBe(false)
+        expect(other.paused).toBe(true)
+      } finally {
+        detachOther()
+      }
+    } finally {
+      detachCard()
+      detachPreview()
+    }
+
+    const directSign = '/api/storage/sign?key=video%2Fclip.mp4&playback=1'
+    const proxySign = '/api/storage/sign?key=video%2Fclip.mp4&playback=1&proxy=1'
+    rememberPlayback(directSign, 9.5, true)
+    expect(recallPlayback(proxySign)).toEqual({ time: 9.5, playing: true })
+  })
 })

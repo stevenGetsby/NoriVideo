@@ -14,6 +14,7 @@ const INSET = 12
 const HOVER_CARD_WIDTH = 216
 const SNAP_PX = 8
 const DRAG_THRESHOLD_PX = 3
+const MAX_WAVEFORM_BYTES = 50 * 1024 * 1024
 
 type ZoomAnchor = { time: number; offset: number }
 
@@ -41,7 +42,7 @@ function nearestThumb(keys: number[], thumbs: Record<number, string>, frame: num
 }
 
 export function VideoPreviewTimeline({
-  src, title, duration, fps, currentTime, playing, aspect, zoom, keyframes, selectedKeyframeId, readOnly, snapping, hoverPreview, muted, sampler,
+  src, title, duration, fps, currentTime, playing, aspect, zoom, keyframes, selectedKeyframeId, readOnly, snapping, hoverPreview, muted, sampler, videoReady = true,
   onViewportWidth, onZoom, onSeek, onSelectKeyframe, onMoveKeyframe, onToggleMute,
 }: {
   src: string
@@ -59,6 +60,7 @@ export function VideoPreviewTimeline({
   hoverPreview: boolean
   muted: boolean
   sampler: VideoFrameSampler | null
+  videoReady?: boolean
   onViewportWidth: (width: number) => void
   onZoom: (zoom: number) => void
   onSeek: (seconds: number) => void
@@ -146,6 +148,10 @@ export function VideoPreviewTimeline({
   }, [aspect, filmUnavailable, fps, sampler, tileWidth, visibleTiles])
 
   useEffect(() => {
+    setWaveform([])
+    setWaveformState('loading')
+    if (!videoReady) return
+    const controller = new AbortController()
     let cancelled = false
     let closed = false
     let context: AudioContext | undefined
@@ -154,15 +160,19 @@ export function VideoPreviewTimeline({
       closed = true
       await context?.close().catch(() => {})
     }
-    setWaveform([])
-    setWaveformState('loading')
-    fetch(src)
+    fetch(src, { signal: controller.signal })
       .then((response) => {
         if (!response.ok) throw Error('audio unavailable')
+        const contentLength = Number(response.headers.get('content-length') || '0')
+        if (Number.isFinite(contentLength) && contentLength > MAX_WAVEFORM_BYTES) {
+          void response.body?.cancel().catch(() => {})
+          throw Error('video too large for waveform')
+        }
         return response.arrayBuffer()
       })
       .then((buffer) => {
         if (cancelled) throw Error('cancelled')
+        if (buffer.byteLength > MAX_WAVEFORM_BYTES) throw Error('video too large for waveform')
         const Context = window.AudioContext || (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
         if (!Context) throw Error('audio unavailable')
         context = new Context()
@@ -180,8 +190,14 @@ export function VideoPreviewTimeline({
         setWaveformState('ready')
       })
       .catch(() => { if (!cancelled) setWaveformState('empty') })
-    return () => { cancelled = true; void close() }
-  }, [src])
+    return () => {
+      cancelled = true
+      controller.abort()
+      void close()
+    }
+  }, [src, videoReady])
+
+  useEffect(() => () => cancelAnimationFrame(scrollFrameRef.current), [])
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current

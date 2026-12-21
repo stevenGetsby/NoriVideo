@@ -1,8 +1,11 @@
+import { normalizePlaybackKey } from './media-playback'
 import { snapPreviewFps } from './video-preview-timeline'
 
 const CONTAINERS = new Set(['moov', 'trak', 'mdia', 'minf', 'stbl'])
 const HEAD_BYTES = 256 * 1024
 const MAX_MOOV_BYTES = 16 * 1024 * 1024
+const MAX_FPS_CACHE_ENTRIES = 128
+const fpsCache = new Map<string, number | null>()
 
 type Box = { type: string; start: number; header: number; size: number }
 
@@ -116,8 +119,12 @@ type FrameCallbackVideo = HTMLVideoElement & {
 }
 
 /** Plays a muted hidden copy briefly and reads presentation timestamps; for containers other than MP4. */
-function measurePlaybackFps(src: string, timeoutMs: number) {
+function measurePlaybackFps(src: string, timeoutMs: number, signal: AbortSignal) {
   return new Promise<number | null>((resolve) => {
+    if (signal.aborted) {
+      resolve(null)
+      return
+    }
     const video = document.createElement('video') as FrameCallbackVideo
     if (typeof video.requestVideoFrameCallback !== 'function') {
       resolve(null)
@@ -129,14 +136,20 @@ function measurePlaybackFps(src: string, timeoutMs: number) {
       if (finished) return
       finished = true
       clearTimeout(timer)
+      signal.removeEventListener('abort', finish)
       video.pause()
       video.removeAttribute('src')
       video.load()
       video.remove()
+      if (signal.aborted) {
+        resolve(null)
+        return
+      }
       const sorted = [...new Set(times)].sort((a, b) => a - b)
       resolve(snapPreviewFps(sorted.slice(1).map((time, index) => time - sorted[index])))
     }
     const timer = setTimeout(finish, timeoutMs)
+    signal.addEventListener('abort', finish, { once: true })
     const onFrame = (_now: number, metadata: { mediaTime: number }) => {
       times.push(metadata.mediaTime)
       if (times.length >= 16) finish()
@@ -157,7 +170,17 @@ function measurePlaybackFps(src: string, timeoutMs: number) {
 }
 
 export async function detectVideoFps(src: string, signal: AbortSignal, timeoutMs = 2600) {
+  const key = normalizePlaybackKey(src)
+  if (key && fpsCache.has(key)) return fpsCache.get(key) ?? null
   const fromContainer = await readMp4FrameRate(src, signal).catch(() => null)
-  if (fromContainer || signal.aborted) return fromContainer
-  return measurePlaybackFps(src, timeoutMs)
+  if (signal.aborted) return null
+  const detected = fromContainer ?? await measurePlaybackFps(src, timeoutMs, signal)
+  if (!signal.aborted && key && detected !== null) {
+    fpsCache.set(key, detected)
+    if (fpsCache.size > MAX_FPS_CACHE_ENTRIES) {
+      const oldest = fpsCache.keys().next().value
+      if (oldest !== undefined) fpsCache.delete(oldest)
+    }
+  }
+  return detected
 }

@@ -75,6 +75,7 @@ export function VideoPreviewWorkspace({ src, poster, title, readOnly, fpsHint, k
   const [savedIds, setSavedIds] = useState<Set<string>>(() => new Set())
   const [keyThumbs, setKeyThumbs] = useState<Record<number, string>>({})
   const [sampler, setSampler] = useState<VideoFrameSampler | null>(null)
+  const [videoReady, setVideoReady] = useState(false)
   const persisted = useMemo(() => normalizePreviewKeyframes(storedKeyframes), [storedKeyframes])
   const [keyframes, setKeyframes] = useState(persisted)
   const keyframesRef = useRef(keyframes)
@@ -104,19 +105,27 @@ export function VideoPreviewWorkspace({ src, poster, title, readOnly, fpsHint, k
   }, [onKeyframesChange, readOnly])
 
   useEffect(() => {
-    const instance = new VideoFrameSampler(src)
-    setSampler(instance)
+    setVideoReady(Boolean(videoRef.current && videoRef.current.readyState >= 2))
     requestedThumbsRef.current.clear()
     setKeyThumbs({})
-    return () => { instance.dispose(); setSampler(null) }
+    setDetectedFps(null)
   }, [src])
 
+  // Defer background thumbnail sampling and FPS probing until the main player
+  // has decoded its first frame, so they never starve initial playback.
   useEffect(() => {
+    if (!videoReady) return
+    const instance = new VideoFrameSampler(src)
+    setSampler(instance)
+    return () => { instance.dispose(); setSampler(null) }
+  }, [src, videoReady])
+
+  useEffect(() => {
+    if (!videoReady) return
     const controller = new AbortController()
-    setDetectedFps(null)
     void detectVideoFps(src, controller.signal).then((value) => { if (!controller.signal.aborted && value) setDetectedFps(value) })
     return () => controller.abort()
-  }, [src])
+  }, [src, videoReady])
 
   useEffect(() => () => {
     if (!detectionRef.current) return
@@ -410,6 +419,8 @@ export function VideoPreviewWorkspace({ src, poster, title, readOnly, fpsHint, k
             video.playbackRate = rate
           }}
           onDurationChange={(event) => setDuration(event.currentTarget.duration)}
+          onLoadedData={() => setVideoReady(true)}
+          onCanPlay={() => setVideoReady(true)}
           onPlay={(event) => { setPlaying(true); rememberPlayback(src, event.currentTarget.currentTime, true) }}
           onPause={(event) => { setPlaying(false); rememberPlayback(src, event.currentTarget.currentTime, false) }}
           onEnded={() => setPlaying(false)}
@@ -537,6 +548,7 @@ export function VideoPreviewWorkspace({ src, poster, title, readOnly, fpsHint, k
         hoverPreview={hoverPreview}
         muted={muted}
         sampler={sampler}
+        videoReady={videoReady}
         onViewportWidth={setTimelineWidth}
         onZoom={setZoom}
         onSeek={(time) => { videoRef.current?.pause(); seek(previewSeekTime(time, fps)) }}

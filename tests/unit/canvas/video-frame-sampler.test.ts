@@ -53,7 +53,9 @@ describe('video frame sampler', () => {
 
   it('clamps seeks inside the media and rejects queued work on dispose', async () => {
     const { video, sampler } = setup()
+    expect(video.preload).toBe('metadata')
     await sampler.run(42, () => null)
+    expect(video.preload).toBe('auto')
     expect(video.seeks[0]).toBeCloseTo(9.999)
     const pending = sampler.run(3, () => null)
     const queued = sampler.run(4, () => null)
@@ -61,5 +63,39 @@ describe('video frame sampler', () => {
     await expect(queued).rejects.toBeInstanceOf(SampleCancelledError)
     await expect(pending).rejects.toBeInstanceOf(Error)
     await expect(sampler.run(1, () => null)).rejects.toBeInstanceOf(SampleCancelledError)
+  })
+
+  it('rejects an active seek immediately on video error or dispose without waiting for timeout', async () => {
+    class SlowVideo extends EventTarget {
+      muted = false
+      playsInline = false
+      preload = ''
+      readyState = 4
+      duration = 10
+      seeking = false
+      currentTime = 0
+      set src(_value: string) {
+        queueMicrotask(() => this.dispatchEvent(new Event('loadeddata')))
+      }
+      removeAttribute() {}
+      load() {}
+    }
+
+    const videoA = new SlowVideo()
+    const samplerA = new VideoFrameSampler('blob:a', () => videoA as unknown as HTMLVideoElement, () => ({}) as HTMLCanvasElement)
+    const errPromise = samplerA.run(5, () => 'ok')
+    await Promise.resolve()
+    await Promise.resolve()
+    videoA.dispatchEvent(new Event('error'))
+    await expect(errPromise).rejects.toThrow('视频定位失败')
+    samplerA.dispose()
+
+    const videoB = new SlowVideo()
+    const samplerB = new VideoFrameSampler('blob:b', () => videoB as unknown as HTMLVideoElement, () => ({}) as HTMLCanvasElement)
+    const disposePromise = samplerB.run(5, () => 'ok')
+    await Promise.resolve()
+    await Promise.resolve()
+    samplerB.dispose()
+    await expect(disposePromise).rejects.toBeInstanceOf(SampleCancelledError)
   })
 })

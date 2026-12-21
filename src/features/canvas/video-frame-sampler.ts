@@ -35,6 +35,8 @@ export class VideoFrameSampler {
   private queue: SampleJob<unknown>[] = []
   private busy = false
   private disposed = false
+  private cancelCurrentSeek: (() => void) | null = null
+  private rejectReady: ((error: Error) => void) | null = null
 
   constructor(src: string, createVideo: () => HTMLVideoElement = () => document.createElement('video'), createCanvas: () => HTMLCanvasElement = () => document.createElement('canvas')) {
     const video = createVideo()
@@ -42,11 +44,19 @@ export class VideoFrameSampler {
     this.canvas = createCanvas()
     video.muted = true
     video.playsInline = true
-    video.preload = 'auto'
+    video.preload = 'metadata'
     this.ready = new Promise<void>((resolve, reject) => {
-      const loaded = () => resolve()
+      this.rejectReady = reject
+      const loaded = () => {
+        this.rejectReady = null
+        resolve()
+      }
+      const failed = () => {
+        this.rejectReady = null
+        reject(new Error('视频无法读取'))
+      }
       video.addEventListener('loadeddata', loaded, { once: true })
-      video.addEventListener('error', () => reject(new Error('视频无法读取')), { once: true })
+      video.addEventListener('error', failed, { once: true })
     })
     this.ready.catch(() => {})
     video.src = src
@@ -54,6 +64,7 @@ export class VideoFrameSampler {
 
   run<T>(time: number, run: (video: HTMLVideoElement) => T | Promise<T>, options: { priority?: number; tag?: string; latestOnly?: boolean } = {}) {
     if (this.disposed) return Promise.reject<T>(new SampleCancelledError())
+    if (this.video.preload === 'metadata') this.video.preload = 'auto'
     if (options.latestOnly && options.tag) this.cancel(options.tag)
     return new Promise<T>((resolve, reject) => {
       const job = { time, priority: options.priority ?? 0, tag: options.tag, run, resolve, reject } as SampleJob<unknown>
@@ -86,6 +97,10 @@ export class VideoFrameSampler {
 
   dispose() {
     this.disposed = true
+    this.rejectReady?.(new SampleCancelledError())
+    this.rejectReady = null
+    this.cancelCurrentSeek?.()
+    this.cancelCurrentSeek = null
     for (const job of this.queue) job.reject(new SampleCancelledError())
     this.queue = []
     this.video.removeAttribute('src')
@@ -117,9 +132,40 @@ export class VideoFrameSampler {
     const target = Math.max(0, Math.min(Number.isFinite(video.duration) ? Math.max(0, video.duration - 0.001) : time, time))
     if (Math.abs(video.currentTime - target) < 0.0005 && video.readyState >= 2 && !video.seeking) return Promise.resolve()
     return new Promise<void>((resolve, reject) => {
-      const done = () => { clearTimeout(timer); video.removeEventListener('seeked', done); resolve() }
-      const timer = setTimeout(() => { video.removeEventListener('seeked', done); reject(new Error('视频定位超时')) }, SEEK_TIMEOUT_MS)
+      let settled = false
+      const cleanup = () => {
+        clearTimeout(timer)
+        video.removeEventListener('seeked', done)
+        video.removeEventListener('error', failed)
+        if (this.cancelCurrentSeek === abort) this.cancelCurrentSeek = null
+      }
+      const done = () => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resolve()
+      }
+      const failed = () => {
+        if (settled) return
+        settled = true
+        cleanup()
+        reject(new Error('视频定位失败'))
+      }
+      const abort = () => {
+        if (settled) return
+        settled = true
+        cleanup()
+        reject(new SampleCancelledError())
+      }
+      const timer = setTimeout(() => {
+        if (settled) return
+        settled = true
+        cleanup()
+        reject(new Error('视频定位超时'))
+      }, SEEK_TIMEOUT_MS)
+      this.cancelCurrentSeek = abort
       video.addEventListener('seeked', done)
+      video.addEventListener('error', failed)
       video.currentTime = target
     })
   }

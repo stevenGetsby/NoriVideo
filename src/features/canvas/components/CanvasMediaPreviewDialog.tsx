@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Clapperboard, Maximize2, Minus, Music2, Plus, RotateCcw, RotateCw, X } from '@/components/ui/icons'
 import { MediaImage } from '@/components/media/MediaImage'
-import { toDisplayImageUrl, toPlayableVideoUrl } from '@/lib/media/image-url'
+import { toDisplayImageUrl, toPlayableVideoUrl, toVideoPosterUrl } from '@/lib/media/image-url'
 import type { CanvasFlowNode } from '../editor-types'
 import type { CanvasVideoKeyframe } from '../types'
 import { resolveVideoVersionPrompt } from '../video-prompt'
@@ -103,7 +103,7 @@ export function CanvasMediaPreviewDialog({ node, readOnly = false, onSetCover, o
         {url && type === 'image' ? <MediaImage className={fit ? 'is-fit' : ''} src={url} alt={node.data.title || ''} draggable={false} width={1920} height={1080} style={{ transform: `rotate(${rotation}deg) scale(${fit ? 1 : scale})` }} /> : null}
         {url && type === 'video' ? <VideoPreviewWorkspace
           src={url}
-          poster={toDisplayImageUrl(node.data.posterUrl || node.data.imageUrl || null) || undefined}
+          poster={toDisplayImageUrl(node.data.posterUrl || node.data.imageUrl || null) || toVideoPosterUrl(node.data.videoUrl || node.data.contentUrl || null, 960) || undefined}
           title={node.data.title || '视频'}
           readOnly={readOnly}
           fpsHint={generation?.parameters?.fps}

@@ -8,30 +8,52 @@ export type MediaPlayback = { time: number; playing: boolean }
 const positions = new Map<string, MediaPlayback>()
 const players = new Map<string, Set<HTMLMediaElement>>()
 
+/**
+ * Normalizes direct and same-origin proxy variants of the same media object
+ * (e.g. `/m/abc` and `/m/abc?proxy=1`) so card and enlarged preview share one
+ * handoff key and resume from the same position.
+ */
+export function normalizePlaybackKey(src: string): string {
+  if (!src) return ''
+  try {
+    const parsed = new URL(src, 'http://localhost')
+    if (!parsed.searchParams.has('proxy')) return src
+    parsed.searchParams.delete('proxy')
+    if (/^https?:\/\//i.test(src)) return parsed.toString()
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`
+  } catch {
+    return src
+  }
+}
+
 export function rememberPlayback(src: string, time: number, playing: boolean) {
-  if (!src) return
-  positions.set(src, { time: Number.isFinite(time) && time > 0 ? time : 0, playing })
+  const key = normalizePlaybackKey(src)
+  if (!key) return
+  positions.set(key, { time: Number.isFinite(time) && time > 0 ? time : 0, playing })
 }
 
 export function recallPlayback(src: string): MediaPlayback | undefined {
-  return src ? positions.get(src) : undefined
+  const key = normalizePlaybackKey(src)
+  return key ? positions.get(key) : undefined
 }
 
 export function attachMediaPlayer(src: string, media: HTMLMediaElement) {
-  if (!src) return () => {}
-  const group = players.get(src) ?? new Set<HTMLMediaElement>()
+  const key = normalizePlaybackKey(src)
+  if (!key) return () => {}
+  const group = players.get(key) ?? new Set<HTMLMediaElement>()
   group.add(media)
-  players.set(src, group)
+  players.set(key, group)
   return () => {
     group.delete(media)
-    if (!group.size) players.delete(src)
+    if (!group.size) players.delete(key)
   }
 }
 
 /** Pauses every mounted player of a different file so only one video plays at a time. */
 export function pauseOtherMedia(src?: string) {
+  const key = src ? normalizePlaybackKey(src) : ''
   for (const [otherSrc, group] of players) {
-    if (otherSrc === src) continue
+    if (otherSrc === key) continue
     for (const media of group) if (!media.paused) media.pause()
   }
 }
@@ -41,8 +63,9 @@ export function pauseOtherMedia(src?: string) {
  * enlarged preview can continue from there rather than from the poster frame.
  */
 export function handOffMediaPlayback(src: string, keep?: HTMLMediaElement): MediaPlayback | undefined {
-  let latest = recallPlayback(src)
-  for (const media of players.get(src) ?? []) {
+  const key = normalizePlaybackKey(src)
+  let latest = key ? positions.get(key) : undefined
+  for (const media of players.get(key) ?? []) {
     if (media === keep) continue
     if (media.readyState > 0) latest = { time: media.currentTime, playing: !media.paused && !media.ended }
     if (!media.paused) media.pause()
@@ -52,9 +75,10 @@ export function handOffMediaPlayback(src: string, keep?: HTMLMediaElement): Medi
 
 /** After the enlarged preview closes, the remaining card players jump back to where it stopped. */
 export function syncMediaPlayers(src: string, options: { keep?: HTMLMediaElement; resume?: boolean } = {}) {
-  const playback = recallPlayback(src)
+  const key = normalizePlaybackKey(src)
+  const playback = key ? positions.get(key) : undefined
   if (!playback || playback.time <= 0) return
-  for (const media of players.get(src) ?? []) {
+  for (const media of players.get(key) ?? []) {
     if (media === options.keep || media.readyState === 0) continue
     if (media.duration && playback.time >= media.duration - 0.05) continue
     media.currentTime = playback.time
