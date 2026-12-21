@@ -10,6 +10,7 @@ export interface FrameosMaterialItem {
   ownerName: string | null
   personalOwnerId?: string | null
   canEdit?: boolean
+  canTrash?: boolean
   personal?: boolean
   title: string | null
   type: MaterialType

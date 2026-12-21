@@ -96,13 +96,13 @@ export function FosMyLedgerClient() {
   return (
     <FosShell activeKey="computeLedger">
       <div className="fos-scroll">
-        <section className="mx-auto w-full max-w-[1180px] px-8 py-7" data-testid="my-ledger">
+        <section className="mx-auto w-full max-w-[1180px] px-3 py-5 sm:px-8 sm:py-7" data-testid="my-ledger">
           <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
             <div>
               <h1 className="text-[24px] font-bold text-white">我的算力</h1>
               <p className="mt-1 text-[12px] text-white/40">你在平台内的花费会自动记录；平台之外的花费请在这里补记。只有你和管理员能看到。</p>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex max-w-full flex-wrap items-center gap-3">
               <div className="fos-seg" role="group" aria-label="区间">
                 {(Object.keys(RANGE_LABELS) as RangeKey[]).map((item) => (
                   <button key={item} type="button" className={`fos-seg-opt${range === item ? ' active' : ''}`} aria-pressed={range === item} onClick={() => setRange(item)}>{RANGE_LABELS[item]}</button>

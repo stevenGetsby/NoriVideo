@@ -66,6 +66,7 @@ export interface BusinessModelDraft {
 export type AdminServicesSection = 'providers' | 'models' | 'customers' | 'usage' | 'all'
 
 export interface ModelViewUser {
+  identity?: string
   id: string
   name: string
   role: string
@@ -96,6 +97,7 @@ export interface ModelDraft {
 }
 
 export interface ServiceConfig {
+  moduleDefaults?: Record<string,string>
   sourceFile: string
   updatedAt: string | null
   providers: ProviderDraft[]
@@ -108,6 +110,7 @@ export interface ServiceConfig {
   modelEnabled?: Record<string, boolean>
   customerVisibleModels?: Record<string, boolean>
   internalModelViewUserIds?: string[]
+  internalModelTeamOwnerIds?: string[]
   customerModelOverrides?: Record<string, Record<string, boolean>>
   customerModelRoutingOverrides?: Record<string, Record<string, string>>
   agentModels?: Record<string, CanvasAgentModelSettings>

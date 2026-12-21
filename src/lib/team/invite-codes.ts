@@ -5,8 +5,10 @@ import bcrypt from 'bcryptjs'
 import { ApiError } from '@/lib/api-errors'
 import { effectiveAccountPermissions } from '@/lib/account/permissions'
 import { isValidDailyPointLimitInput, normalizeDailyPointLimit } from '@/lib/billing/daily-limit'
-import { DEFAULT_POINT_MODE, parsePointMode, type PointMode } from '@/lib/billing/point-mode'
+import { DEFAULT_POINT_MODE, parsePointMode } from '@/lib/billing/point-mode'
 import { prisma } from '@/lib/prisma'
+import { setControls } from '@/lib/account/member-controls'
+import { checkWork, invitePolicy, storedPolicy, logInvite, type InviteOptions } from './invite-policy'
 
 /**
  * Physically isolated Team Seat Invite Code domain (`T` + 7 Base32 chars).
@@ -60,7 +62,9 @@ export function formatTeamInviteCode(code: string): string {
   return `${normalized.slice(0, 1)}-${normalized.slice(1, 5)}-${normalized.slice(5)}`
 }
 
-export interface CreateTeamInviteCodeInput {
+export interface CreateTeamInviteCodeInput extends InviteOptions {
+  sharedConfirmed?: boolean
+  leaderConfirmed?: boolean
   workspaceOwnerId: string
   createdByUserId: string
   label?: string | null
@@ -105,14 +109,16 @@ export async function createTeamInviteCode(input: CreateTeamInviteCodeInput) {
   if (!Number.isSafeInteger(maxUses) || maxUses < 1 || maxUses > TEAM_BATCH_LIMIT) {
     throw new ApiError('INVALID_PARAMS', { message: `每个邀请码可用人数为 1–${TEAM_BATCH_LIMIT} 人。` })
   }
-  const expiresInDays = input.expiresInDays === null || input.expiresInDays === undefined
-    ? 7
-    : Math.max(1, Math.min(90, Math.floor(Number(input.expiresInDays) || 7)))
+  const expiresInDays = input.expiresInDays ?? 7
+  if (!Number.isInteger(expiresInDays) || expiresInDays < 1 || expiresInDays > 90) throw new ApiError('INVALID_PARAMS', { message: '邀请码有效期为 1–90 天。' })
   const expiresAt = new Date(Date.now() + expiresInDays * 86_400_000)
-
-  const parsedMode: PointMode = input.defaultPointMode
-    ? (parsePointMode(input.defaultPointMode) || DEFAULT_POINT_MODE)
-    : DEFAULT_POINT_MODE
+  const policy = invitePolicy(input)
+  const parsedMode = input.defaultPointMode ?? 'allocated'
+  if (!['allocated', 'unlimited'].includes(parsedMode) || (parsedMode === 'unlimited' && (input.sharedConfirmed !== true || policy.memberControls.viewer))) {
+    throw new ApiError('INVALID_PARAMS', { message: '请确认共享积分授权，只读成员不能使用共享积分。' })
+  }
+  if (policy.projectLeader && !input.leaderConfirmed) throw new ApiError('INVALID_PARAMS', { message: '请确认项目组长权限。' })
+  await checkWork(prisma, input.workspaceOwnerId, policy.workId)
 
   if (input.defaultDailyLimit !== undefined && !isValidDailyPointLimitInput(input.defaultDailyLimit)) {
     throw new ApiError('INVALID_PARAMS', { message: '默认每日上限格式无效。' })
@@ -133,20 +139,25 @@ export async function createTeamInviteCode(input: CreateTeamInviteCodeInput) {
     })
     if (existing) continue
 
-    const created = await prisma.teamInviteCode.create({
-      data: {
-        code,
-        workspaceOwnerId: input.workspaceOwnerId,
-        createdByUserId: input.createdByUserId,
-        role: 'writer',
-        roleLabel: label,
-        maxUses,
-        usedCount: 0,
-        expiresAt,
-        pointMode: parsedMode,
-        dailyPointLimit: defaultDailyLimit,
-        status: 'active',
-      },
+    const created = await prisma.$transaction(async tx => {
+      const item = await tx.teamInviteCode.create({
+        data: {
+          permissions: policy,
+          code,
+          workspaceOwnerId: input.workspaceOwnerId,
+          createdByUserId: input.createdByUserId,
+          role: 'writer',
+          roleLabel: label,
+          maxUses,
+          usedCount: 0,
+          expiresAt,
+          pointMode: parsedMode,
+          dailyPointLimit: policy.memberControls.viewer ? 0 : defaultDailyLimit,
+          status: 'active',
+        },
+      })
+      await logInvite(tx, input.createdByUserId, item.id, 'invite.create', { policy, pointMode: item.pointMode, dailyPointLimit: item.dailyPointLimit, maxUses, expiresAt: expiresAt.toISOString() })
+      return item
     })
     return {
       ...created,
@@ -159,8 +170,12 @@ export async function createTeamInviteCode(input: CreateTeamInviteCodeInput) {
   throw new ApiError('INTERNAL_ERROR', { message: '生成团队邀请码失败，请重试。' })
 }
 
-export async function listTeamInviteCodes(workspaceOwnerId: string) {
-  const [profile, activeSubCount, codes] = await Promise.all([
+export async function listTeamInviteCodes(workspaceOwnerId: string, query = new URLSearchParams()) {
+  const q = (query.get('q') || '').trim().slice(0, 64)
+  const page = Math.max(1, Math.min(100000, Math.floor(Number(query.get('page')) || 1)))
+  const state = query.get('state')
+  const now = new Date()
+  const [profile, activeSubCount, codes, works] = await Promise.all([
     prisma.workspaceTeamProfile.findUnique({
       where: { userId: workspaceOwnerId },
       select: { displayName: true, mode: true, seatLimit: true, teamSeatsFrozen: true },
@@ -173,10 +188,16 @@ export async function listTeamInviteCodes(workspaceOwnerId: string) {
       },
     }),
     prisma.teamInviteCode.findMany({
-      where: { workspaceOwnerId },
-      orderBy: [{ createdAt: 'desc' }],
-      take: 50,
+      where: { workspaceOwnerId,
+        ...(q ? { OR: [{ roleLabel: { contains: q } }, { code: { contains: q.replace(/[\s-]/g, '').toUpperCase() || q } }] } : {}),
+        ...(state === 'expired' ? { status: { in: ['active', 'paused'] }, expiresAt: { lte: now } }
+          : state === 'active' || state === 'paused' ? { status: state, AND: [{ OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }] }
+          : state === 'revoked' || state === 'exhausted' ? { status: state } : {}),
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: (page - 1) * 20, take: 21,
     }),
+    prisma.work.findMany({ where: { workspaceOwnerId, deletedAt: null }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
   ])
 
   const seatLimit = Math.max(1, Number(profile?.seatLimit ?? 1))
@@ -189,8 +210,9 @@ export async function listTeamInviteCodes(workspaceOwnerId: string) {
     usedSeats,
     remainingSeats,
     teamSeatsFrozen: Boolean(profile?.teamSeatsFrozen),
-    codes: codes.map((c) => ({
-      ...c,
+    works, hasMore: codes.length > 20,
+    codes: codes.slice(0, 20).map((c) => ({
+      ...c, policy: storedPolicy(c.permissions),
       label: c.roleLabel || '团队成员邀请码',
       defaultPointMode: c.pointMode,
       displayCode: formatTeamInviteCode(c.code),
@@ -199,18 +221,21 @@ export async function listTeamInviteCodes(workspaceOwnerId: string) {
   }
 }
 
-export async function revokeTeamInviteCode(workspaceOwnerId: string, inviteCodeId: string) {
-  const existing = await prisma.teamInviteCode.findFirst({
-    where: { id: inviteCodeId, workspaceOwnerId },
-  })
-  if (!existing) {
-    throw new ApiError('NOT_FOUND', { message: '团队邀请码不存在或无权操作。' })
-  }
-  return await prisma.teamInviteCode.update({
-    where: { id: existing.id },
-    data: { status: 'revoked' },
+export async function changeTeamInvite(workspaceOwnerId: string, id: string, action: 'pause' | 'resume' | 'revoke') {
+  return prisma.$transaction(async tx => {
+    const where = { id, workspaceOwnerId }
+    const item = await tx.teamInviteCode.findFirst({ where })
+    if (!item) throw new ApiError('NOT_FOUND', { message: '团队邀请码不存在或无权操作。' })
+    const status = action === 'resume' ? 'active' : action === 'pause' ? 'paused' : 'revoked'
+    if ((action === 'resume' ? item.status !== 'paused' : action === 'pause' ? item.status !== 'active' : !['paused','active'].includes(item.status))
+      || (action !== 'revoke' && item.expiresAt && item.expiresAt <= new Date())) throw new ApiError('CONFLICT', { message: '邀请码已过期或状态已改变，请刷新。' })
+    const updated = await tx.teamInviteCode.update({ where: { ...where, status: item.status }, data: { status } })
+    await logInvite(tx, workspaceOwnerId, id, `invite.${action}`, { status })
+    return updated
   })
 }
+
+export const revokeTeamInviteCode = (owner: string, id: string) => changeTeamInvite(owner, id, 'revoke')
 
 export async function previewTeamInviteCode(rawCode: string, now = new Date()) {
   const code = normalizeTeamInviteCode(rawCode)
@@ -269,8 +294,15 @@ export async function previewTeamInviteCode(rawCode: string, now = new Date()) {
     return { valid: false as const, code, reason: `该团队席位已满（上限 ${seatLimit} 人），请联系管理员扩容。` }
   }
 
+  const policy = storedPolicy(invite.permissions)
+  if (policy.workId && !await prisma.work.findFirst({ where: { id: policy.workId, workspaceOwnerId: invite.workspaceOwnerId, deletedAt: null }, select: { id: true } })) {
+    return { valid: false as const, code, reason: '指定项目不可用，请联系管理员重新生成邀请码。' }
+  }
   return {
     valid: true as const,
+    identity: policy.memberControls.viewer ? '只读成员' : policy.projectLeader ? '项目组长' : '创作成员',
+    memberDays: policy.memberDays,
+    dailyLimit: invite.dailyPointLimit,
     code: invite.code,
     displayCode: formatTeamInviteCode(invite.code),
     label: invite.roleLabel || '团队成员邀请码',
@@ -343,6 +375,7 @@ export async function acceptTeamInviteCode(input: AcceptTeamInviteCodeInput, now
         maxUses: number
         roleLabel: string | null
         pointMode: string | null
+        permissions?: unknown
         dailyPointLimit: number | null
       } | null = null
 
@@ -358,10 +391,11 @@ export async function acceptTeamInviteCode(input: AcceptTeamInviteCodeInput, now
           usedCount: number
           maxUses: number
           roleLabel: string | null
+          permissions: unknown
           pointMode: string | null
           dailyPointLimit: number | null
         }>>(Prisma.sql`
-          SELECT id, code, workspaceOwnerId, status, expiresAt, usedCount, maxUses, roleLabel, pointMode, dailyPointLimit
+          SELECT id, code, workspaceOwnerId, status, expiresAt, usedCount, maxUses, roleLabel, pointMode, dailyPointLimit, permissions
           FROM team_invite_codes
           WHERE code = ${code}
           FOR UPDATE
@@ -510,10 +544,19 @@ export async function acceptTeamInviteCode(input: AcceptTeamInviteCodeInput, now
 
       const billingOrigin = owner.billingOrigin === 'self_serve' ? 'self_serve' : 'b2b_managed'
       const pointMode = parsePointMode(invite.pointMode) || DEFAULT_POINT_MODE
-      const permissions = effectiveAccountPermissions('writer', undefined, {
-        accountLayer: 'team_member',
-        billingOrigin,
-      })
+      const policy = storedPolicy(invite.permissions)
+      if (policy.workId) {
+        const works = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+          SELECT id FROM works WHERE id = ${policy.workId} AND workspaceOwnerId = ${invite.workspaceOwnerId}
+          AND deletedAt IS NULL FOR UPDATE
+        `)
+        if (!works.length) throw new ApiError('CONFLICT', { message: '指定项目不可用，请联系管理员重新生成邀请码。' })
+      }
+      const expiresAt = policy.memberDays ? new Date(now.getTime() + policy.memberDays * 86400000) : null
+      const permissions = setControls(effectiveAccountPermissions('writer', undefined, {
+        accountLayer: 'team_member', billingOrigin,
+      }), policy.memberControls)
+      if (expiresAt) permissions.push(`memberUntil:${expiresAt.getTime()}`)
 
       const createdUser = await tx.user.create({
         data: {
@@ -526,6 +569,7 @@ export async function acceptTeamInviteCode(input: AcceptTeamInviteCodeInput, now
           status: 'active',
           passwordChangeRequired: false,
           permissions,
+          projectLeader: policy.projectLeader,
           workspaceOwnerId: invite.workspaceOwnerId,
           parentAccountId: invite.workspaceOwnerId,
           inviteCode: null,
@@ -552,6 +596,11 @@ export async function acceptTeamInviteCode(input: AcceptTeamInviteCodeInput, now
         },
       })
 
+      if (policy.workId) await tx.workMember.create({ data: { workId: policy.workId, userId: createdUser.id, role: 'member', canManage: false } })
+      await logInvite(tx, createdUser.id, invite.id, 'invite.join', {
+        identity: policy.memberControls.viewer ? '只读成员' : policy.projectLeader ? '项目组长' : '创作成员',
+        workId: policy.workId, expiresAt: expiresAt?.toISOString() ?? null,
+      })
       const nextUsedCount = invite.usedCount + 1
       await tx.teamInviteCode.update({
         where: { id: invite.id },

@@ -406,10 +406,13 @@ export function pickCreateWorkflowDefaultImageModelKey(
  * to the viewer's configured default or first available model otherwise.
  */
 export function pickCreateWorkflowDefaultVideoModelKey(
-  models: ReadonlyArray<{ modelKey: string; name?: string | null; available?: boolean }>,
+  models: ReadonlyArray<{ modelKey: string; name?: string | null; available?: boolean; configured?: boolean; runtimeModelKey?: string | null }>,
   fallbackPreferred?: string | null,
 ): string {
-  const isAvailable = (model: { available?: boolean }) => model.available !== false
+  const isAvailable = (model: { available?: boolean; configured?: boolean }) => model.available !== false && model.configured !== false
+  const special = models.find(m => isAvailable(m) && /^(?:nori|bopbop)::happywan-nv$/i.test(m.runtimeModelKey || m.modelKey))
+    ?? models.find(m => isAvailable(m) && /happy\s*wan\s*[（(·-]?\s*特价版/i.test(m.name || ''))
+  if (special) return special.modelKey
   for (const key of PREFERRED_CREATE_WORKFLOW_VIDEO_MODEL_KEYS) {
     const exact = models.find((model) => model.modelKey === key && isAvailable(model))
     if (exact) return exact.modelKey
@@ -491,6 +494,10 @@ export interface AssetExtractionStageParams {
 export type StoryboardMode = 'strict' | 'director' | 'free'
 export interface StoryboardStageParams {
   boardMode?: StoryboardMode
+  clipStrategy?: 'fill' | 'auto' | 'range'
+  clipMinSec?: number | null
+  clipMaxSec?: number | null
+  boardTargetSec?: number | null
   skillSource?: SkillSourceMode
   targetShotCount?: number
   pacingStyle?: string
@@ -629,6 +636,7 @@ export interface WorkflowSkillDTO {
   modelPreferences: WorkflowSkillModelPreferences | null
   qcRules: WorkflowSkillQcRules | null
   skillPackage?: WorkflowSkillPackage | null
+  supportsStagedReview?: boolean
   persistedPackage?: boolean
   packageOrigin?: 'stored' | 'builtin' | 'generated'
   executionSource?: SkillSourceMode
@@ -1058,6 +1066,8 @@ export interface StoryboardArtifact {
 export type VideoTakeStatus = 'pending' | 'queued' | 'processing' | 'ready' | 'failed'
 
 export interface VideoShotTake {
+  sourceVersion?: string
+  acceptedVersion?: string
   takeIndex: number
   taskId?: string | null
   assetId?: string | null
@@ -1206,6 +1216,7 @@ export interface BatchItemEstimateDTO {
 }
 
 export interface BatchRunCostDTO {
+  rollbackTaskIds?: string[]
   currency: 'CNY'
   total: number
   byStage: Record<WorkflowStage, number>
@@ -1233,6 +1244,7 @@ export interface BatchItemStageOutputs {
   packageFailures?: Partial<Record<WorkflowStage, import('./package-agent').PackageAudit>>
   packageFallback?: Partial<Record<WorkflowStage, { executionKey: string; state: BatchStageState }>>
   script_analysis?: OriginalScriptArtifact
+  legacyBoardCheckpoint?: import('./legacy-board-checkpoint').LegacyBoardCheckpoint
   longVideoCheckpoint?: LongVideoAnalysisCheckpoint | null
   script_rewrite?: RewrittenScriptArtifact
   asset_extraction?: AssetsArtifact
@@ -1551,16 +1563,18 @@ export function getFirstEnabledStage(
 
 export function createInitialStageStates(
   template: Pick<WorkflowTemplateDTO, 'stages'>,
+  bindings: Partial<Record<WorkflowStage, Pick<WorkflowSkillDTO, 'id' | 'slug' | 'version'>>> = {},
 ): Record<WorkflowStage, BatchStageState> {
   const states = {} as Record<WorkflowStage, BatchStageState>
   for (const stage of WORKFLOW_STAGES) {
     const cfg = template.stages.find((item) => item.stage === stage)
+    const binding = bindings[stage]
     states[stage] = {
       status: cfg && cfg.enabled === false ? 'skipped' : 'pending',
-      skillSlug: cfg?.skillSlug || '',
-      skillId: cfg?.skillId ?? null,
+      skillSlug: binding?.slug ?? cfg?.skillSlug ?? '',
+      skillId: binding?.id ?? cfg?.skillId ?? null,
       skillName: null,
-      skillVersion: 1,
+      skillVersion: binding?.version,
       startedAt: null,
       finishedAt: null,
       durationMs: null,
@@ -2710,12 +2724,16 @@ function formatPastedScriptTimecode(sec: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
 }
 
+const pastedTimeRange = /(?<![\d:])(\d{1,5}:\d{2}(?::\d{2})?(?:[.,]\d{1,3})?)\s*(?:-->|[-–—~至])\s*(\d{1,5}:\d{2}(?::\d{2})?(?:[.,]\d{1,3})?)(?![\d:]|[.,]\d)/
+
 function parseExplicitTimecodeRange(text: string): { startSec: number; endSec: number } | null {
-  const match = text.replace(/(\d),(?=\d)/g, '$1.').match(/(\d{1,2}:\d{2}(?::\d{2})?(?:\.\d{1,3})?)\s*(?:-->|[-–—~至])\s*(\d{1,2}:\d{2}(?::\d{2})?(?:\.\d{1,3})?)/)
+  const match = text.match(pastedTimeRange)
   if (!match) return null
-  const startSec = parseTimecodeTokenToSec(match[1])
-  const endSec = parseTimecodeTokenToSec(match[2])
-  if (startSec === null || endSec === null || endSec < startSec) return null
+  const tokens = match.slice(1).map(t => t.replace(',', '.'))
+  if (tokens.some(t => t.split(':').slice(1).some(part => Number(part) >= 60))) return null
+  const startSec = parseTimecodeTokenToSec(tokens[0])
+  const endSec = parseTimecodeTokenToSec(tokens[1])
+  if (startSec === null || endSec === null || endSec <= startSec) return null
   return { startSec, endSec }
 }
 
@@ -2786,6 +2804,59 @@ function parseSceneHeadingMeta(rawHeading: string): {
   }
 }
 
+// Normalize only complete, unambiguous speaker records. Keep the original source separately.
+function normalizeDialogueLayouts(source: string): { normalized: string; dialogueRecords: Set<string> } {
+  const lines = source.split('\n')
+  const result: string[] = []
+  const cells = (line: string) => line.trim().replace(/^\||\|$/g, '').split('|').map(s => s.trim())
+  const validName = (name: string) => /^[\p{L}·][\p{L}\d·_-]{0,15}$/u.test(name)
+    && !/^(?:场景|镜头|动作|画面|地点|时间|人物|角色|场次|分镜|场景与动作)/.test(name)
+  const validText = (text: string) => text && !/^(?:[（(【]?\s*(?:无|无台词|无对白|静默|沉默|留白)\s*[）)】]?|[-—]+)$/.test(text)
+  const validTone = (tone: string) => !/[()（）]/.test(tone) && tone.length <= 32
+  const dialogueRecords = new Set<string>()
+  const format = (name: string, tone: string, text: string) => {
+    const record = `${name}${tone ? `（${tone}）` : ''}：${text}`
+    dialogueRecords.add(record)
+    return record
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim()
+    const label = line.match(/^(?:【([^】]+)】|(?:人物|角色|说话人)\s*[:：]\s*(.+))$/)
+    const name = (label?.[1] || label?.[2] || '').trim()
+    if (validName(name)) {
+      const tone = lines[i + 1]?.trim().match(/^(?:语气|情绪|台词情绪)\s*[:：]\s*(.+)$/)?.[1] || ''
+      const end = i + (tone ? 2 : 1)
+      const text = lines[end]?.trim().match(/^(?:台词|对白|对话)\s*[:：]\s*(.+)$/)?.[1]
+      if (text && validTone(tone) && validText(text)) {
+        result.push(format(name, tone, text))
+        i = end
+        continue
+      }
+    }
+    if (line.includes('|')) {
+      const headers = cells(line)
+      const speaker = headers.findIndex(c => /^(人物|角色|说话人)$/.test(c))
+      const dialogue = headers.findIndex(c => /^(台词|对白|对话)$/.test(c))
+      const emotion = headers.findIndex(c => /^(语气|情绪|台词情绪)$/.test(c))
+      if (speaker >= 0 && dialogue >= 0 && headers.length === (emotion >= 0 ? 3 : 2)) {
+        let row = i + 1
+        if (lines[row] && cells(lines[row]).every(c => /^:?-{3,}:?$/.test(c))) row++
+        const first = row
+        while (row < lines.length && lines[row].includes('|')) {
+          const values = cells(lines[row])
+          const tone = values[emotion] || ''
+          if (values.length !== headers.length || !validName(values[speaker]) || !validText(values[dialogue]) || !validTone(tone)) break
+          result.push(format(values[speaker], tone, values[dialogue]))
+          row++
+        }
+        if (row > first) { i = row - 1; continue }
+      }
+    }
+    result.push(lines[i])
+  }
+  return { normalized: result.join('\n'), dialogueRecords }
+}
+
 /**
  * Deterministically converts a user-pasted script into a clean `OriginalScriptArtifact`
  * so users can skip Stage 1 video analysis completely and jump straight to Stage 2 or Stage 3.
@@ -2796,9 +2867,17 @@ export function buildOriginalScriptFromPastedText(params: {
   durationTargetSec?: number
 }): OriginalScriptArtifact {
   const fullScriptText = params.pastedScript.replace(/\r\n?/g, '\n').trim()
+  // Check explicit shot headings, leaving dialogue containing clock times alone.
+  const invalidLine = fullScriptText.split('\n').findIndex(line => {
+    if (!/^\s*(?:[#【\[（(]*\s*)?(?:shot\b|cut\b|镜头|镜组|镜号|分镜|小镜|大镜|时间码|\d{1,5}:\d{2})/i.test(line)) return false
+    const match = line.match(pastedTimeRange)
+    return !!match && !parseExplicitTimecodeRange(match[0])
+  })
+  const groupIssue = invalidLine < 0 ? undefined : `第 ${invalidLine + 1} 行时间码无效，请检查分秒范围并确保结束时间晚于开始时间。`
   const grouped = groupedScript(fullScriptText,params.title,parseExplicitTimecodeRange)
-  if(grouped) return grouped
-  const rawBlocks = fullScriptText
+  if (grouped) return groupIssue ? { ...grouped, groupIssue } : grouped
+  const { normalized, dialogueRecords } = normalizeDialogueLayouts(fullScriptText)
+  const rawBlocks = normalized
     .split(/\n{2,}/)
     .map((block) => block.trim())
     .filter(Boolean)
@@ -2907,6 +2986,7 @@ export function buildOriginalScriptFromPastedText(params: {
         lines.some((l) => actionMarkerPattern.test(l))
         || parseExplicitTimecodeRange(block) !== null
         || quotedDialogueLinePattern.test(block)
+        || lines.some(line => dialogueRecords.has(line))
       return looksLikeRealSceneContent
     })
     effectiveBlocks = [...keptBeforeScene, ...effectiveBlocks.slice(firstSceneBlockIdx)]
@@ -3177,6 +3257,7 @@ export function buildOriginalScriptFromPastedText(params: {
     sourceMode: 'pasted_script',
     title,
     summary: fullScriptText.slice(0, 140) + (fullScriptText.length > 140 ? '…' : ''),
+    ...(groupIssue ? { groupIssue } : {}),
     estimatedDurationSec: inferredDuration,
     hookAnalysis: '直接导入的文字剧本（已跳过视频解析阶段，可直接进入 S2 洗稿或 S3 资产提取）',
     characters: Array.from(characterNames).map((name, idx) => ({

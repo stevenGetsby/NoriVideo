@@ -458,7 +458,7 @@ function RightPanel({ seg, scene, projectId, canEdit, onChanged, onPromptSaved }
   const [audioQuota, setAudioQuota] = useState(3)
   useEffect(() => {
     let cancelled = false
-    void apiFetch(`/api/frameos/generation-config?projectId=${encodeURIComponent(projectId)}`).then(async (response) => {
+    void apiFetch(`/api/frameos/generation-config?module=production&projectId=${encodeURIComponent(projectId)}`).then(async (response) => {
       if (!response.ok) throw new Error(await readApiErrorMessage(response, '加载模型配置失败'))
       return await response.json()
     }).then((config: { defaults?: { videoModel?: string }; videoModels?: Array<{ modelKey: string; inputSchema?: { image?: { max?: number }; video?: { max?: number }; audio?: { max?: number } } }> }) => {

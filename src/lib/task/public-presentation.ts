@@ -56,7 +56,7 @@ export function publicTaskError(code: string | null, message: string | null) {
 }
 
 function sanitizePayload(value: unknown, key?: string): unknown {
-  if (key === 'externalId') return null
+  if (key === 'externalId' || key === 'packageAgentV2') return null
   if (typeof value === 'string') {
     return /^(?:image|video|audio)Url$/i.test(key || '')
       ? value

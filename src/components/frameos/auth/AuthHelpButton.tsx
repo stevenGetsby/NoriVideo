@@ -25,7 +25,7 @@ export function AuthHelpButton({ label, className = '' }: { label: string; class
     : [
       { icon: UsersRound, title: '获取团队账号', body: '联系团队管理员分配工作账号与所属工作区。平台不开放自行注册。' },
       { icon: KeyRound, title: '登录创作工作台', body: '使用管理员分配的账号和密码登录。如无法登录，请联系管理员核对账号状态或重置密码。' },
-      { icon: Layers3, title: '与团队一起创作', body: '子账号均拥有统一创作能力，项目成员关系决定可访问的项目。' },
+      { icon: Layers3, title: '与团队一起创作', body: '管理员可设置只读成员、创作成员和项目组长。项目成员关系决定可访问的项目。' },
     ]
 
   return (

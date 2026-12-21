@@ -115,6 +115,7 @@ export interface ServiceConfigDefaultModels {
 }
 
 export interface ServiceConfigLlm {
+  moduleDefaults?: Record<string,string>
   providers?: ServiceConfigProvider[]
   models?: ServiceConfigModel[]
   defaultModels?: ServiceConfigDefaultModels
@@ -125,6 +126,8 @@ export interface ServiceConfigLlm {
   modelRouting?: Record<string, string>
   modelEnabled?: Record<string, boolean>
   internalModelViewUserIds?: string[]
+  /** Omitted only on legacy configurations, where every listed owner shared access. */
+  internalModelTeamOwnerIds?: string[]
   customerVisibleModels?: Record<string, boolean>
   customerModelOverrides?: Record<string, Record<string, boolean>>
   customerModelRoutingOverrides?: Record<string, Record<string, string>>
@@ -535,6 +538,10 @@ export function getServiceModel3DConfig(): ServiceConfigModel3D | undefined {
   return readServiceConfig().model3d
 }
 
-export function getServiceDefaultModel(field: keyof ServiceConfigDefaultModels): string {
-  return compact(getServiceLlmConfig()?.defaultModels?.[field])
+export function getServiceDefaultModel(field: keyof ServiceConfigDefaultModels, scope?: 'production'|'assets'|'writing'|'style'): string {
+  const llm = getServiceLlmConfig()
+  const slot = scope === 'style' && field === 'analysisModel' ? 'writing.styleModel' : `${scope}.${field}`
+  const preferred = scope && llm?.moduleDefaults?.[slot]
+  if (preferred && llm?.catalogRoutes?.some(r=>r.enabled && r.targetModelKey && r.key===preferred)) return preferred
+  return compact(llm?.defaultModels?.[field])
 }

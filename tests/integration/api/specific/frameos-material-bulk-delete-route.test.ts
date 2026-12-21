@@ -7,7 +7,11 @@ const auth = vi.hoisted(() => vi.fn())
 const references = vi.hoisted(() => vi.fn())
 const db = vi.hoisted(() => {
   const tx = {
-    project: { findFirst: vi.fn() },
+    opsAuditLog: { createMany: vi.fn() },
+    $queryRaw: vi.fn(),
+    project: { findFirst: vi.fn(), findMany: vi.fn(async () => [{ id: 'work', name: '作品甲' }]) },
+    frameosToolboxAsset: { findMany: vi.fn() },
+    batchItem: { findMany: vi.fn() },
     frameosMaterial: { findMany: vi.fn(), updateMany: vi.fn() },
   }
   return { ...tx, $transaction: vi.fn(async (callback: (value: typeof tx) => unknown) => callback(tx)) }
@@ -28,7 +32,7 @@ import { POST } from '@/app/api/frameos/materials/bulk-delete/route'
 
 const time = new Date('2026-10-14T00:00:00Z')
 const material = (id: string, values = {}) => ({
-  id, userId: 'manager-1', projectId: 'global', source: 'upload',
+  id, userId: 'manager-1', projectId: 'global', source: 'upload', metadata: { assetAuthor: 'asset-child' },
   updatedAt: time, deletedAt: null, resultUrl: 'asset.jpg', storageKey: 'asset.jpg', ...values,
 })
 const request = (body: unknown) => buildMockRequest({
@@ -40,7 +44,7 @@ describe('material bulk trash permissions and atomicity', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     auth.mockResolvedValue({ session: { user: {
-      id: 'manager-1', workspaceOwnerId: 'manager-1', actorId: 'asset-child', role: 'asset',
+      id: 'manager-1', workspaceOwnerId: 'manager-1', actorId: 'asset-child', role: 'asset', permissions: ['bulkMaterialTrash'],
     } } })
     db.project.findFirst.mockResolvedValue({ id: 'project-1' })
     db.frameosMaterial.findMany.mockResolvedValue([material('a'), material('b')])
@@ -64,6 +68,47 @@ describe('material bulk trash permissions and atomicity', () => {
     expect(await response.json()).toMatchObject({ success: true, materialIds: ['a', 'b'], deletedCount: 2 })
   })
 
+  it('trashes only inactive workflow versions and protects current, role and non-workflow outputs', async () => {
+    const ids = ['old', 'live', 'role', 'canvas', 'pending', 'video', 'take', 'look', 'copy']
+    db.frameosMaterial.findMany.mockResolvedValueOnce(ids.map(id => material(id, {
+      source: 'toolbox', type: ['video', 'take'].includes(id) ? 'video' : 'image', status: id === 'pending' ? 'processing' : 'ready',
+      storageKey: `key-${id}`, resultUrl: null, metadata: { assetAuthor: 'asset-child', ...(id === 'role' ? { voiceMaterialId: 'voice' } : {}) },
+    }))).mockResolvedValueOnce([{ metadata: { lookOf: 'look' } }, { projectId: 'hidden', metadata: { inheritedFrom: { projectId: 'work', materialId: 'copy' } } }])
+    db.frameosToolboxAsset.findMany.mockResolvedValueOnce(ids.map(id => ({ materialId: id, id: `task-${id}`, source: id === 'canvas' ? 'canvas' : 'batch_workflow' })))
+    db.batchItem.findMany.mockResolvedValueOnce([{ batchRun: { projectId: 'work' }, stageOutputs: {
+      asset_extraction: { items: [{ selectedVersionIndex: 1, versions: [{ materialId: 'old' }, { storageKey: 'key-live' }] }] },
+      video_gen: { shots: [{ selectedTakeIndex: 0, takes: [{ assetId: 'task-take' }, { materialId: 'video' }] }] },
+    } }])
+    const response = await POST(request({ materialIds: ids }), context)
+    const payload = await response.json()
+    expect(payload.materialIds).toEqual(['old', 'video'])
+    expect(payload.results[1].reason).toContain('作品甲」的S3')
+    expect(payload.results[6].reason).toContain('S5')
+    expect(payload.results[7].reason).toContain('造型')
+    expect(payload.results[8].reason).toContain('其他作品')
+    expect(db.frameosMaterial.updateMany).toHaveBeenCalledTimes(2)
+  })
+
+  it('requires separate bulk permission and retains other creators’ materials by default', async () => {
+    auth.mockResolvedValueOnce({ session: { user: { id: 'manager-1', actorId: 'asset-child', role: 'asset' } } })
+    expect((await POST(request({ materialIds: ['a'] }), context)).status).toBe(403)
+    expect(db.frameosMaterial.updateMany).not.toHaveBeenCalled()
+    db.frameosMaterial.findMany.mockResolvedValueOnce([material('a'), material('b', { metadata: { assetAuthor: 'other' } })])
+    expect(await (await POST(request({ materialIds: ['a', 'b'] }), context)).json()).toMatchObject({ materialIds: ['a'], skippedCount: 1 })
+    expect(db.opsAuditLog.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ targetId: 'a', operatorUserId: 'asset-child' })] })
+  })
+
+  it('trashes unused clips but skips workflow voices, other generated audio and videos', async () => {
+    const clip = { source: 'creative', type: 'audio', metadata: { originType: 'workflow-voice-clip', createdBy: 'asset-child' } }
+    db.frameosMaterial.findMany.mockResolvedValueOnce([material('a', clip), material('b', clip),
+      material('c', { ...clip, type: 'video' }), material('d', { ...clip, metadata: {} })])
+    db.$queryRaw.mockResolvedValueOnce([{ id: 'b', bound: 1n }])
+    const response = await POST(request({ materialIds: ['a', 'b', 'c', 'd'] }), context)
+    expect(await response.json()).toMatchObject({ materialIds: ['a'], skippedCount: 3, results: [
+      { deleted: true }, { deleted: false, reason: expect.stringContaining('S3') }, { deleted: false }, { deleted: false },
+    ] })
+    expect(db.frameosMaterial.updateMany).toHaveBeenCalledOnce()
+  })
   it('does not touch data when account permissions deny the operation', async () => {
     auth.mockResolvedValueOnce(NextResponse.json({ message: 'forbidden' }, { status: 403 }))
     expect((await POST(request({ materialIds: ['a'] }), context)).status).toBe(403)
@@ -97,7 +142,7 @@ describe('material bulk trash permissions and atomicity', () => {
     db.frameosMaterial.findMany.mockResolvedValueOnce([material('a'), material('b', { source: 'creative' })])
     const response = await POST(request({ materialIds: ['a', 'b'] }), context)
     expect(response.status).toBe(200)
-    expect(await response.json()).toMatchObject({ materialIds: ['a'], skippedCount: 1, results: [{ materialId: 'a', deleted: true }, { materialId: 'b', deleted: false, reason: '只能删除本地上传或继承的素材。' }] })
+    expect(await response.json()).toMatchObject({ materialIds: ['a'], skippedCount: 1, results: [{ materialId: 'a', deleted: true }, { materialId: 'b', deleted: false, reason: '仅支持移除上传、继承、截取音频和已结束生成的工作流图片或视频。' }] })
     expect(db.frameosMaterial.updateMany).toHaveBeenCalledTimes(1)
   })
 

@@ -4,6 +4,7 @@ import { apiHandler } from '@/lib/api-errors'
 import { forbidden, isErrorResponse, requireAdminAuth } from '@/lib/api-auth'
 import { canAccessTeamWorkspaceManagement, isPersonalUserAccount } from '@/lib/account/hierarchy'
 import { isDirectSubaccountOf } from '@/lib/account/management'
+import { accountIdentity } from '@/lib/account/identity'
 import { isSubaccountRole, normalizeAccountRole, SUBACCOUNT_ROLES } from '@/lib/account/permissions'
 import { resolveAdminPhone } from '@/lib/auth/personal-signup'
 import { prisma } from '@/lib/prisma'
@@ -26,6 +27,8 @@ const userConcurrencySelect = {
   id: true,
   name: true,
   role: true,
+  permissions: true,
+  projectLeader: true,
   roleLabel: true,
   accountLayer: true,
   billingOrigin: true,
@@ -178,6 +181,7 @@ export const GET = apiHandler(async (request: NextRequest) => {
       id: row.id,
       username: row.name,
       role,
+      identity: accountIdentity(row),
       roleLabel: row.roleLabel ?? null,
       accountType,
       managerId,
@@ -206,6 +210,7 @@ export const GET = apiHandler(async (request: NextRequest) => {
         item.username,
         item.phoneMasked || '',
         item.managerName || '',
+        item.identity,
         item.roleLabel || '',
       ]
       if (!haystacks.some((value) => value.toLowerCase().includes(q))) {

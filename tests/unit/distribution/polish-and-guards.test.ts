@@ -54,9 +54,11 @@ const prismaMock = vi.hoisted(() => ({
         (b) => b.userId === where.userId && b.sourceId === where.sourceId && b.status === where.status,
       ),
     ),
-    update: vi.fn(async ({ where, data }: { where: { id: string }; data: Partial<BucketRow> }) => {
+    update: vi.fn(async ({ where, data }: { where: { id: string }; data: Partial<Omit<BucketRow, 'remainingPoints'>> & { remainingPoints?: number | { decrement: number } } }) => {
       const existing = state.buckets.get(where.id)!
-      const next = { ...existing, ...data }
+      const remainingPoints = typeof data.remainingPoints === 'object'
+        ? existing.remainingPoints - data.remainingPoints.decrement : data.remainingPoints ?? existing.remainingPoints
+      const next = { ...existing, ...data, remainingPoints }
       state.buckets.set(where.id, next)
       return next
     }),
@@ -65,9 +67,9 @@ const prismaMock = vi.hoisted(() => ({
     findUnique: vi.fn(async ({ where }: { where: { userId: string } }) =>
       state.balances.get(where.userId) || null,
     ),
-    update: vi.fn(async ({ where, data }: { where: { userId: string }; data: { balance: number } }) => {
+    update: vi.fn(async ({ where, data }: { where: { userId: string }; data: { balance: number | { decrement: number } } }) => {
       const existing = state.balances.get(where.userId)!
-      existing.balance = data.balance
+      existing.balance = typeof data.balance === 'object' ? existing.balance - data.balance.decrement : data.balance
       return { ...existing }
     }),
   },

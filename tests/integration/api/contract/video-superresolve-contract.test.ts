@@ -7,6 +7,7 @@ import { calcVideo } from '@/lib/billing/cost'
 const submitTaskMock = vi.hoisted(() => vi.fn(async () => ({ taskId: 'task-1', async: true })))
 const capabilityMock = vi.hoisted(() => vi.fn(async () => ({ resolution: '480p' })))
 const prismaMock = vi.hoisted(() => ({
+  opsAuditLog: { findFirst: vi.fn(async () => null) },
   frameosMaterial: { findMany: vi.fn(async () => []), findFirst: vi.fn(async () => null) },
   project: { findMany: vi.fn(async () => [{ id: 'project-1', name: 'Project', workId: 'work-1' }]) },
   user: { findMany: vi.fn(async () => []) },
@@ -21,6 +22,14 @@ const prismaMock = vi.hoisted(() => ({
   canvasNode: { findFirst: vi.fn(async () => null), updateMany: vi.fn(async () => ({ count: 1 })) },
 }))
 
+const catalog = vi.hoisted(() => ({enabled:true}))
+vi.mock('@/lib/platform-services/config', () => ({ getPlatformServiceConfigResponse: () => ({
+  providers: [{id:'kuaizi',hasApiKey:true}],
+  models: [{provider:'kuaizi',modelId:'doubao-seedance-2-5-260628',type:'video'}],
+  catalogRoutes: [{key:'nori::norivideo2.5',type:'video',displayName:'视频增强',targetModelKey:'kuaizi::doubao-seedance-2-5-260628',enabled:catalog.enabled,sortOrder:0}],
+  modelRouting: {'nori::norivideo2.5':'kuaizi::doubao-seedance-2-5-260628'},
+  customerRouteOverrides:{}, internalModelViewUserIds:[],
+}) }))
 vi.mock('@/lib/prisma', () => ({ prisma: prismaMock }))
 vi.mock('@/lib/api-auth', () => ({
   requireUserAuth: vi.fn(async () => ({ session: { user: { id: 'user-1' } } })),
@@ -29,7 +38,7 @@ vi.mock('@/lib/api-auth', () => ({
   })),
   isErrorResponse: (value: unknown) => value instanceof Response,
 }))
-vi.mock('@/lib/api-config', () => ({ resolveModelSelection: vi.fn(async () => ({ modelKey: 'provider::model' })) }))
+vi.mock('@/lib/api-config', () => ({ resolveModelSelection: vi.fn(async (_user: string, modelKey: string) => ({ modelKey })) }))
 vi.mock('@/lib/config-service', () => ({ resolveProjectModelCapabilityGenerationOptions: capabilityMock }))
 vi.mock('@/lib/task/resolve-locale', () => ({ resolveRequiredTaskLocale: vi.fn(() => 'zh') }))
 vi.mock('@/lib/task/submitter', () => ({ submitTask: submitTaskMock }))
@@ -74,6 +83,16 @@ describe('视频超分 API 契约', () => {
       generationOptions: expect.objectContaining({ resolution: '480p', superresolveTarget: '720p' }),
     }) }))
     expect(capabilityMock).toHaveBeenCalledWith(expect.objectContaining({ runtimeSelections: expect.objectContaining({ resolution: '480p' }) }))
+  })
+
+  it('未开放的模型拒绝报价且不创建任务', async () => {
+    catalog.enabled = false
+    submitTaskMock.mockClear()
+    try {
+      const res = await GET(new NextRequest(`http://localhost/api/frameos/generation-quote?type=video&model=${model}&resolution=1080p&duration=5`), { params: Promise.resolve({}) })
+      expect(res.status).toBe(403)
+      expect(submitTaskMock).not.toHaveBeenCalled()
+    } finally { catalog.enabled = true }
   })
 
   it('拒绝未知目标，不能创建收费任务', async () => {

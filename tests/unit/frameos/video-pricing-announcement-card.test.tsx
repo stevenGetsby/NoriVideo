@@ -88,6 +88,7 @@ vi.mock('@/components/frameos/FosProjectModelConfigDialog', () => ({
 }))
 
 vi.mock('@/components/frameos/works/FosWorkPanels', () => ({
+  WorkMenu: () => null,
   WorkPanel: () => <div data-testid="mock-work-panel" />,
   WorkMenu: () => null,
 }))

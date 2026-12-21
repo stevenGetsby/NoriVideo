@@ -79,16 +79,16 @@ try {
   }
 
   // 2. 创建管理账号时带上每日上限
-  await page.getByRole('button', { name: '添加管理账号' }).dispatchEvent('click')
+  await page.getByRole('button', { name: '添加管理账号' }).click()
   const dialog = page.locator('.account-management-dialog')
   await dialog.waitFor({ state: 'visible' })
   assert.equal(await dialog.getByText('每日用量上限（积分）').count(), 1, '创建弹窗应包含每日用量上限字段')
   await dialog.locator('input').first().fill(managerName)
   await dialog.getByPlaceholder('至少 8 位').fill('UiCheckPassw0rd!')
-  await dialog.getByLabel('每日用量模式').selectOption('limited')
+  await dialog.getByRole('button', { name: '设置每日积分上限', exact: true }).click()
   await dialog.getByLabel('每日用量上限（积分）').fill('1200')
   await page.screenshot({ path: path.join(artifacts, '01-create-dialog.png') })
-  await dialog.getByRole('button', { name: '创建账号' }).dispatchEvent('click')
+  await dialog.getByRole('button', { name: '创建账号' }).click()
   await page.waitForFunction(
     (name) => Array.from(document.querySelectorAll('.nori-admin-workspace-card')).some((card) => card.textContent?.includes(name)),
     managerName,
@@ -110,12 +110,12 @@ try {
 
   // 3. 编辑上限
   accountWrites.length = 0
-  await newCard.getByRole('button', { name: '编辑账号' }).dispatchEvent('click')
+  await newCard.getByRole('button', { name: '编辑账号' }).click()
   await dialog.waitFor({ state: 'visible' })
   const limitInput = dialog.getByLabel('每日用量上限（积分）')
   assert.equal(await limitInput.inputValue(), '1200', '编辑弹窗应回显已保存的上限')
   await limitInput.fill('3000')
-  await dialog.getByRole('button', { name: '保存修改' }).dispatchEvent('click')
+  await dialog.getByRole('button', { name: '保存修改' }).click()
   await page.waitForFunction(
     (name) => Array.from(document.querySelectorAll('.nori-admin-workspace-card'))
       .some((card) => card.textContent?.includes(name) && /3,000/.test(card.textContent)),
@@ -129,10 +129,10 @@ try {
 
   // 4. 0 禁止生成，明确选择 unlimited 才是不限量。
   accountWrites.length = 0
-  await newCard.getByRole('button', { name: '编辑账号' }).dispatchEvent('click')
+  await newCard.getByRole('button', { name: '编辑账号' }).click()
   await dialog.waitFor({ state: 'visible' })
   await dialog.getByLabel('每日用量上限（积分）').fill('0')
-  await dialog.getByRole('button', { name: '保存修改' }).dispatchEvent('click')
+  await dialog.getByRole('button', { name: '保存修改' }).click()
   await page.waitForFunction(
     (name) => Array.from(document.querySelectorAll('.nori-admin-workspace-card'))
       .some((card) => card.textContent?.includes(name) && card.textContent.includes('禁止生成 · 上限 0')),
@@ -149,12 +149,12 @@ try {
   assert.equal(zeroState.usageToday.limitPoints, 0)
   assert.equal(zeroState.usageToday.exceeded, true)
   steps.push('上限设为 0，列表立即显示禁止生成')
-  await newCard.getByRole('button', { name: '编辑账号' }).dispatchEvent('click')
+  await newCard.getByRole('button', { name: '编辑账号' }).click()
   await dialog.waitFor({ state: 'visible' })
   assert.equal(await dialog.getByLabel('每日用量上限（积分）').inputValue(), '0')
-  await dialog.getByLabel('每日用量模式').selectOption('unlimited')
+  await dialog.getByRole('button', { name: '不限量', exact: true }).click()
   accountWrites.length = 0
-  await dialog.getByRole('button', { name: '保存修改' }).dispatchEvent('click')
+  await dialog.getByRole('button', { name: '保存修改' }).click()
   await newCard.getByText('unlimited · 不限量', { exact: true }).waitFor()
   assert.equal(accountWrites.find((entry) => entry.method === 'PATCH')?.body?.dailyPointLimit, 'unlimited')
   steps.push('明确选择 unlimited，列表立即显示不限量')
@@ -179,7 +179,7 @@ try {
   steps.push('服务端确认上限为 null，刷新页面后仍显示不限量')
 
   // 5. 回收测试账号，避免污染本地数据
-  await newCard.locator('button[title="删除管理账号"]').dispatchEvent('click')
+  await newCard.locator('button[title="删除管理账号"]').click()
   await page.waitForFunction(
     (name) => !Array.from(document.querySelectorAll('.nori-admin-workspace-card')).some((card) => card.textContent?.includes(name)),
     managerName,

@@ -1,9 +1,12 @@
+import { MEMBER_FLAGS, memberControls } from './member-controls'
+
 export const ACCOUNT_ROLES = ['super_admin', 'admin', 'personal', 'writer', 'asset', 'storyboard', 'reviewer'] as const
 export const MANAGEMENT_ROLES = ['super_admin', 'admin'] as const
 export const WORKSPACE_OWNER_ROLES = ['super_admin', 'admin', 'personal'] as const
 export const SUBACCOUNT_ROLES = ['writer', 'asset', 'storyboard', 'reviewer'] as const
 export const ACCOUNT_STATUSES = ['active', 'disabled'] as const
 export const ACCOUNT_PERMISSION_KEYS = [
+  ...MEMBER_FLAGS,
   'read',
   'workCreate',
   'projectCreate',
@@ -180,8 +183,9 @@ export function effectiveAccountPermissions(
   assignedPermissions?: unknown,
   context?: EffectivePermissionContext,
 ): AccountPermission[] {
-  void assignedPermissions
   const normalizedRole = normalizeAccountRole(role)
+  const flags = MEMBER_FLAGS.filter(flag => Array.isArray(assignedPermissions) && assignedPermissions.includes(flag))
+  if (isSubaccountRole(normalizedRole) && memberControls(assignedPermissions).viewer) return ['read', 'memberViewer']
   const granted = new Set<AccountPermission>()
   const isPersonalLayer = normalizedRole === 'personal' || context?.accountLayer === 'personal_user'
 
@@ -197,6 +201,7 @@ export function effectiveAccountPermissions(
     for (const p of ALL_ACCOUNT_PERMISSIONS) granted.add(p)
   } else {
     for (const p of DEFAULT_MEMBER_PERMISSIONS) granted.add(p)
+    for (const flag of flags) granted.add(flag)
   }
 
   if (Array.isArray(context?.opsScopes) && context.opsScopes.includes('distribution_ops')) {
@@ -222,6 +227,8 @@ export function hasAccountPermissions(
   },
   required: readonly AccountPermission[],
 ): boolean {
+  const viewer = isSubaccountRole(normalizeAccountRole(account.role)) && memberControls(account.permissions).viewer
+  if (viewer) return required.every(permission => permission === 'read' || permission === 'memberViewer')
   const granted = new Set(
     Array.isArray(account.permissions) && account.permissions.length > 0
       ? [

@@ -1045,7 +1045,7 @@ export const CanvasGenerator = memo(function CanvasGenerator({
   useEffect(() => {
     setLoadingConfig(true)
     Promise.all([
-      apiFetch(`/api/frameos/generation-config?projectId=${encodeURIComponent(projectId)}`).then(async (response) => {
+      apiFetch(`/api/frameos/generation-config?module=canvas&projectId=${encodeURIComponent(projectId)}`).then(async (response) => {
         if (!response.ok) throw new Error(await readApiErrorMessage(response, '加载生成模型失败'))
         return await response.json() as GenerationConfig
       }),

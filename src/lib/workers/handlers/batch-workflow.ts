@@ -20,7 +20,7 @@ export async function handleBatchWorkflowStageTask(job: Job<TaskJobData>) {
 
   await reportTaskProgress(job, 20, { stage: 'batch_workflow_stage_start', workflowStage: stage, executionKey })
   const streamContext = createWorkerLLMStreamContext(job, `batch_workflow_${stage}`)
-  const agentRewrite = (stage === 'script_rewrite' || stage === 'storyboard') && Boolean((payload.stageParamsOverride as { packageAgentV2?: unknown } | null)?.packageAgentV2)
+  const agentRewrite = (stage === 'script_rewrite' || stage === 'asset_extraction' || stage === 'storyboard') && Boolean((payload.stageParamsOverride as { packageAgentV2?: unknown } | null)?.packageAgentV2)
   // Agent output is saved in the item report. Keep cancellation probes and phase
   // progress, without queuing a DB check + event per streamed token.
   let reportingPackage = false

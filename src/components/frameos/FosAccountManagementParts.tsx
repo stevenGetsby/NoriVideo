@@ -1,5 +1,6 @@
 'use client'
 
+import { defaultControls, type MemberControls } from '@/lib/account/member-controls'
 import { useEffect, useState } from 'react'
 import { TEAM_BATCH_LIMIT, MAX_MANAGED_MEMBERS } from '@/lib/account/team-limits'
 import { AppIcon } from '@/components/ui/icons'
@@ -68,6 +69,9 @@ interface CreditLedgerPayload {
 }
 
 interface AccountDraft {
+  memberControls?: MemberControls
+  memberUntil?: number | null
+  extendDays?: string
   accountType: 'manager' | 'subaccount'
   managerId: string
   username: string
@@ -134,8 +138,8 @@ export function AccountCapabilitiesNotice() {
   return (
     <section className="fos-accounts-card mb-5 overflow-hidden rounded-[9px] border border-[var(--fos-border-mid)] bg-[rgb(var(--nori-bg-2))]">
       <div className="px-5 py-4">
-        <h2 className="text-[13px] font-bold text-[var(--fos-text-1)]">统一创作能力</h2>
-        <p className="mt-1 text-[10px] leading-5 text-[var(--fos-text-3)]">子账号均可使用剧本、资产、分镜、工具箱和无限画布。管理员仅管理账号、额度和项目组长身份；项目访问范围由项目成员关系决定。</p>
+        <h2 className="text-[13px] font-bold text-[var(--fos-text-1)]">成员权限与项目范围</h2>
+        <p className="mt-1 text-[10px] leading-5 text-[var(--fos-text-3)]">创作成员可使用剧本、资产、分镜、工具箱和画布。只读成员仅可查看。项目成员关系决定可见范围，素材删除权限可单独设置。</p>
       </div>
     </section>
   )
@@ -170,6 +174,7 @@ export function AccountDialog({
   onClose: () => void
   onSubmit: () => void
 }) {
+  const controls = draft.memberControls
   const platformOperator = operatorRole === 'super_admin'
   const creatingManager = mode === 'create' && draft.accountType === 'manager'
   const editingManagementAccount = mode === 'edit' && Boolean(target?.isManager)
@@ -196,7 +201,7 @@ export function AccountDialog({
         <div className="fos-dialog-head">
           <div>
             <h2 className="text-[16px] font-bold text-[var(--fos-text-1)]">{title}</h2>
-            <p className="mt-1 text-[11px] text-[var(--fos-text-3)]">子账号拥有统一创作能力；项目组长可创建项目并管理项目成员。</p>
+            <p className="mt-1 text-[11px] text-[var(--fos-text-3)]">选择成员权限。项目组长可创建项目并管理项目成员。</p>
           </div>
           <button type="button" className="fos-icon-btn" disabled={saving} onClick={onClose} aria-label="关闭"><AppIcon name="close" className="h-4 w-4" /></button>
         </div>
@@ -206,7 +211,7 @@ export function AccountDialog({
             <div className="mb-5 grid grid-cols-2 gap-2">
               {([
                 ['manager', '管理账号', '拥有独立工作区，可管理自己的角色子账号'],
-                ['subaccount', '子账号', '归属于指定管理账号，拥有统一创作能力'],
+                ['subaccount', '子账号', '归属于指定管理账号，按成员权限参与项目'],
               ] as const).map(([value, label, description]) => (
                 <button
                   key={value}
@@ -282,10 +287,31 @@ export function AccountDialog({
                 </label>
               ) : null}
 
-              <label className="mt-5 flex items-start gap-3 rounded-[10px] border border-[var(--fos-border-mid)] bg-[var(--fos-fill-soft)] p-4">
+              {controls ? <fieldset className="mt-5 min-w-0 text-[12px]">
+                <legend className="font-semibold text-[var(--fos-text-1)]">成员权限</legend>
+                {draft.memberUntil != null && <label className="mt-2 block leading-5">
+                  {draft.memberUntil <= Date.now() ? '已到期，续期后请同时选择成员身份' : '权限到期时间'} · {new Date(draft.memberUntil).toLocaleString('zh-CN')}
+                  <input className="fos-input mt-1 w-full" type="number" min={0} max={3650} value={draft.extendDays ?? ''} placeholder="续期天数，留空不变，0 表示长期有效" onChange={e=>onDraft({...draft,extendDays:e.target.value})}/>
+                </label>}
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {(['只读成员', '创作成员', '项目组长'] as const).map((label, index) => {
+                    const selected = index === (controls.viewer ? 0 : draft.projectLeader ? 2 : 1)
+                    return <button key={label} type="button" aria-pressed={selected} className={`fos-btn flex-1 ${selected ? 'fos-btn-primary' : 'fos-btn-soft'}`}
+                      onClick={() => { if (!selected) onDraft({ ...draft, projectLeader: index === 2, memberControls: index === 0 ? { ...defaultControls, viewer: true, trashOwn: false } : defaultControls }) }}>{label}</button>
+                  })}
+                </div>
+                <p className="my-2 leading-5 text-[var(--fos-text-3)]">{controls.viewer ? '仅查看已授权内容，不能编辑、生成或删除。' : draft.projectLeader ? '可立项、管理项目成员，也可批量清理项目素材。' : '保留创作能力。移除和恢复素材受以下设置限制。'}</p>
+                {!controls.viewer && !draft.projectLeader && <div className="flex flex-wrap gap-2">
+                  {(['trashOwn', 'trashShared', 'trashBulk'] as const).map((key, i) => <button type="button" key={key} aria-pressed={controls[key]}
+                    disabled={i > 0 && !controls.trashOwn} className={`fos-btn fos-btn-sm ${controls[key] ? 'fos-btn-primary' : 'fos-btn-soft'}`}
+                    onClick={() => onDraft({ ...draft, memberControls: key === 'trashOwn' ? { ...defaultControls, trashOwn: !controls.trashOwn } : { ...controls, [key]: !controls[key] } })}>
+                    {controls[key] && <AppIcon name="check" className="h-3.5 w-3.5" />}{['删除本人素材', '删除他人项目素材', '批量删除'][i]}
+                  </button>)}
+                </div>}
+              </fieldset> : <label className="mt-5 flex items-start gap-3 rounded-[10px] border border-[var(--fos-border-mid)] bg-[var(--fos-fill-soft)] p-4">
                 <input type="checkbox" className="mt-1 h-4 w-4 accent-[var(--fos-primary)]" checked={draft.projectLeader} onChange={(event) => onDraft({ ...draft, projectLeader: event.target.checked })} />
                 <span><strong className="block text-[12px] font-semibold text-[var(--fos-text-1)]">设为项目组长</strong><small className="mt-1 block text-[10px] leading-5 text-[var(--fos-text-3)]">可创建项目，并随时添加或移除项目成员。取消后保留已有项目可见性，但不再具有组长管理权。</small></span>
-              </label>
+              </label>}
             </>
           ) : (
             <div className="mt-5 rounded-[10px] border border-[var(--fos-primary-border)] bg-[var(--fos-primary-soft)] px-4 py-3">
@@ -299,17 +325,16 @@ export function AccountDialog({
           )}
 
           {canEditStatus ? (
-            <label className="mt-5 block">
-              <span className="mb-2 block text-[11px] font-semibold text-[var(--fos-text-2)]">账号状态</span>
-              <select
-                className="fos-input w-full"
-                value={draft.status}
-                onChange={(event) => onDraft({ ...draft, status: event.target.value as AccountStatus })}
-              >
-                <option value="active">启用</option>
-                <option value="disabled">停用</option>
-              </select>
-            </label>
+            <fieldset className="mt-5 min-w-0">
+              <legend className="mb-2 text-[11px] font-semibold text-[var(--fos-text-2)]">账号状态</legend>
+              <div className="grid grid-cols-2 gap-2">
+                {(['active', 'disabled'] as const).map(status => (
+                  <button key={status} type="button" aria-pressed={draft.status === status}
+                    className={`fos-btn min-h-[44px] ${draft.status === status ? 'fos-btn-primary' : 'fos-btn-soft'}`}
+                    onClick={() => onDraft({ ...draft, status })}>{status === 'active' ? '启用' : '停用'}</button>
+                ))}
+              </div>
+            </fieldset>
           ) : null}
 
           {draft.accountType === 'subaccount' && draft.pointMode !== undefined ? (
@@ -353,17 +378,17 @@ export function AccountDialog({
             <p className="text-xs sm:col-span-2">{draft.sponsored ? '平台承担本账号及无限模式成员的生成费用。固定积分成员仍使用自己的余额。' : '一次性分配，余额用完后停止生成。可在账号列表追加或收回。'}</p>
           </div>}
           <div className="mt-5 block">
-            <label className="mb-3 block">
-              <span className="mb-2 block text-[11px] font-semibold text-[var(--fos-text-2)]">每日用量模式</span>
-              <select className="fos-input w-full" aria-label="每日用量模式"
-                value={draft.dailyPointLimit === 'unlimited' ? 'unlimited' : draft.dailyPointLimit === '0' ? 'blocked' : 'limited'}
-                onChange={(event) => onDraft({ ...draft, dailyPointLimit: event.target.value === 'unlimited' ? 'unlimited' : event.target.value === 'blocked' ? '0' : '1000' })}
-              >
-                <option value="unlimited">不限量</option>
-                <option value="blocked">0 · 禁止生成</option>
-                <option value="limited">设置每日积分上限</option>
-              </select>
-            </label>
+            <fieldset className="mb-3 min-w-0">
+              <legend className="mb-2 text-[11px] font-semibold text-[var(--fos-text-2)]">每日用量模式</legend>
+              <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+                {(['不限量', '0 · 禁止生成', '设置每日积分上限'] as const).map((label, index) => {
+                  const selected = index === (draft.dailyPointLimit === 'unlimited' ? 0 : draft.dailyPointLimit === '0' ? 1 : 2)
+                  return <button key={label} type="button" aria-pressed={selected}
+                    className={`fos-btn min-h-[44px] sm:flex-auto ${index === 2 ? 'col-span-2' : ''} ${selected ? 'fos-btn-primary' : 'fos-btn-soft'}`}
+                    onClick={() => { if (!selected) onDraft({ ...draft, dailyPointLimit: ['unlimited', '0', '1000'][index] }) }}>{label}</button>
+                })}
+              </div>
+            </fieldset>
             <label className="block">
             <span className="mb-2 block text-[11px] font-semibold text-[var(--fos-text-2)]">每日用量上限（积分）</span>
             <input

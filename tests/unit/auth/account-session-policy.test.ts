@@ -61,6 +61,32 @@ describe('account session policy', () => {
     userFindUniqueMock.mockResolvedValue(account())
   })
 
+  it('withdraws a timed leader grant on the next request after expiry', async () => {
+    const { requireUserPermission, isErrorResponse } = await import('@/lib/api-auth')
+    userFindUniqueMock.mockResolvedValue(account({ permissions: [`memberUntil:${Date.now() - 1}`], projectLeader: true }))
+    const read = await requireUserPermission(['read'])
+    expect(isErrorResponse(read)).toBe(false)
+    if (!isErrorResponse(read)) expect(read.session.user.projectLeader).toBe(false)
+    expect(await requireUserPermission(['assetWrite'])).toMatchObject({ status: 403 })
+  })
+
+  it('allows explicit viewers to read while refusing creative and project mutations, then refreshes the grant', async () => {
+    const { requireUserPermission, requireUserAuth, isErrorResponse } = await import('@/lib/api-auth')
+    const { withAccountPermissionContext } = await import('@/lib/account/request-context')
+    userFindUniqueMock.mockResolvedValue(account({ permissions: ['memberViewer'], projectLeader: true }))
+    const read = await requireUserPermission(['read'])
+    expect(isErrorResponse(read)).toBe(false)
+    if (!isErrorResponse(read)) expect(read.session.user.projectLeader).toBe(false)
+    for (const permission of ['assetWrite', 'canvasWrite', 'scriptWrite', 'projectCreate', 'storyboardWrite', 'toolboxUse'] as const) {
+      expect(await requireUserPermission([permission])).toMatchObject({ status: 403 })
+    }
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      expect(await withAccountPermissionContext(['read'], requireUserAuth, undefined, '/api/works', method)).toMatchObject({ status: 403 })
+    }
+    userFindUniqueMock.mockResolvedValue(account())
+    expect(isErrorResponse(await requireUserPermission(['assetWrite']))).toBe(false)
+  })
+
   it('allows every creative capability but still rejects account administration', async () => {
     const { requireUserPermission, isErrorResponse } = await import('@/lib/api-auth')
     for (const permission of ['assetWrite', 'scriptWrite', 'storyboardWrite', 'toolboxUse', 'canvasWrite'] as const) {

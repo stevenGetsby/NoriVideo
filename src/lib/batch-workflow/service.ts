@@ -8,8 +8,11 @@
  * - Workspace custom skills (highest immutable version) override built-ins with the same slug.
  */
 
+import { inspectRequiredReferences } from './stage-engine'
+import { currentVideoCounts } from './video-version'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
+import { pacingError } from './board-pacing'
 import { ApiError } from '@/lib/api-errors'
 import { assertWorkspaceBatchSizeAllowed } from '@/lib/payments/entitlements'
 import { customerPrice } from '@/lib/billing/enterprise-store'
@@ -288,6 +291,8 @@ export function mapWorkflowSkillRow(row: {
 }
 
 export interface WorkflowSkillSummaryDTO {
+  supportsStagedReview?: boolean
+  persistedPackage?: boolean
   packageOrigin?: WorkflowSkillDTO['packageOrigin']
   id: string
   userId: string | null
@@ -307,8 +312,12 @@ export interface WorkflowSkillSummaryDTO {
 
 /** Strips systemPrompt/fewShotExamples/qcRules/modelPreferences/outputSchema for non-admin readers. */
 export function toWorkflowSkillSummary(skill: WorkflowSkillDTO): WorkflowSkillSummaryDTO {
+  const main = skill.skillPackage?.instructions || skill.skillPackage?.files['SKILL.md'] || ''
   return {
+    ...(skill.stage === 'script_rewrite' && skill.persistedPackage && /G1/.test(main) && /G4/.test(main) &&
+      !inspectRequiredReferences(main, skill.skillPackage?.files, skill.stage).missing.length ? { supportsStagedReview: true } : {}),
     ...(skill.packageOrigin ? { packageOrigin: skill.packageOrigin } : {}),
+    ...(skill.persistedPackage && skill.packageOrigin === 'stored' && skill.skillPackage?.files['SKILL.md']?.trim() ? { persistedPackage: true } : {}),
     id: skill.id,
     userId: skill.userId,
     isBuiltin: skill.isBuiltin,
@@ -430,7 +439,8 @@ export function mapBatchItemRow(row: {
     }
   }
 
-  const stageOutputs = asRecord(row.stageOutputs) as BatchItemStageOutputs
+  const stageOutputs = {...asRecord(row.stageOutputs)} as BatchItemStageOutputs
+  if (stageOutputs.video_gen) stageOutputs.video_gen = currentVideoCounts(stageOutputs)
   const currentStage: WorkflowStage = isWorkflowStage(row.currentStage)
     ? row.currentStage
     : 'script_analysis'
@@ -665,6 +675,7 @@ export function mergeBuiltinWithPlatformOverrides(
       outputSchema: override.outputSchema,
       modelPreferences: override.modelPreferences,
       qcRules: override.qcRules,
+      ...(override.packageOrigin === 'stored' ? { packageOrigin: override.packageOrigin, persistedPackage: override.persistedPackage } : {}),
       skillPackage: override.skillPackage || (
         override.systemPrompt.trim() !== staticSkill.systemPrompt.trim()
           ? resolveSkillPackage(override)
@@ -822,7 +833,7 @@ export async function listWorkflowSkills(params: {
     customSkills = Array.from(latestBySlug.values())
   }
 
-  const dbBuiltinSkills = dbSkills.filter((s) => s.isBuiltin)
+  const dbBuiltinSkills = await hydrateWorkflowSkillsWithPackages(dbSkills.filter((s) => s.isBuiltin))
   const overriddenSlugs = new Set(customSkills.map((s) => s.slug))
   const customDefaultTrackStages = new Set(
     customSkills
@@ -3328,14 +3339,37 @@ async function hydrateBatchItemSeeds(
   })
 }
 
+// Resolve once per batch, including items appended after a binding change. No package hydration.
+export async function initialSkillBindings(ownerId: string, template: WorkflowTemplateSnapshot) {
+  const rows = await prisma.workflowSkill.findMany({
+    where: { OR: [{ userId: null }, { userId: ownerId }] },
+    orderBy: [{ version: 'desc' }, { updatedAt: 'desc' }],
+  })
+  const skills = rows.filter((r) => isWorkflowStage(r.stage)).map(mapWorkflowSkillRow)
+  const bindings: Partial<Record<WorkflowStage, Pick<WorkflowSkillDTO, 'id' | 'slug' | 'version'>>> = {}
+  for (const { stage, skillId, skillSlug } of template.stages) {
+    if (!stageUsesWorkflowSkill(stage) || (!skillId && !skillSlug)) continue
+    const candidates = skills.filter((s) => s.stage === stage)
+    // Preserve pinned platform UUIDs before collapsing versions into builtin aliases.
+    const skill = candidates.find((s) => s.id === skillId) ?? selectResolvedWorkflowSkill({
+      stage, skillId, skillSlug, track: template.track,
+      workspaceSkills: candidates.filter((s) => !s.isBuiltin),
+      builtinSkills: mergeBuiltinWithPlatformOverrides(candidates.filter((s) => s.isBuiltin), getBuiltinWorkflowSkills({ stage })),
+    })
+    if (skill) bindings[stage] = { id: skill.id, slug: skill.slug, version: skill.version }
+  }
+  return bindings
+}
+
 function buildInitialBatchItemRecord(params: {
+  bindings: Awaited<ReturnType<typeof initialSkillBindings>>
   index: number
   title: string
   inputPayload: BatchItemInputPayload
   templateSnapshot: WorkflowTemplateSnapshot
 }) {
   const firstStage = getFirstEnabledStage(params.templateSnapshot.stages)
-  const stageStates = createInitialStageStates(params.templateSnapshot)
+  const stageStates = createInitialStageStates(params.templateSnapshot, params.bindings)
   const stageOutputs: BatchItemStageOutputs = {}
   let currentStage: WorkflowStage = firstStage
 
@@ -3647,6 +3681,7 @@ export async function createBatchRun(params: {
   // BILL-049: Enforce membership maxBatchSize on ALL batch creation entry points (including POST /api/projects)
   await assertWorkspaceBatchSizeAllowed(params.workspaceOwnerId, rawItems.length)
   const hydratedSeeds = await hydrateBatchItemSeeds(params.workspaceOwnerId, rawItems)
+  const bindings = hydratedSeeds.length ? await initialSkillBindings(params.workspaceOwnerId, templateSnapshot) : {}
 
   const title = cleanText(params.input.title)
     || (hydratedSeeds.length > 0
@@ -3673,6 +3708,7 @@ export async function createBatchRun(params: {
             items: {
               create: hydratedSeeds.map((seed, index) =>
                 buildInitialBatchItemRecord({
+                  bindings,
                   index,
                   title: seed.title,
                   inputPayload: seed.inputPayload,
@@ -3913,6 +3949,10 @@ export async function updateBatchRunStageConfig(params: {
       : {}),
   }
 
+  if (params.stage === 'storyboard' && params.patch.stageParams) {
+    const error = pacingError(nextStageParams.storyboard ?? {})
+    if (error) throw new ApiError('INVALID_PARAMS', { message: error })
+  }
   const nextSnapshot: WorkflowTemplateSnapshot = {
     ...mapped.templateSnapshot,
     stages: nextStages,
@@ -4021,6 +4061,10 @@ export async function updateBatchRun(params: {
         } as StageParams
       }
     }
+    if (params.input.stageParams.storyboard) {
+      const error = pacingError(mergedParams.storyboard ?? {})
+      if (error) throw new ApiError('INVALID_PARAMS', { message: error })
+    }
     nextSnapshot = { ...nextSnapshot, stageParams: mergedParams }
     snapshotDirty = true
   }
@@ -4067,6 +4111,7 @@ export async function addItemsToBatchRun(params: {
 
   const mappedRun = mapBatchRunRow(existing)
   const hydratedSeeds = await hydrateBatchItemSeeds(params.workspaceOwnerId, params.items)
+  const bindings = await initialSkillBindings(params.workspaceOwnerId, mappedRun.templateSnapshot)
 
   const createdRows = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
     // BILL-049: Serialize concurrent POST /items against the parent batch_runs row and re-check total count
@@ -4091,6 +4136,7 @@ export async function addItemsToBatchRun(params: {
     for (let i = 0; i < hydratedSeeds.length; i += 1) {
       const seed = hydratedSeeds[i]
       const record = buildInitialBatchItemRecord({
+        bindings,
         index: startIndex + i,
         title: seed.title,
         inputPayload: seed.inputPayload,

@@ -60,8 +60,9 @@ function readRevision(row: BatchItemRow): number {
 async function readRequiredBatchItemRow(
   itemId: string,
   workspaceOwnerId?: string,
+  db: Pick<Prisma.TransactionClient, 'batchItem'> = prisma,
 ): Promise<BatchItemRow> {
-  const row = await readBatchItemRow(itemId, workspaceOwnerId)
+  const row = await readBatchItemRow(itemId, workspaceOwnerId, db)
   if (!row) {
     throw new ApiError('NOT_FOUND', { message: '工作流条目不存在或无权操作。' })
   }
@@ -73,6 +74,7 @@ async function writeRevisionCheckedPatch(
   expectedRevision: number,
   patch: BatchItemPatch,
   workspaceOwnerId?: string,
+  db: Pick<Prisma.TransactionClient, 'batchItem'> = prisma,
 ): Promise<BatchItemRow | null> {
   const data: Prisma.BatchItemUpdateManyMutationInput = {
     revision: { increment: 1 },
@@ -86,7 +88,7 @@ async function writeRevisionCheckedPatch(
     }
   }
 
-  const result = await prisma.batchItem.updateMany({
+  const result = await db.batchItem.updateMany({
     where: {
       id: itemId,
       revision: expectedRevision,
@@ -95,20 +97,21 @@ async function writeRevisionCheckedPatch(
     data,
   })
   if (result.count === 0) return null
-  return await readRequiredBatchItemRow(itemId, workspaceOwnerId)
+  return await readRequiredBatchItemRow(itemId, workspaceOwnerId, db)
 }
 
 /** Returns the newest raw row, or null when absent / outside the workspace. */
 export async function readBatchItemRow(
   itemId: string,
   workspaceOwnerId?: string,
+  db: Pick<Prisma.TransactionClient, 'batchItem'> = prisma,
 ): Promise<BatchItemRow | null> {
   if (workspaceOwnerId) {
-    return await prisma.batchItem.findFirst({
+    return await db.batchItem.findFirst({
       where: { id: itemId, batchRun: { userId: workspaceOwnerId, deletedAt: null } },
     })
   }
-  return await prisma.batchItem.findUnique({ where: { id: itemId, batchRun: { deletedAt: null } } })
+  return await db.batchItem.findUnique({ where: { id: itemId, batchRun: { deletedAt: null } } })
 }
 
 /** Single-attempt user write; empty patches return the current row without writing. */
@@ -117,15 +120,16 @@ export async function updateBatchItemForUser(params: {
   expectedRevision: number
   patch: BatchItemPatch
   workspaceOwnerId?: string
+  tx?: Prisma.TransactionClient
 }): Promise<BatchItemRow> {
-  const current = await readRequiredBatchItemRow(params.itemId, params.workspaceOwnerId)
+  const current = await readRequiredBatchItemRow(params.itemId, params.workspaceOwnerId, params.tx)
   const revision = readRevision(current)
   if (revision !== params.expectedRevision) {
     throw staleRevision(params.itemId, params.expectedRevision)
   }
   if (Object.values(params.patch).every((value) => value === undefined)) return current
 
-  const updated = await writeRevisionCheckedPatch(params.itemId, revision, params.patch, params.workspaceOwnerId)
+  const updated = await writeRevisionCheckedPatch(params.itemId, revision, params.patch, params.workspaceOwnerId, params.tx)
   if (!updated) throw staleRevision(params.itemId, params.expectedRevision)
   return updated
 }

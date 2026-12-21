@@ -89,7 +89,7 @@ export async function handleAssetHubModifyTask(job: Job<TaskJobData>) {
   const payload = (job.data.payload || {}) as AnyObj
   const userId = job.data.userId
   const db = prisma as unknown as AssetHubModifyDb
-  const userModels = await getUserModels(userId)
+  const userModels = await getUserModels(userId, 'assets')
   // BILL-057: Pin imageModel from billed payload instead of re-reading live DB editModel
   const payloadEditModel = typeof payload.imageModel === 'string' && payload.imageModel.trim() ? payload.imageModel.trim() : null
   const editModel = payloadEditModel || userModels.editModel

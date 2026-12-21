@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { prisma } from '@/lib/prisma'
 import { buildMockRequest } from '../../helpers/request'
+import { isComposeFixture } from '../../helpers/compose-fixture'
 const enabled = process.env.NORI_ASSETS_DB_TEST === '1'
 const state = vi.hoisted(() => ({ owner: '' }))
 vi.mock('@/lib/api-auth', () => ({
@@ -17,7 +18,7 @@ async function change(id: string, body: unknown) {
 describe.skipIf(!enabled)('role/audio bindings in disposable real MySQL', () => {
   beforeEach(async () => {
     const url = new URL(process.env.DATABASE_URL || '')
-    if (url.hostname !== 'nori-assets-test-mysql-20261014' || url.pathname !== '/nori_assets_check') throw new Error('Refusing non-disposable database')
+    if (!isComposeFixture(url) && (url.hostname !== 'nori-assets-test-mysql-20261014' || url.pathname !== '/nori_assets_check')) throw new Error('Refusing non-disposable database')
     state.owner = `voice-owner-${randomUUID()}`
     imageId = randomUUID(); audioId = randomUUID()
     await prisma.frameosMaterial.createMany({ data: [

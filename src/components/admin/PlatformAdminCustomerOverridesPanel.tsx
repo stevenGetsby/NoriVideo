@@ -1,6 +1,8 @@
 'use client'
 
 import { useMemo, useState } from 'react'
+import { FosFilterSelect } from '@/components/frameos/FosFilterSelect'
+import { confirmAction } from '@/lib/ui/feedback'
 import { AppIcon, ShieldCheck } from '@/components/ui/icons'
 import { AdminSearch } from '@/components/admin/PlatformAdminShell'
 import {
@@ -14,10 +16,8 @@ import {
   type ServiceConfig,
 } from '@/components/admin/platform-admin-services'
 
-function roleLabel(role: string): string {
-  if (role === 'super_admin') return '超级管理员'
-  if (role === 'admin' || role === 'ADMIN') return '团队主账号'
-  return '普通账号'
+function roleLabel(user: ModelViewUser): string {
+  return user.identity || (user.workspaceOwnerId ? '团队成员' : '账号')
 }
 
 export function PlatformAdminCustomerOverridesPanel(props: {
@@ -34,7 +34,6 @@ export function PlatformAdminCustomerOverridesPanel(props: {
   const [typeFilter, setTypeFilter] = useState<'all' | CatalogModelType>('all')
   const [onlyOverridden, setOnlyOverridden] = useState(false)
   const [routeSearch, setRouteSearch] = useState('')
-  const [internalPick, setInternalPick] = useState('')
   const [internalInput, setInternalInput] = useState('')
 
   const catalogRoutes = useMemo(() => config.catalogRoutes ?? [], [config.catalogRoutes])
@@ -119,17 +118,32 @@ export function PlatformAdminCustomerOverridesPanel(props: {
     if (!id || internalUserIds.includes(id) || internalUserIds.length >= 100) return
     markConfig((current) => ({
       ...current,
+      internalModelTeamOwnerIds: current.internalModelTeamOwnerIds ?? current.internalModelViewUserIds ?? [],
       internalModelViewUserIds: [...(current.internalModelViewUserIds ?? []), id],
     }))
     setInternalInput('')
-    setInternalPick('')
   }
 
   const removeInternalViewer = (id: string) => {
     markConfig((current) => ({
       ...current,
       internalModelViewUserIds: (current.internalModelViewUserIds ?? []).filter((item) => item !== id),
+      internalModelTeamOwnerIds: (current.internalModelTeamOwnerIds ?? current.internalModelViewUserIds ?? []).filter(item => item !== id),
     }))
+  }
+
+  const changeScope = async (id: string, includeTeam: boolean) => {
+    if (!await confirmAction({
+      title: includeTeam ? '允许子账号继承内部模型权限？' : '改为仅本人可见？',
+      message: `账号「${userById.get(id)?.name || id}」${includeTeam ? '的现有及未来子账号将可查看和选择内部模型。' : '的子账号将停止继承此授权，可能影响模型选择。'}已启用团队映射的成员继续使用映射目录。保存后生效。`,
+      confirmLabel: includeTeam ? '允许继承' : '仅本人',
+    })) return
+    markConfig(current => {
+      const shared = new Set(current.internalModelTeamOwnerIds ?? current.internalModelViewUserIds ?? [])
+      if (includeTeam) shared.add(id)
+      else shared.delete(id)
+      return { ...current, internalModelTeamOwnerIds: (current.internalModelViewUserIds ?? []).filter(key => shared.has(key)) }
+    })
   }
 
   const normalizedSearch = routeSearch.trim().toLowerCase()
@@ -388,7 +402,7 @@ export function PlatformAdminCustomerOverridesPanel(props: {
           <div>
             <span className="nori-admin-step">{showJumpbar ? '03-B' : '内部白名单'}</span>
             <h2 id="internal-whitelist-title">内部直连调试白名单</h2>
-            <p>名单内内部账号（如 caoshuang）及其未配团队映射的子账号，可直选所有已配密钥的原始供应商模型（最多 100 个）。</p>
+            <p>新增授权默认仅本人可见。原有授权保留原范围，启用团队映射的成员优先使用映射目录。此处不修改企业价格或积分。</p>
           </div>
           <span className="nori-admin-pill is-internal"><i />已添加 {internalUserIds.length} 人</span>
         </div>
@@ -396,11 +410,13 @@ export function PlatformAdminCustomerOverridesPanel(props: {
           <div className="flex flex-wrap gap-2">
             {internalUserIds.length > 0 ? internalUserIds.map((userId) => {
               const user = userById.get(userId)
+              const shared = (config.internalModelTeamOwnerIds ?? internalUserIds).includes(userId)
               return (
-                <span key={userId} className="nori-admin-viewer-chip">
+                <span key={userId} className="nori-admin-viewer-chip max-w-full flex-wrap [overflow-wrap:anywhere]">
                   <span className="nori-admin-viewer-avatar" aria-hidden="true">{(user?.name || userId).slice(0, 1).toUpperCase()}</span>
-                  <strong>{user ? `${user.name}（${roleLabel(user.role)}）` : '账号'}</strong>
+                  <strong>{user ? `${user.name}（${roleLabel(user)}）` : '账号'}</strong>
                   <code className="text-[10.5px] opacity-65">{userId}</code>
+                  <button type="button" aria-pressed={shared} className="nori-admin-pill" onClick={() => void changeScope(userId, !shared)}>{shared ? '含子账号' : '仅本人'} · 修改</button>
                   <button type="button" className="nori-admin-viewer-remove" aria-label={`移除 ${user?.name || userId}`} onClick={() => removeInternalViewer(userId)}>×</button>
                 </span>
               )
@@ -408,19 +424,16 @@ export function PlatformAdminCustomerOverridesPanel(props: {
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             {selectableInternalUsers.length > 0 ? (
-              <select
-                aria-label="选择要加入内部白名单的账号"
-                className="fos-input nori-admin-input-dense w-auto min-w-[240px]"
-                value={internalPick}
-                onChange={(event) => { if (event.target.value) addInternalViewer(event.target.value) }}
-              >
-                <option value="">从管理员/主账号快速添加…</option>
-                {selectableInternalUsers.map((user) => (
-                  <option key={user.id} value={user.id}>
-                    {`${user.name}（${roleLabel(user.role)}）· ${user.id.slice(0, 8)}`}
-                  </option>
-                ))}
-              </select>
+              <FosFilterSelect
+                ariaLabel="选择要加入内部白名单的账号"
+                className="w-full min-w-0 sm:w-64"
+                value=""
+                searchable
+                allowClear={false}
+                placeholder="选择主账号"
+                options={selectableInternalUsers.map(user => ({ value: user.id, label: `${user.name}（${roleLabel(user)}）· ${user.id.slice(0, 8)}` }))}
+                onChange={addInternalViewer}
+              />
             ) : null}
             <input
               type="text"

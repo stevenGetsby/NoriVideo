@@ -1,3 +1,4 @@
+import { isReverseLocation } from '@/lib/batch-workflow/asset-safety'
 import { formatPointsFromCny, formatRemaining } from '@/lib/batch-workflow/progress-estimate'
 import type { BatchItemDTO, WorkflowStage } from '@/lib/batch-workflow/types'
 import {
@@ -217,7 +218,10 @@ function deriveCore(input: DeriveActionBarInput): CoreState {
     const s5 = item.stageOutputs.video_gen
     const s4 = item.stageOutputs.storyboard
     const total = s5?.totalCount ?? s4?.shots.length ?? 0
-    const remaining = s5 ? Math.max(0, s5.totalCount - s5.readyCount) : total
+    const missing = s5 ? Math.max(0, s5.totalCount - s5.readyCount) : total
+    const remaining = s5?.shots?.length
+      ? Math.min(missing, s5.shots.filter(s => !s.takes?.some(t => ['ready','queued','processing'].includes(t.status))).length)
+      : missing
     if (!item.stageOutputs.storyboard || total === 0) {
       return {
         summary,
@@ -240,6 +244,7 @@ function deriveCore(input: DeriveActionBarInput): CoreState {
         },
       }
     }
+    if (missing > 0) return { summary, primary: {kind:'none', label:'请核对已有视频', disabled:true, footnote:'可在审片区沿用历史视频，或选镜重新生成。'} }
     return {
       summary,
       primary: { kind: 'none', label: '成片已就绪', disabled: true },
@@ -248,8 +253,7 @@ function deriveCore(input: DeriveActionBarInput): CoreState {
 
   if (stage === 'asset_extraction') {
     const s3 = item.stageOutputs.asset_extraction
-    const hasAssetList = Boolean(s3 && s3.items.length > 0)
-    if (!hasAssetList) {
+    if (!s3?.items.length) {
       const blockReason = getStageRunBlockReason(item, stage)
       return {
         summary,
@@ -261,7 +265,8 @@ function deriveCore(input: DeriveActionBarInput): CoreState {
         },
       }
     }
-    const missing = Math.max(0, (s3?.totalCount ?? 0) - (s3?.readyCount ?? 0))
+    const manualOnly = s3.items.filter(a => isReverseLocation(a) && a.status !== 'ready' && a.status !== 'reused').length
+    const missing = Math.max(0, s3.totalCount - s3.readyCount - manualOnly)
     if (missing > 0) {
       return {
         summary,

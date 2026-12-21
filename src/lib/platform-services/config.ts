@@ -1,3 +1,4 @@
+import { validateModuleDefaults } from './module-defaults'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
@@ -101,6 +102,7 @@ export interface PlatformStorageConfig {
 }
 
 export interface PlatformServiceConfigResponse {
+  moduleDefaults?: Record<string,string>
   sourceFile: string
   updatedAt: string | null
   providers: PlatformServiceProvider[]
@@ -121,6 +123,7 @@ export interface PlatformServiceConfigResponse {
   modelRouting: Record<NoriBusinessModelKey | typeof CANVAS_AGENT_SELECTION_KEY, string>
   modelEnabled: Record<string, boolean>
   internalModelViewUserIds: string[]
+  internalModelTeamOwnerIds?: string[]
   customerVisibleModels: Record<string, boolean>
   customerModelOverrides: Record<string, Record<string, boolean>>
   customerModelRoutingOverrides: Record<string, Record<string, string>>
@@ -1108,6 +1111,9 @@ function materializeEnvironmentConfig(raw: ServiceConfig): ServiceConfig {
     config.llm.providers,
   )
   config.llm.internalModelViewUserIds = normalizeInternalModelViewUserIds(config.llm.internalModelViewUserIds)
+  config.llm.internalModelTeamOwnerIds = config.llm.internalModelTeamOwnerIds === undefined
+    ? [...config.llm.internalModelViewUserIds]
+    : normalizeInternalModelViewUserIds(config.llm.internalModelTeamOwnerIds).filter(id => config.llm!.internalModelViewUserIds!.includes(id))
   config.llm.customerVisibleModels = materializeCustomerVisibleModels(
     config.llm.customerVisibleModels,
     config.llm.modelRouting,
@@ -1394,6 +1400,13 @@ function normalizeAgentModels(raw: unknown): Record<string, CanvasAgentModelSett
 export async function savePlatformServiceConfig(input: unknown): Promise<PlatformServiceConfigResponse> {
   if (!isRecord(input)) throw new Error('SERVICE_CONFIG_INVALID: payload')
   const current = readMaterializedPlatformServiceConfig()
+  if (input.defaultsOnly === true) {
+    if (input.expectedUpdatedAt === undefined) throw Error('SERVICE_CONFIG_INVALID: 请刷新后再保存默认模型')
+    const raw = readServiceConfig()
+    const moduleDefaults = validateModuleDefaults(input.moduleDefaults, current.llm?.catalogRoutes ?? [], raw.llm?.moduleDefaults)
+    await writeServiceConfigFile({...raw, llm:{...raw.llm,moduleDefaults}}, input.expectedUpdatedAt)
+    return getPlatformServiceConfigResponse()
+  }
   const rawProviders = (Array.isArray(input.providers) ? input.providers : [])
     .filter((provider) => !(isRecord(provider) && LEGACY_IGNORED_PROVIDER_IDS.has(string(provider.id).toLowerCase())))
   for (const provider of rawProviders) {
@@ -1461,6 +1474,13 @@ export async function savePlatformServiceConfig(input: unknown): Promise<Platfor
     }
     internalModelViewUserIds = normalizedIds
   }
+  // Older clients omit scope. Keep inherited grants only for existing entries.
+  const previousTeamIds = current.llm?.internalModelTeamOwnerIds ?? current.llm?.internalModelViewUserIds ?? []
+  const requestedTeamIds = input.internalModelTeamOwnerIds
+  if (requestedTeamIds !== undefined && (!Array.isArray(requestedTeamIds) || requestedTeamIds.some(id => typeof id !== 'string' || !internalModelViewUserIds.includes(id)))) {
+    throw new Error('SERVICE_CONFIG_INVALID: 团队继承范围必须在内部模型白名单内')
+  }
+  const internalModelTeamOwnerIds = internalModelViewUserIds.filter(id => (requestedTeamIds ?? previousTeamIds).includes(id))
   const customerVisibleModels = { ...(current.llm?.customerVisibleModels || {}) }
   if (input.customerVisibleModels !== undefined) {
     if (!isRecord(input.customerVisibleModels)) {
@@ -1630,11 +1650,13 @@ export async function savePlatformServiceConfig(input: unknown): Promise<Platfor
       providers,
       models,
       defaultModels: finalDefaultModels,
+      moduleDefaults: validateModuleDefaults(input.moduleDefaults === undefined ? current.llm?.moduleDefaults ?? {} : input.moduleDefaults, finalCatalogRoutes, current.llm?.moduleDefaults),
       catalogRoutes: finalCatalogRoutes,
       customerRouteOverrides: finalCustomerRouteOverrides,
       modelRouting: finalModelRouting,
       modelEnabled: finalModelEnabled,
       internalModelViewUserIds,
+      internalModelTeamOwnerIds,
       customerVisibleModels: finalCustomerVisibleModels,
       customerModelOverrides: finalCustomerModelOverrides,
       customerModelRoutingOverrides: finalCustomerModelRoutingOverrides,
@@ -1652,16 +1674,25 @@ export async function savePlatformServiceConfig(input: unknown): Promise<Platfor
     }
   }
 
-  await writeServiceConfigFile(next)
+  await writeServiceConfigFile(next, input.expectedUpdatedAt)
   return getPlatformServiceConfigResponse()
 }
 
-async function writeServiceConfigFile(next: ServiceConfig): Promise<void> {
+async function writeServiceConfigFile(next: ServiceConfig, expectedUpdatedAt?:unknown): Promise<void> {
   const targetPath = resolveWritablePath()
   await fsp.mkdir(path.dirname(targetPath), { recursive: true })
   const temporaryPath = `${targetPath}.${process.pid}.${randomUUID()}.tmp`
   await fsp.writeFile(temporaryPath, `${JSON.stringify(next, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
-  await fsp.rename(temporaryPath, targetPath)
+  try {
+    const actual = fs.existsSync(targetPath) ? fs.statSync(targetPath).mtime.toISOString() : null
+    if (expectedUpdatedAt !== undefined && actual !== expectedUpdatedAt) {
+      throw Error('SERVICE_CONFIG_INVALID: 服务配置已被更新，请刷新页面后重新核对。')
+    }
+    fs.renameSync(temporaryPath, targetPath)
+  } catch (error) {
+    await fsp.unlink(temporaryPath).catch(()=>undefined)
+    throw error
+  }
   await fsp.chmod(targetPath, 0o600)
   resetServiceConfigCache()
   resetStorageProvider()
@@ -1714,6 +1745,7 @@ export function getPlatformServiceConfigResponse(): PlatformServiceConfigRespons
     })),
     models,
     defaultModels: config.llm?.defaultModels || {},
+    moduleDefaults: config.llm?.moduleDefaults || {},
     catalogRoutes,
     customerRouteOverrides,
     businessModels: listNoriBusinessModels().map((model) => {
@@ -1730,6 +1762,7 @@ export function getPlatformServiceConfigResponse(): PlatformServiceConfigRespons
     modelRouting: { ...modelRouting, [CANVAS_AGENT_SELECTION_KEY]: canvasAgentModelCatalog.defaultModelKey ?? '' },
     modelEnabled: config.llm?.modelEnabled || {},
     internalModelViewUserIds: config.llm?.internalModelViewUserIds || [],
+    internalModelTeamOwnerIds: config.llm?.internalModelTeamOwnerIds ?? config.llm?.internalModelViewUserIds ?? [],
     customerVisibleModels: config.llm?.customerVisibleModels || {},
     customerModelOverrides: config.llm?.customerModelOverrides || {},
     customerModelRoutingOverrides: config.llm?.customerModelRoutingOverrides || {},

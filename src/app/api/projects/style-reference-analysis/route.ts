@@ -61,7 +61,7 @@ export const POST = apiHandler(async (request: NextRequest) => {
   }
 
   const references = await prepareProjectStyleReferences(form)
-  const models = await getUserModelConfig(authResult.session.user.id)
+  const models = await getUserModelConfig(authResult.session.user.id, 'style')
   if (!models.analysisModel) {
     throw new ApiError('INVALID_PARAMS', {
       code: 'ANALYSIS_MODEL_NOT_CONFIGURED',

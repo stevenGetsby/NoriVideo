@@ -7,6 +7,7 @@ import { planReferences, suggestReferences } from '@/lib/batch-workflow/referenc
 import { adaptStageRows, PackageFormatError } from '@/lib/batch-workflow/skill-output'
 import { spokenText } from '@/lib/skill-agent/shot-timeline.mjs'
 import type { BatchItemDTO, WorkflowSkillDTO } from '@/lib/batch-workflow/types'
+vi.mock('@/lib/ui/feedback', () => ({ confirmAction: vi.fn(async () => true) }))
 const main = '[cloud](docs/weather.md) for weather scenes'
 const files = {
   'SKILL.md': main,

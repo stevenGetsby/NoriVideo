@@ -3,6 +3,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { prisma } from '@/lib/prisma'
 import { buildMockRequest } from '../../helpers/request'
 
+import { isComposeFixture } from '../../helpers/compose-fixture'
 const enabled = process.env.NORI_ASSETS_DB_TEST === '1'
 const state = vi.hoisted(() => ({ owner: '', member: '' }))
 
@@ -34,7 +35,7 @@ describe.skipIf(!enabled)('shared project summary and billing scopes against dis
 
   beforeEach(async () => {
     const database = new URL(process.env.DATABASE_URL || '')
-    if (database.hostname !== '127.0.0.1' || database.port !== '33079' || database.pathname !== '/nori_assets_check') {
+    if (!isComposeFixture(database) && (database.hostname !== '127.0.0.1' || database.port !== '33079' || database.pathname !== '/nori_assets_check')) {
       throw new Error('Refusing shared summary fixtures outside the disposable MySQL database')
     }
     state.owner = `owner-${randomUUID()}`

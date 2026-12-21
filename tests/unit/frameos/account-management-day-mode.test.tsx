@@ -211,6 +211,7 @@ describe('FosAccountManagement Day-mode sticky column & contrast polish', () => 
       expect(row.querySelector('.member-detail')).toBeNull()
       await act(async () => { buttons[2].click() })
       expect(table?.querySelectorAll('.member-detail')).toHaveLength(1)
+      expect(row.querySelector('.member-detail')?.textContent).toContain('成员权限与计费')
       expect(row.querySelector('.member-detail')?.textContent).toContain('编辑与设置额度')
       expect(row.querySelector('.member-detail')?.textContent).toContain('删除')
     }
@@ -221,6 +222,26 @@ describe('FosAccountManagement Day-mode sticky column & contrast polish', () => 
     expect(html).not.toContain('text-emerald-200')
     expect(html).not.toContain('text-emerald-300')
     expect(html).not.toContain('text-red-300')
+  })
+
+  it('keeps status and daily choices available after a mobile viewport resize without submitting', () => {
+    const onDraft = vi.fn()
+    const onSubmit = vi.fn()
+    act(() => {
+      root.render(<AccountDialog mode="edit" operatorRole="admin" target={WORKSPACES_PAYLOAD.workspaces[0].subaccounts[0]}
+        draft={{accountType:'subaccount',managerId:'manager-1',username:'alice',password:'',projectLeader:false,
+          status:'active',coinCredits:'0',pointCredits:'0',dailyPointLimit:'1200',pointMode:'allocated'}}
+        workspaces={WORKSPACES_PAYLOAD.workspaces} saving={false} error="" onDraft={onDraft} onClose={() => {}} onSubmit={onSubmit} />)
+    })
+    const button = (label:string) => Array.from(host.querySelectorAll('button')).find(b=>b.textContent===label)!
+    expect(button('启用').getAttribute('aria-pressed')).toBe('true')
+    act(() => { button('设置每日积分上限').click() })
+    expect(onDraft).not.toHaveBeenCalled()
+    for (const [label, change] of [['停用',{status:'disabled'}],['不限量',{dailyPointLimit:'unlimited'}],['0 · 禁止生成',{dailyPointLimit:'0'}]] as const) {
+      act(() => { window.dispatchEvent(new Event('resize')); button(label).click() })
+      expect(onDraft).toHaveBeenLastCalledWith(expect.objectContaining(change))
+    }
+    expect(onSubmit).not.toHaveBeenCalled()
   })
 
   it('uses semantic FrameOS tokens in DailyUsageCell and parts dialogs across states', () => {

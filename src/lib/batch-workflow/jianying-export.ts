@@ -99,6 +99,7 @@ export function resolveAdoptedReadyTake(shot: VideoGenShotEntry): { take: VideoS
   return null
 }
 
+import { takeMatch, usableMatch } from './video-version'
 import { workflowFilename } from '@/lib/frameos/generation-source'
 
 export function collectReadyWorkflowExportClips(
@@ -119,6 +120,7 @@ export function collectReadyWorkflowExportClips(
     const adopted = resolveAdoptedReadyTake(shot)
     if (!adopted) continue
     const sb = storyboardByShotId.get(shot.shotId)
+    if (item.stageOutputs.storyboard && !usableMatch(takeMatch(adopted.take,sb,item.stageOutputs.asset_extraction?.items))) continue
     const orderIndex = ready.length + 1
     const pad = String(orderIndex).padStart(2, '0')
     const rawTitle = (shot.title || sb?.title || `镜头${shot.shotIndex}`).trim()

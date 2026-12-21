@@ -52,4 +52,9 @@ html body .nori-admin .nori-admin-content:has(.admin-sections) { overflow: visib
   html body .nori-admin .nori-admin-header :is(.nori-admin-environment,.nori-admin-breadcrumb,.nori-admin-role-pill,.nori-admin-brand-badge) { display: none; }
   html body .nori-admin .nori-admin-panel-body { padding: 14px; }
   html body .nori-admin .nori-admin-actions { flex-wrap: wrap; }
+  .nori-admin :is(.nori-admin-seg, .nori-admin-filter-row, .nori-admin-search, .nori-admin-toolbar-bar > *) { min-width: 0; max-width: 100%; }
+  .nori-admin :is(.nori-admin-seg, .nori-admin-filter-row) { flex-wrap: wrap; }
+  .nori-admin .nori-admin-seg-btn { flex: 1 0 auto; min-height: 40px; justify-content: center; }
+  .nori-admin .nori-admin-mobile-nav, .nori-admin .admin-sections { scroll-padding-inline: 8px; scroll-snap-type: x proximity; }
+  .nori-admin .nori-admin-mobile-nav a, .nori-admin .admin-sections button { min-height: 42px; scroll-snap-align: start; }
 }

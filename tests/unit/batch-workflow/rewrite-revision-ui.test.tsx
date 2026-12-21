@@ -30,6 +30,8 @@ it('keeps past reports visible and binds paid requests to selected issues and a 
     expect(host.textContent).toContain('¥0.4122')
     expect(host.querySelectorAll('input')).toHaveLength(1)
     const button=host.querySelector('button')!
+    expect(button.disabled).toBe(false)
+    await act(async()=>host.querySelector('input')!.click())
     expect(button.disabled).toBe(true)
     await act(async()=>host.querySelector('input')!.click())
     vi.mocked(confirmAction).mockResolvedValueOnce(false).mockResolvedValueOnce(true)

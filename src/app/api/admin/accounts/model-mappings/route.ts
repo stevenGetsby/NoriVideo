@@ -1,3 +1,4 @@
+import { accountIdentity } from '@/lib/account/identity'
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireUserAuth, isErrorResponse } from '@/lib/api-auth'
@@ -60,7 +61,7 @@ function assertTeamManager(session: {
 }
 
 async function listManagerSubaccounts(managerId: string) {
-  return await prisma.user.findMany({
+  const rows = await prisma.user.findMany({
     where: {
       id: { not: managerId },
       OR: [
@@ -74,9 +75,12 @@ async function listManagerSubaccounts(managerId: string) {
       name: true,
       role: true,
       roleLabel: true,
+      permissions: true,
+      projectLeader: true,
       status: true,
     },
   })
+  return rows.map(row => ({ ...row, identity: accountIdentity(row) }))
 }
 
 function buildManagerAvailableModels(viewer: ModelViewerContext) {
@@ -115,6 +119,7 @@ export const GET = apiHandler(async () => {
     modelViewMode,
     availableModels,
     subaccounts: subaccounts.map((item) => ({
+      identity: item.identity,
       id: item.id,
       username: item.name,
       role: item.role,
@@ -261,6 +266,7 @@ export const PUT = apiHandler(async (request: NextRequest) => {
     modelViewMode,
     availableModels,
     subaccounts: subaccounts.map((item) => ({
+      identity: item.identity,
       id: item.id,
       username: item.name,
       role: item.role,

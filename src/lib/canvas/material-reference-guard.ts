@@ -161,14 +161,39 @@ export async function findCanvasMaterialsReferences(
 ): Promise<Map<string, CanvasMaterialReferenceSummary>> {
   if (materials.length === 0) return new Map()
   const { canvases, templates } = await readCanvasMaterialReferences(tx, workspaceOwnerId, false)
-  return new Map(materials.map((material) => [
-    material.id,
-    summarizeCanvasMaterialReferences(
-      [material.id, material.resultUrl || '', material.storageKey || ''],
-      canvases,
-      templates,
-    ),
-  ]))
+  // A library filter can contain thousands of materials. Traverse each live
+  // document once and count a material at most once per canvas or template.
+  const byToken = new Map<string, Set<string>>()
+  const results = new Map<string, CanvasMaterialReferenceSummary>()
+  for (const material of materials) {
+    results.set(material.id, { referenced: false, counts: { currentCanvases: 0, workflowTemplates: 0, historySnapshots: 0 } })
+    for (const value of [material.id, material.resultUrl, material.storageKey]) {
+      const token = value?.trim()
+      if (!token) continue
+      const matches = byToken.get(token) || new Set<string>()
+      matches.add(material.id)
+      byToken.set(token, matches)
+    }
+  }
+  function countDocument(document: unknown, kind: 'currentCanvases' | 'workflowTemplates') {
+    const found = new Set<string>()
+    function visit(value: unknown) {
+      if (typeof value === 'string') {
+        for (const id of byToken.get(value) || []) found.add(id)
+      } else if (value && typeof value === 'object') {
+        for (const child of Object.values(value)) visit(child)
+      }
+    }
+    visit(document)
+    for (const id of found) {
+      const result = results.get(id)!
+      result.referenced = true
+      result.counts[kind]++
+    }
+  }
+  for (const canvas of canvases) countDocument(canvas.nodes, 'currentCanvases')
+  for (const template of templates) countDocument([template.nodes, template.edges, template.studioDocuments], 'workflowTemplates')
+  return results
 }
 
 export async function findCanvasMaterialReferences(

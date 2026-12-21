@@ -681,7 +681,7 @@ export function MaterialPickerDialog({
                         <div className="flex items-center justify-between gap-2 px-2.5 pb-2 pt-1.5 text-[9px] text-[var(--fos-text-4)]"><span className="min-w-0 truncate">{material.ownerName || '未记录创建者'}</span><span className="shrink-0">{formatDate(material.createdAt)}</span></div>
                       </button>
                       {browsingTrash ? (
-                        <button type="button" disabled={!canManageMaterials || material.canEdit === false} aria-label={`恢复 ${material.title || '素材'}`} title={canManageMaterials ? '恢复素材' : '恢复需要资产编辑权限'} className="absolute left-2 top-2 flex items-center gap-1 rounded-md border border-[var(--fos-border-mid)] bg-[rgb(var(--nori-bg-2)/0.94)] px-2 py-1.5 text-[10px] font-semibold text-[var(--fos-text-1)] hover:bg-[var(--fos-bg-3)] disabled:cursor-not-allowed disabled:opacity-40" onClick={() => void restoreMaterial(material)}><AppIcon name="refresh" className="h-3.5 w-3.5" />恢复</button>
+                        <button type="button" disabled={!canManageMaterials || material.canEdit === false || material.canTrash === false} aria-label={`恢复 ${material.title || '素材'}`} title={canManageMaterials ? '恢复素材' : '恢复需要资产编辑权限'} className="absolute left-2 top-2 flex items-center gap-1 rounded-md border border-[var(--fos-border-mid)] bg-[rgb(var(--nori-bg-2)/0.94)] px-2 py-1.5 text-[10px] font-semibold text-[var(--fos-text-1)] hover:bg-[var(--fos-bg-3)] disabled:cursor-not-allowed disabled:opacity-40" onClick={() => void restoreMaterial(material)}><AppIcon name="refresh" className="h-3.5 w-3.5" />恢复</button>
                       ) : null}
                     </article>
                   )

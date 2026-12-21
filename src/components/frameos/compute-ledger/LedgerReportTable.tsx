@@ -133,7 +133,7 @@ export function LedgerReportTable({ view, refreshToken, onStatus }: LedgerPanelP
 
   const filterBar = (
     <div className="mb-4 flex flex-wrap items-center gap-3">
-      <span className="flex items-center gap-2">
+      <span className="flex max-w-full flex-wrap items-center gap-2">
         <input type="date" className="fos-input" style={{ width: 150 }} value={from} max={to} onChange={(event) => { setFrom(event.target.value); setPage(1) }} />
         <span className="text-white/40">—</span>
         <input type="date" className="fos-input" style={{ width: 150 }} value={to} min={from} onChange={(event) => { setTo(event.target.value); setPage(1) }} />

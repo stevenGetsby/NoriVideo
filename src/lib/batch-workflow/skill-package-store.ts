@@ -123,13 +123,16 @@ export async function hydrateWorkflowSkillsWithPackages(
   const diskMap = loadAllDiskSkillPackages()
 
   return skills.map((skill) => {
+    // Platform aliases have already been hydrated under their database ID.
+    // Rebuilding from the prompt here would silently discard their references.
+    if (skill.id.startsWith('builtin-skill:') && skill.packageOrigin === 'stored' && skill.skillPackage) return skill
     const persisted = persistedMap.get(skill.id)
     if (persisted) {
       const normalized = normalizeSkillPackage(
         { dirName: persisted.dirName, files: persisted.files },
         skill,
       )
-      return { ...skill, packageOrigin: 'stored', skillPackage: normalized, ...(process.env.WORKFLOW_PACKAGE_AGENT_ACTOR && process.env.WORKFLOW_PACKAGE_AGENT_IDS?.split(',').includes(skill.id) ? { persistedPackage: true } : {}) }
+      return { ...skill, packageOrigin: 'stored', skillPackage: normalized, persistedPackage: Boolean(persisted.files['SKILL.md']?.trim()) }
     }
 
     if (skill.isBuiltin && isStaticBuiltinSkillSlug(skill.slug, skill.stage)) {

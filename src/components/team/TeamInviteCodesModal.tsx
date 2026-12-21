@@ -1,128 +1,140 @@
 'use client'
-
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { TEAM_BATCH_LIMIT } from '@/lib/account/team-limits'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useLocale } from 'next-intl'
+import { TEAM_BATCH_LIMIT } from '@/lib/account/team-limits'
+import { defaultControls } from '@/lib/account/member-controls'
+import { MAX_DAILY_POINT_LIMIT } from '@/lib/billing/daily-limit-policy'
 import { ViewportDialogLayer } from '@/components/frameos/ViewportDialogLayer'
+import { useDialogDismiss } from '@/components/frameos/use-dialog-dismiss'
 import '@/components/frameos/team-accounts.css'
-import { AppIcon } from '@/components/ui/icons'
 import { apiFetch } from '@/lib/api-fetch'
 import { readApiErrorMessage } from '@/lib/api/read-error-message'
-import { copyTextToClipboard } from '@/lib/ui/clipboard'
-import { notify } from '@/lib/ui/feedback'
+import { confirmAction, notify } from '@/lib/ui/feedback'
+import { InviteRow, type TeamInviteRow } from './InviteRow'
 
-interface TeamInviteRow {
-  id: string
-  code: string
-  displayCode: string
-  label: string
-  maxUses: number
-  usedCount: number
-  expiresAt: string | null
-  expired: boolean
-  defaultPointMode: string
-  status: string
-  createdAt: string
+type Result = {
+  teamName: string
+  usedSeats: number
+  seatLimit: number
+  remainingSeats: number
+  teamSeatsFrozen: boolean
+  codes: TeamInviteRow[]
+  works: { id: string; name: string }[]
+  hasMore: boolean
 }
-
+const states = [
+  ['', '全部'],
+  ['active', '生效中'],
+  ['paused', '已暂停'],
+  ['expired', '已过期'],
+  ['exhausted', '已用完'],
+  ['revoked', '已撤销'],
+]
+const field = 'fos-input mt-1 w-full min-w-0 py-1.5 text-xs'
+function pill(on: boolean) {
+  return `fos-btn fos-btn-sm ${on ? 'fos-btn-primary' : 'fos-btn-ghost'}`
+}
 export function TeamInviteCodesModal({ onClose }: { onClose: () => void }) {
   const locale = useLocale()
+  const [data, setData] = useState<Result>()
+  const [busy, setBusy] = useState(false)
+  const saving = useRef(false)
   const [loading, setLoading] = useState(true)
-  const [creating, setCreating] = useState(false)
-  const creatingRef = useRef(false)
-  const [revokingId, setRevokingId] = useState('')
   const [error, setError] = useState('')
-  const [seatInfo, setSeatInfo] = useState({ teamName: '我的团队', usedSeats: 1, seatLimit: 10, remainingSeats: 9, teamSeatsFrozen: false })
-  const [codes, setCodes] = useState<TeamInviteRow[]>([])
-
-  const [label, setLabel] = useState('成员协作邀请')
-  const [maxUses, setMaxUses] = useState('5')
-  const [expiresInDays, setExpiresInDays] = useState('7')
-  const [defaultPointMode, setDefaultPointMode] = useState<'unlimited' | 'allocated'>('unlimited')
-
-  const load = useCallback(async () => {
+  const [version, reload] = useState(0)
+  const [q, search] = useState(''),
+    [state, filter] = useState(''),
+    [page, go] = useState(1)
+  const [controls, setControls] = useState(defaultControls)
+  const [leader, setLeader] = useState(false),
+    [shared, setShared] = useState(false)
+  const [count, setCount] = useState('5')
+  const [workId, setWorkId] = useState('')
+  const [workQuery, setWorkQuery] = useState('')
+  const [pick, setPick] = useState(false)
+  const works = data?.works || []
+  const selected = works.find((w) => w.id === workId)
+  const remaining = data?.remainingSeats || 0
+  useDialogDismiss(true, onClose, !busy)
+  useEffect(() => {
+    let live = true
     setLoading(true)
     setError('')
-    try {
-      const res = await apiFetch('/api/team/invite-codes', { cache: 'no-store' })
-      if (!res.ok) throw new Error(await readApiErrorMessage(res, '加载团队邀请码失败'))
-      const data = (await res.json()) as {
-        teamName: string
-        usedSeats: number
-        seatLimit: number
-        remainingSeats: number
-        teamSeatsFrozen: boolean
-        codes: TeamInviteRow[]
+    const query = new URLSearchParams({ q, state, page: String(page) })
+    async function load() {
+      try {
+        const res = await apiFetch(`/api/team/invite-codes?${query}`, { cache: 'no-store' })
+        if (!res.ok) throw new Error(await readApiErrorMessage(res, '加载邀请码失败'))
+        const result = await res.json()
+        if (live) setData(result)
+      } catch (e) {
+        if (live) {
+          setError(e instanceof Error ? e.message : '加载失败')
+          setData(undefined)
+        }
+      } finally {
+        if (live) setLoading(false)
       }
-      setSeatInfo({
-        teamName: data.teamName,
-        usedSeats: data.usedSeats,
-        seatLimit: data.seatLimit,
-        remainingSeats: data.remainingSeats,
-        teamSeatsFrozen: data.teamSeatsFrozen,
-      })
-      setCodes(Array.isArray(data.codes) ? data.codes : [])
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '加载失败')
-    } finally {
-      setLoading(false)
     }
-  }, [])
-
-  useEffect(() => { void load() }, [load])
-
-  const createCode = async (event: FormEvent) => {
-    event.preventDefault()
-    if (creatingRef.current || creating) return
-    creatingRef.current = true
-    setCreating(true)
+    void load()
+    return () => {
+      live = false
+    }
+  }, [q, state, page, version])
+  async function create(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    if (saving.current || !data || !remaining || loading) return
+    const form = new FormData(e.currentTarget)
+    const body = {
+      label: form.get('label'),
+      maxUses: Number(count),
+      expiresInDays: Number(form.get('days')),
+      memberDays: Number(form.get('term')) || null,
+      memberControls: controls,
+      projectLeader: leader,
+      leaderConfirmed: leader,
+      workId: workId || null,
+      defaultPointMode: shared ? 'unlimited' : 'allocated',
+      sharedConfirmed: shared,
+      defaultDailyLimit: controls.viewer ? 0 : form.get('limit') || null,
+    }
+    setBusy(true)
+    saving.current = true
     setError('')
     try {
+      if (
+        (leader || shared || controls.trashShared || controls.trashBulk) &&
+        !(await confirmAction({
+          title: '确认邀请权限',
+          message: [
+            `持码者最多可加入 ${count} 人。`,
+            leader ? '组长可立项、管理项目成员及批量清理项目素材。' : '',
+            shared ? '成员余额不足时会使用管理员积分。' : '',
+            controls.trashShared ? '允许删除他人项目素材。' : '',
+            controls.trashBulk ? '允许批量删除。' : '',
+          ].join(''),
+          confirmLabel: '确认生成',
+        }))
+      )
+        return
       const res = await apiFetch('/api/team/invite-codes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          label: label.trim() || '成员协作邀请',
-          maxUses: Math.max(1, Number(maxUses) || 5),
-          expiresInDays: Math.max(1, Number(expiresInDays) || 7),
-          defaultPointMode,
-        }),
+        body: JSON.stringify(body),
       })
       if (!res.ok) throw new Error(await readApiErrorMessage(res, '生成邀请码失败'))
       notify('团队邀请码已生成', 'success')
-      await load()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '生成邀请码失败')
+      search('')
+      filter('')
+      go(1)
+      reload((v) => v + 1)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '生成失败')
     } finally {
-      creatingRef.current = false
-      setCreating(false)
+      saving.current = false
+      setBusy(false)
     }
   }
-
-  const revoke = async (id: string) => {
-    setRevokingId(id)
-    try {
-      const res = await apiFetch(`/api/team/invite-codes/${encodeURIComponent(id)}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'revoke' }),
-      })
-      if (!res.ok) throw new Error(await readApiErrorMessage(res, '撤销失败'))
-      notify('已撤销该团队邀请码', 'success')
-      await load()
-    } catch (err) {
-      notify(err instanceof Error ? err.message : '撤销失败', 'error')
-    } finally {
-      setRevokingId('')
-    }
-  }
-
-  const copyInviteLink = async (code: string) => {
-    const link = `${window.location.origin}/${locale}/join/team?code=${encodeURIComponent(code)}`
-    const ok = await copyTextToClipboard(link)
-    notify(ok ? '已复制团队邀请链接' : '复制失败，请手动复制', ok ? 'success' : 'error')
-  }
-
   return (
     <ViewportDialogLayer>
       <div
@@ -130,105 +142,259 @@ export function TeamInviteCodesModal({ onClose }: { onClose: () => void }) {
         role="dialog"
         aria-modal="true"
         aria-label="团队邀请码管理"
-        onClick={(event) => {
-          if (event.target === event.currentTarget && !creating) onClose()
+        onClick={(e) => {
+          if (e.target === e.currentTarget && !busy) onClose()
         }}
       >
-        <div className="fos-accounts-dialog fos-dialog my-auto max-h-[90vh] w-full max-w-[680px] overflow-y-auto p-6 text-[var(--fos-text-1)] space-y-5">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <h3 className="text-[17px] font-bold text-[var(--fos-text-1)]">通过团队邀请码拉人（T 开头）</h3>
-              <p className="mt-1 text-[12px] text-[var(--fos-text-3)]">
-                成员扫码或打开链接自主设置账号密码，直接加入「{seatInfo.teamName}」，消耗团队席位，与外部推广分享码完全隔离。
-              </p>
+        <div className="fos-accounts-dialog fos-dialog my-auto max-h-[90dvh] w-full min-w-0 max-w-[720px] space-y-4 overflow-y-auto p-4 text-xs leading-5 text-[var(--fos-text-1)] sm:p-6">
+          <header className="flex items-start justify-between gap-2">
+            <div className="min-w-0 [overflow-wrap:anywhere]">
+              <h3 className="text-lg font-bold">团队邀请码</h3>
+              {data && (
+                <p className="mt-1 text-[var(--fos-text-2)]">
+                  {data.teamName} · 含主账号已用 {data.usedSeats}/{data.seatLimit} 席 · 剩余 {remaining} 席
+                </p>
+              )}
             </div>
-            <button type="button" onClick={onClose} aria-label="关闭" className="fos-icon-btn">
-              <AppIcon name="close" className="h-4 w-4" />
+            <button className={pill(false)} disabled={busy} onClick={onClose}>
+              关闭
             </button>
-          </div>
-
-          <div className="flex items-center justify-between rounded-xl border border-[var(--fos-border-mid)] bg-[var(--fos-fill-soft)] px-4 py-2.5 text-[12px]">
-            <span className="text-[var(--fos-text-2)]">当前团队席位（含主账号）</span>
-            <strong className={seatInfo.remainingSeats <= 0 ? 'text-[var(--fos-warning)]' : 'text-[var(--fos-success)]'}>
-              已用 {seatInfo.usedSeats} / {seatInfo.seatLimit}（剩余 {seatInfo.remainingSeats} 席）
-            </strong>
-          </div>
-
-          {error ? (
-            <div className="rounded-lg border border-[var(--fos-danger)]/25 bg-[var(--fos-danger-soft)] px-3 py-2 text-[12px] text-[var(--fos-danger-text)]">{error}</div>
-          ) : null}
-
-          <form onSubmit={(e) => void createCode(e)} className="grid grid-cols-1 gap-3 rounded-xl border border-[var(--fos-border-mid)] bg-[var(--fos-fill-soft)] p-4 sm:grid-cols-4">
-            <label className="space-y-1 text-[12px] sm:col-span-2">
-              <span className="text-[var(--fos-text-2)]">备注名称</span>
-              <input type="text" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={64} className="fos-input w-full py-1.5 text-[12px]" />
-            </label>
-            <label className="space-y-1 text-[12px]">
-              <span className="text-[var(--fos-text-2)]">可用人数（最多 {TEAM_BATCH_LIMIT}）</span>
-              <input type="number" required min={1} max={TEAM_BATCH_LIMIT} value={maxUses} onChange={(e) => setMaxUses(e.target.value)} className="fos-input w-full py-1.5 text-[12px]" />
-            </label>
-            <label className="space-y-1 text-[12px]">
-              <span className="text-[var(--fos-text-2)]">有效天数</span>
-              <input type="number" min={1} max={90} value={expiresInDays} onChange={(e) => setExpiresInDays(e.target.value)} className="fos-input w-full py-1.5 text-[12px]" />
-            </label>
-            <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-4">
-              <div className="flex items-center gap-2 text-[12px]">
-                <span className="text-[var(--fos-text-2)]">新成员默认积分方式：</span>
-                <button type="button" onClick={() => setDefaultPointMode('unlimited')} className={`fos-btn fos-btn-sm ${defaultPointMode === 'unlimited' ? 'fos-btn-primary' : 'fos-btn-ghost'}`}>无限积分</button>
-                <button type="button" onClick={() => setDefaultPointMode('allocated')} className={`fos-btn fos-btn-sm ${defaultPointMode === 'allocated' ? 'fos-btn-primary' : 'fos-btn-ghost'}`}>分配积分</button>
+          </header>
+          {error && (
+            <p role="alert" className="text-[var(--fos-danger-text)]">
+              {error}{' '}
+              <button className={pill(false)} onClick={() => reload((v) => v + 1)}>
+                刷新
+              </button>
+            </p>
+          )}
+          <form onSubmit={create}>
+            <fieldset
+              disabled={busy}
+              className="min-w-0 space-y-3 rounded-xl border border-[var(--fos-border-mid)] bg-[var(--fos-fill-soft)] p-3 sm:p-4"
+            >
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <label className="col-span-2">
+                  邀请名称
+                  <input className={field} name="label" maxLength={64} defaultValue="成员协作邀请" />
+                </label>
+                <label>
+                  可用人数
+                  <input
+                    className={field}
+                    required
+                    type="number"
+                    min={1}
+                    max={TEAM_BATCH_LIMIT}
+                    value={count}
+                    onChange={(e) => setCount(e.target.value)}
+                  />
+                </label>
+                <label>
+                  码有效期（天）
+                  <input className={field} name="days" type="number" min={1} max={90} required defaultValue={7} />
+                </label>
               </div>
-              <button type="submit" disabled={creating || seatInfo.teamSeatsFrozen || seatInfo.remainingSeats <= 0} className="fos-btn fos-btn-primary fos-btn-sm">
-                <AppIcon name="plus" className="h-3.5 w-3.5" />{creating ? '生成中…' : '生成团队邀请码'}
+              <div className="flex flex-wrap gap-1" aria-label="新成员身份">
+                {['只读成员', '创作成员', '项目组长'].map((name, i) => {
+                  const active = (controls.viewer ? 0 : leader ? 2 : 1) === i
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      className={pill(active)}
+                      aria-pressed={active}
+                      onClick={() => {
+                        if (!active) {
+                          setControls({ ...defaultControls, viewer: i === 0, trashOwn: i !== 0 })
+                          setLeader(i === 2)
+                          setShared(false)
+                        }
+                      }}
+                    >
+                      {name}
+                    </button>
+                  )
+                })}
+              </div>
+              {controls.viewer ? (
+                <p>仅查看已授权内容，不能编辑、生成或删除。</p>
+              ) : leader ? (
+                <p>组长可立项、管理项目成员及批量清理项目素材。</p>
+              ) : (
+                <div className="flex flex-wrap gap-1">
+                  {(
+                    [
+                      ['trashOwn', '删除本人素材'],
+                      ['trashShared', '删除他人项目素材'],
+                      ['trashBulk', '批量删除'],
+                    ] as const
+                  ).map(([key, text]) => (
+                    <button
+                      type="button"
+                      key={key}
+                      className={pill(controls[key])}
+                      aria-pressed={controls[key]}
+                      disabled={key !== 'trashOwn' && !controls.trashOwn}
+                      onClick={() =>
+                        setControls(
+                          key === 'trashOwn'
+                            ? { ...defaultControls, trashOwn: !controls.trashOwn }
+                            : { ...controls, [key]: !controls[key] },
+                        )
+                      }
+                    >
+                      {text}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {!controls.viewer && (
+                <>
+                  <div className="flex flex-wrap items-center gap-1">
+                    <button
+                      type="button"
+                      aria-pressed={!shared}
+                      className={pill(!shared)}
+                      onClick={() => setShared(false)}
+                    >
+                      分配积分
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={shared}
+                      className={pill(shared)}
+                      onClick={() => setShared(true)}
+                    >
+                      共享积分
+                    </button>
+                  </div>
+                  <p className="text-[var(--fos-text-2)]">
+                    {shared
+                      ? '成员余额不足时会自动使用管理员积分。'
+                      : '新成员初始为 0 积分，加入后可在账号管理中批量分配。'}
+                  </p>
+                </>
+              )}
+              <div className="grid gap-3 sm:grid-cols-2">
+                {!controls.viewer && (
+                  <label>
+                    每日积分上限
+                    <input
+                      className={field}
+                      type="number"
+                      min={0}
+                      max={MAX_DAILY_POINT_LIMIT}
+                      placeholder="留空不限，0 禁止生成"
+                      name="limit"
+                    />
+                  </label>
+                )}
+                {!controls.viewer && (
+                  <label>
+                    加入多少天后转为只读
+                    <input className={field} type="number" min={1} max={3650} placeholder="留空长期有效" name="term" />
+                  </label>
+                )}
+              </div>
+              <button
+                type="button"
+                className={`${pill(false)} max-w-full truncate`}
+                aria-expanded={pick}
+                onClick={() => setPick(!pick)}
+              >
+                自动加入项目 · {selected?.name || (workId ? '项目不可用' : '不指定')}
+              </button>
+              {pick && (
+                <div className="max-h-40 overflow-auto">
+                  <input
+                    className={field}
+                    placeholder="搜索项目"
+                    value={workQuery}
+                    onChange={(e) => setWorkQuery(e.target.value)}
+                  />
+                  {[{ id: '', name: '不指定' }, ...works.filter((w) => w.name.includes(workQuery))].map((w) => (
+                    <div key={w.id}>
+                      <button
+                        type="button"
+                        className={`${pill(w.id === workId)} max-w-full truncate`}
+                        onClick={() => {
+                          setWorkId(w.id)
+                          setPick(false)
+                        }}
+                      >
+                        {w.name}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <p className={remaining < Number(count) ? 'text-[var(--fos-warning)]' : 'text-[var(--fos-text-2)]'}>
+                {data?.teamSeatsFrozen
+                  ? '团队席位已冻结'
+                  : `当前最多可加入 ${Math.min(remaining, Math.max(0, Number(count)))} 人，邀请码不预占席位。`}
+              </p>
+              <button
+                className="fos-btn fos-btn-primary w-full"
+                type="submit"
+                disabled={loading || busy || !remaining || data?.teamSeatsFrozen || (!!workId && !selected)}
+              >
+                {busy ? '处理中…' : '生成团队邀请码'}
+              </button>
+            </fieldset>
+          </form>
+          <input
+            className={field}
+            type="search"
+            value={q}
+            placeholder="搜索邀请码或邀请名称"
+            onChange={(e) => {
+              search(e.target.value)
+              go(1)
+            }}
+          />
+          <div className="flex flex-wrap gap-1">
+            {states.map(([key, text]) => (
+              <button
+                className={pill(state === key)}
+                key={key}
+                aria-pressed={state === key}
+                onClick={() => {
+                  filter(key)
+                  go(1)
+                }}
+              >
+                {text}
+              </button>
+            ))}
+          </div>
+          {loading ? (
+            <p>正在加载…</p>
+          ) : data?.codes.length ? (
+            data.codes.map((row) => (
+              <InviteRow
+                key={row.id}
+                row={row}
+                locale={locale}
+                workName={works.find((w) => w.id === row.policy?.workId)?.name}
+                setConfirming={setBusy}
+                reload={() => reload((v) => v + 1)}
+              />
+            ))
+          ) : (
+            <p>暂无匹配的邀请码</p>
+          )}
+          {(page > 1 || data?.hasMore) && (
+            <div className="flex items-center justify-center gap-3">
+              <button className={pill(false)} disabled={page === 1 || loading} onClick={() => go(page - 1)}>
+                上一页
+              </button>
+              {page}
+              <button className={pill(false)} disabled={!data?.hasMore || loading} onClick={() => go(page + 1)}>
+                下一页
               </button>
             </div>
-            <p className="text-[12px] text-[var(--fos-text-2)] sm:col-span-4">{defaultPointMode === 'allocated' ? '成员仅能使用自己的积分。加入后，在团队管理中全选成员并批量分配。' : '成员余额不足时会自动使用管理员积分。学校按人限额时，请选择「分配积分」。'} 邀请人数仍受剩余席位限制。</p>
-          </form>
-
-          <div className="space-y-2">
-            {loading ? (
-              <div className="py-6 text-center text-[12px] text-[var(--fos-text-3)]">正在加载邀请码…</div>
-            ) : codes.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[var(--fos-border-mid)] py-6 text-center text-[12px] text-[var(--fos-text-3)]">
-                还没有团队邀请码，点击上方按钮一键生成
-              </div>
-            ) : codes.map((row) => {
-              const active = row.status === 'active' && !row.expired && row.usedCount < row.maxUses
-              return (
-                <div key={row.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--fos-border-mid)] bg-[var(--fos-bg-2)] px-4 py-3 text-[12px]">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <code className="font-mono text-[13px] font-bold text-[var(--fos-text-1)]">{row.displayCode}</code>
-                      <span className="text-[var(--fos-text-2)]">{row.label}</span>
-                      <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${active ? 'bg-[var(--fos-success-soft)] text-[var(--fos-success)]' : 'bg-[var(--fos-fill-soft)] text-[var(--fos-text-3)]'}`}>
-                        {active ? '生效中' : row.status === 'revoked' ? '已撤销' : row.expired ? '已过期' : '已用完'}
-                      </span>
-                    </div>
-                    <div className="mt-1 text-[11px] text-[var(--fos-text-3)]">
-                      已用 {row.usedCount} / {row.maxUses} 人 · {row.defaultPointMode === 'allocated' ? '分配积分' : '无限积分'}
-                      {row.expiresAt ? ` · 有效期至 ${new Date(row.expiresAt).toLocaleDateString('zh-CN')}` : ''}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {active ? (
-                      <>
-                        <button type="button" onClick={() => void copyInviteLink(row.code)} className="fos-btn fos-btn-ghost fos-btn-sm">
-                          <AppIcon name="copy" className="h-3.5 w-3.5" />复制链接
-                        </button>
-                        <button
-                          type="button"
-                          disabled={revokingId === row.id}
-                          onClick={() => void revoke(row.id)}
-                          className="fos-btn fos-btn-danger fos-btn-sm"
-                        >
-                          撤销
-                        </button>
-                      </>
-                    ) : null}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
+          )}
         </div>
       </div>
     </ViewportDialogLayer>

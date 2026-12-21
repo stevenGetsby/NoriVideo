@@ -1,6 +1,7 @@
 'use client'
 
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { accountIdentity } from '@/lib/account/identity'
 import { confirmAction } from '@/lib/ui/feedback'
 import { IssuerLimits, IssuerLookup, type Candidate } from './IssuerControls'
 import { AdminAlert } from '@/components/admin/PlatformAdminShell'
@@ -30,18 +31,15 @@ const LEDGER_RANGE_LABELS: Record<LedgerRangeKey, string> = {
   today: '今日',
 }
 
-function formatRoleLabel(role: string, accountLayer?: string, roleLabel?: string | null): string {
-  const custom = (roleLabel || '').trim()
-  const r = (role || '').trim().toLowerCase()
-  const layer = (accountLayer || '').trim().toLowerCase()
-  let base = '用户'
-  if (layer === 'personal_user' || r === 'personal') base = '个人用户'
-  else if (layer === 'team_admin' || r === 'admin') base = '团队主账号'
-  else if (r === 'writer') base = '编剧'
-  else if (r === 'storyboard') base = '分镜师'
-  else if (layer === 'team_member' || r === 'member') base = '团队成员'
-  else if (role) base = role
-  return custom && custom !== base ? `${base} · ${custom}` : base
+function MemberIdentity({ member }: { member: AdminUserConsumptionRow }) {
+  const status = member.status === 'active' ? '正常' : member.status === 'disabled' ? '已停用' : member.status === 'deleted' ? '已删除' : '未启用'
+  const limit = member.dailyPointLimit
+  return <div className="nori-ledger-identity">
+    <div><strong>{member.identity || (member.isTeamOwner ? '团队主账号' : '团队成员')}</strong> · {status}</div>
+    {member.isTeamOwner ? '主账号钱包' : member.pointMode && <div>
+      {member.pointMode === 'allocated' ? '分配积分' : '共享积分'} · {limit == null ? '每日不限额' : limit === 0 ? '禁止生成' : `每日上限 ${limit.toLocaleString('zh-CN')} 积分`}
+    </div>}
+  </div>
 }
 
 function buildPaginationPages(page: number, totalPages: number): Array<number | 'ellipsis'> {
@@ -99,7 +97,9 @@ interface AdminUserConsumptionRow {
   name: string
   phoneMasked: string | null
   role: string
-  roleLabel?: string | null
+  identity?: string
+  pointMode?: 'allocated' | 'unlimited' | null
+  dailyPointLimit?: number | null
   accountLayer: string
   workspaceOwnerId?: string | null
   isTeamAccount?: boolean
@@ -1267,7 +1267,7 @@ export function PlatformAdminAccessCodesCard({ section }: { section?: string } =
           {ledgerTab === 'teams' ? (
             <div className="space-y-3" data-testid="admin-ledger-teams-panel">
               <div className="nori-ledger-table-wrap">
-                <table className="nori-ledger-table">
+                <table className="nori-ledger-table nori-team-ledger">
                   <thead>
                     <tr>
                       <th>团队 / 主账号</th>
@@ -1319,7 +1319,7 @@ export function PlatformAdminAccessCodesCard({ section }: { section?: string } =
                                   {team.matchedByMember ? ' · 命中团队成员' : ''}
                                 </div>
                               </td>
-                              <td>
+                              <td data-label="成员规模">
                                 <div className="font-mono font-semibold text-[var(--fos-text-1)]">
                                   {team.totalAccounts} 人
                                   <span className="ml-1 text-[11px] font-normal text-[var(--fos-text-3)]">
@@ -1331,7 +1331,7 @@ export function PlatformAdminAccessCodesCard({ section }: { section?: string } =
                                   {team.seatLimit ? ` · 席位上限 ${team.seatLimit}` : ''}
                                 </div>
                               </td>
-                              <td className="text-right font-mono">
+                              <td data-label={`${LEDGER_RANGE_LABELS[ledgerRange]}团队消耗`} className="text-right font-mono">
                                 <div className={team.periodConsumedPoints > 0 ? 'font-semibold text-[var(--fos-info)]' : 'text-[var(--fos-text-3)]'}>
                                   {team.periodConsumedPoints.toLocaleString('zh-CN')} 积分
                                 </div>
@@ -1339,7 +1339,7 @@ export function PlatformAdminAccessCodesCard({ section }: { section?: string } =
                                   ¥{team.periodConsumedCny.toFixed(2)} · 主 {team.ownerPeriodConsumedPoints.toLocaleString('zh-CN')} / 员 {team.membersPeriodConsumedPoints.toLocaleString('zh-CN')}
                                 </div>
                               </td>
-                              <td className="text-right font-mono">
+                              <td data-label="累计团队总消耗" className="text-right font-mono">
                                 <div className={team.totalConsumedPoints > 0 ? 'font-semibold text-[var(--fos-warning)]' : 'text-[var(--fos-text-3)]'}>
                                   {team.totalConsumedPoints.toLocaleString('zh-CN')} 积分
                                 </div>
@@ -1347,7 +1347,7 @@ export function PlatformAdminAccessCodesCard({ section }: { section?: string } =
                                   ¥{team.totalConsumedCny.toFixed(2)} · {team.consumeTxCount} 笔
                                 </div>
                               </td>
-                              <td className="text-right font-mono">
+                              <td data-label="可用余额（主号 / 成员）" className="text-right font-mono">
                                 <div className="font-semibold text-[var(--fos-text-1)]">
                                   {team.ownerRemainingPoints.toLocaleString('zh-CN')} 分
                                 </div>
@@ -1359,15 +1359,16 @@ export function PlatformAdminAccessCodesCard({ section }: { section?: string } =
                                   <div className="text-[11px] text-[var(--fos-text-3)]">主账号池</div>
                                 )}
                               </td>
-                              <td className="text-right font-mono font-semibold text-[var(--fos-success)]">
+                              <td data-label="累计充值" className="text-right font-mono font-semibold text-[var(--fos-success)]">
                                 ¥{team.totalPaidCny.toFixed(2)}
                               </td>
-                              <td className="text-right font-mono text-[11px] text-[var(--fos-text-3)]">
+                              <td data-label="最近活跃" className="text-right font-mono text-[11px] text-[var(--fos-text-3)]">
                                 {formatShortDateTime(team.lastActiveAt)}
                               </td>
                               <td className="text-right">
                                 <button
                                   type="button"
+                                  aria-expanded={isExpanded}
                                   data-testid={`admin-ledger-expand-team-${team.ownerUserId}`}
                                   onClick={() => setExpandedTeamIds((prev) => ({ ...prev, [team.ownerUserId]: !isExpanded }))}
                                   className="fos-btn fos-btn-soft fos-btn-sm"
@@ -1411,7 +1412,7 @@ export function PlatformAdminAccessCodesCard({ section }: { section?: string } =
                                           <thead>
                                             <tr>
                                               <th>成员账号</th>
-                                              <th>角色身份</th>
+                                              <th>当前身份、状态与额度</th>
                                               <th className="text-right">{LEDGER_RANGE_LABELS[ledgerRange]}消耗</th>
                                               <th className="text-right">累计消耗</th>
                                               <th className="text-right">账户余分</th>
@@ -1432,18 +1433,14 @@ export function PlatformAdminAccessCodesCard({ section }: { section?: string } =
                                                     {member.phoneMasked || member.userId.slice(0, 8)}
                                                   </div>
                                                 </td>
-                                                <td>
-                                                  <span className="nori-admin-pill !h-[20px] !px-2 !text-[10.5px]">
-                                                    {formatRoleLabel(member.role, member.accountLayer, member.roleLabel)}
-                                                  </span>
-                                                </td>
-                                                <td className="text-right font-mono">
+                                                <td><MemberIdentity member={member} /></td>
+                                                <td data-label={`${LEDGER_RANGE_LABELS[ledgerRange]}消耗`} className="text-right font-mono">
                                                   <span className={member.periodConsumedPoints > 0 ? 'font-semibold text-[var(--fos-info)]' : 'text-[var(--fos-text-3)]'}>
                                                     {member.periodConsumedPoints.toLocaleString('zh-CN')} 积分
                                                   </span>
                                                   <div className="text-[10px] text-[var(--fos-text-3)]">¥{member.periodConsumedCny.toFixed(2)}</div>
                                                 </td>
-                                                <td className="text-right font-mono">
+                                                <td data-label="累计消耗" className="text-right font-mono">
                                                   <span className={member.totalConsumedPoints > 0 ? 'font-semibold text-[var(--fos-warning)]' : 'text-[var(--fos-text-3)]'}>
                                                     {member.totalConsumedPoints.toLocaleString('zh-CN')} 积分
                                                   </span>
@@ -1451,10 +1448,10 @@ export function PlatformAdminAccessCodesCard({ section }: { section?: string } =
                                                     ¥{member.totalConsumedCny.toFixed(2)} · {member.consumeTxCount} 笔
                                                   </div>
                                                 </td>
-                                                <td className="text-right font-mono text-[var(--fos-text-2)]">
+                                                <td data-label="账户余分" className="text-right font-mono text-[var(--fos-text-2)]">
                                                   {member.remainingPoints.toLocaleString('zh-CN')} 分
                                                 </td>
-                                                <td className="text-right font-mono text-[10.5px] text-[var(--fos-text-3)]">
+                                                <td data-label="最近活跃" className="text-right font-mono text-[10.5px] text-[var(--fos-text-3)]">
                                                   {formatShortDateTime(member.lastActiveAt)}
                                                 </td>
                                               </tr>
@@ -1478,14 +1475,14 @@ export function PlatformAdminAccessCodesCard({ section }: { section?: string } =
                         <td colSpan={2}>
                           全部团队合计（{teamSummary.totalTeams} 个团队 · {teamSummary.totalAccounts} 账号）
                         </td>
-                        <td className="text-right text-[var(--fos-info)]">
+                        <td data-label={`${LEDGER_RANGE_LABELS[ledgerRange]}团队消耗`} className="text-right text-[var(--fos-info)]">
                           {teamSummary.periodConsumedPoints.toLocaleString('zh-CN')} 积分 (¥{teamSummary.periodConsumedCny.toFixed(2)})
                         </td>
-                        <td className="text-right text-[var(--fos-warning)]">
+                        <td data-label="累计团队总消耗" className="text-right text-[var(--fos-warning)]">
                           {teamSummary.totalConsumedPoints.toLocaleString('zh-CN')} 积分 (¥{teamSummary.totalConsumedCny.toFixed(2)})
                         </td>
-                        <td className="text-right text-[var(--fos-text-3)]">—</td>
-                        <td className="text-right text-[var(--fos-success)]">¥{teamSummary.totalPaidCny.toFixed(2)}</td>
+                        <td className="hidden lg:table-cell text-right text-[var(--fos-text-3)]">—</td>
+                        <td data-label="累计充值" className="text-right text-[var(--fos-success)]">¥{teamSummary.totalPaidCny.toFixed(2)}</td>
                         <td colSpan={2} />
                       </tr>
                     </tfoot>
@@ -1679,7 +1676,7 @@ export function PlatformAdminAccessCodesCard({ section }: { section?: string } =
                             <div className="flex items-center gap-2">
                               <span className="font-semibold text-[var(--fos-text-1)]">{issuer.name}</span>
                               <span className="font-mono text-[11px] text-[var(--fos-text-3)]">
-                                {issuer.phoneMasked || formatRoleLabel(issuer.role, issuer.accountLayer)}
+                                {issuer.phoneMasked || accountIdentity(issuer)}
                               </span>
                               <span className={`nori-admin-pill ${issuer.enabled ? 'is-ok' : ''}`}>
                                 {issuer.enabled ? '已开白' : '已关白'}
@@ -1988,7 +1985,7 @@ export function PlatformAdminAccessCodesCard({ section }: { section?: string } =
                         <tr className="hover:bg-white/[0.02]">
                           <td className="px-3.5 py-2.5">
                             <div className="font-semibold text-white">{row.name}</div>
-                            <div className="font-mono text-[11px] text-white/45">{row.phoneMasked || row.role}</div>
+                            <div className="font-mono text-[11px] text-white/45">{row.phoneMasked || accountIdentity(row)}</div>
                             {row.fixedCode ? (
                               <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
                                 <code className="rounded border border-[#e6c687]/35 bg-[#e6c687]/10 px-1.5 py-0.5 font-mono font-semibold text-[#f3d99f]">

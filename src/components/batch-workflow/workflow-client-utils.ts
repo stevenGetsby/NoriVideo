@@ -268,6 +268,25 @@ export function expectedRevisionFor(item?: Pick<BatchItemDTO, 'revision'> | null
   return typeof item?.revision === 'number' && Number.isFinite(item.revision) ? item.revision : 0
 }
 
+// Resolve the selection before scheduling React updates. An immediately chained
+// step must already see the accepted review revision in the same event loop turn.
+export function syncWorkflowSelection(
+  items: readonly BatchItemDTO[],
+  preferred: string | null | undefined,
+  idRef: { current: string | null },
+  revisionRef: { current: BatchItemDTO | null },
+) {
+  const selected = items.find(item => item.id === preferred)
+    ?? items.find(item => item.id === idRef.current) ?? items[0] ?? null
+  idRef.current = selected?.id ?? null
+  revisionRef.current = selected
+  return idRef.current
+}
+
+export function stageSkillOverride(canManageSkills: boolean, skillId?: string | null) {
+  return canManageSkills && skillId ? { skillIdOverride: skillId } : {}
+}
+
 export function withExpectedRevision<T extends Record<string, unknown>>(
   body: T,
   item?: Pick<BatchItemDTO, 'revision'> | null,
@@ -768,7 +787,13 @@ export function getUpdatedStageSkillInfo(
   if (!item || !activeSkill || !stageUsesWorkflowSkill(stage)) return null
   if (!hasMeaningfulStageOutput(item, stage)) return null
   const state = item.stageStates?.[stage]
-  if (!state) return null
+  if (!state || state.status === 'skipped' || state.status === 'pending') return null
+  // Local imports inherited the template ID and a placeholder v1 in older runs.
+  // Prefer the actual output over the input, which may have changed since generation.
+  if (stage === 'script_analysis') {
+    const mode = item.stageOutputs.script_analysis?.sourceMode
+    if (mode === 'pasted_script' || (!mode && item.inputPayload?.skipVideoAnalysis)) return null
+  }
   const usedId = (state.skillId || '').trim()
   const usedSlug = (state.skillSlug || '').trim()
   if (!usedId && !usedSlug) return null
@@ -827,11 +852,12 @@ export function getStaleBannerModel(params: {
   activeStageSkill: WorkflowSkillDTO | null | undefined
   storyboardSkill: WorkflowSkillDTO | null | undefined
   dismissedKeys: ReadonlySet<string>
+  canManageSkills?: boolean
 }): StaleBannerModel | null {
   const { activeStage, item, activeStageSkill, storyboardSkill, dismissedKeys } = params
   if (!item) return null
   const stageState = item.stageStates?.[activeStage]
-  const s4SkillUpdate = getUpdatedStageSkillInfo('storyboard', item, storyboardSkill)
+  const s4SkillUpdate = params.canManageSkills === false ? null : getUpdatedStageSkillInfo('storyboard', item, storyboardSkill)
   const activeSkillUpdate = getUpdatedStageSkillInfo(activeStage, item, activeStageSkill)
 
   if (activeStage === 'video_gen') {
@@ -900,6 +926,16 @@ export function getStaleBannerModel(params: {
     }
   }
   if (activeSkillUpdate && !dismissedKeys.has(activeSkillUpdate.key)) {
+    if (params.canManageSkills === false) {
+      return {
+        mode: 'stage_skill_updated',
+        dismissKey: activeSkillUpdate.key,
+        headline: '当前环节有新版 Skill',
+        detail: '，重新生成将沿用工作流已绑定的配方。切换版本请联系管理员。',
+        primaryLabel: '按当前配方重新生成',
+        dismissLabel: '暂不重生成',
+      }
+    }
     return {
       mode: 'stage_skill_updated',
       dismissKey: activeSkillUpdate.key,

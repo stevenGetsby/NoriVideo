@@ -207,7 +207,11 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
 }: Stage4StoryboardViewProps) {
   const [draft, setDraft] = useState<StoryboardArtifact | null>(artifact)
   const [dirty, setDirty] = useState(false)
-  const [saveError, setSaveError] = useState<string | null>(null)
+  const [stageError, setStageError] = useState<{ kind: 'save' | 'run'; message: string } | null>(null)
+  const setSaveError = useCallback((message: string | null) => {
+    setStageError(message ? { kind: 'save', message } : null)
+  }, [])
+  const rerunPending = useRef(false)
   const [filmstripMode, setFilmstripMode] = useState(false)
   const [regenOpen, setRegenOpen] = useState(false)
   useRegenSignal(regenSignal, () => { setRegenOpen(true); scrollParamsBarIntoView() })
@@ -811,32 +815,40 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
   }
 
   const handleRerunRequest = useCallback(async () => {
-    if (dirty) {
-      const ok = await confirmAction({
+    if (rerunPending.current || running || saving) return
+    rerunPending.current = true
+    try {
+      if (dirty && !await confirmAction({
         title: '先保存修改，再重新生成分镜？',
         message: '当前分镜有未保存修改。保存成功后才提交重新生成。',
         confirmLabel: '保存并重跑',
         cancelLabel: '取消',
-      })
-      if (!ok) return
-    }
-    try {
+      })) return
+
       const version = draftVersionRef.current
-      if (onFlushBeforeRun) {
-        await onFlushBeforeRun()
-      } else if (dirty && draft) {
-        const res = await trySave(onSaveDraft, normalizeForSave(draft))
-        if (!res.ok) { setSaveError(res.error); onNotify?.(res.error, 'error'); return }
-        commitDirtySuccess(version)
+      try {
+        if (onFlushBeforeRun) await onFlushBeforeRun()
+        else if (dirty && draft) await onSaveDraft(normalizeForSave(draft))
+        if (draftVersionRef.current !== version) throw new Error('保存期间分镜有新修改，请先保存。')
+        if (dirty) commitDirtySuccess(version)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '保存草稿失败'
+        setSaveError(msg)
+        onNotify?.(msg, 'error')
+        return
       }
-      setSaveError(null)
-      await onRunStage(currentStageParams, true)
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '执行失败，请重试'
-      setSaveError(msg)
-      onNotify?.(msg, 'error')
+
+      setStageError(null)
+      try {
+        await onRunStage(currentStageParams, true)
+      } catch (err) {
+        // The parent already surfaced the request error. Never retry a paid step here.
+        setStageError({ kind: 'run', message: err instanceof Error ? err.message : '请核对任务状态。' })
+      }
+    } finally {
+      rerunPending.current = false
     }
-  }, [commitDirtySuccess, currentStageParams, dirty, draft, normalizeForSave, onFlushBeforeRun, onNotify, onRunStage, onSaveDraft])
+  }, [commitDirtySuccess, currentStageParams, dirty, draft, normalizeForSave, onFlushBeforeRun, onNotify, onRunStage, onSaveDraft, running, saving, setSaveError])
 
   const check = item.stageOutputs.boardReview
   const tracks = useMemo(()=>draft ? boardTimelines(item,draft.shots) : [],[draft,item])
@@ -1131,22 +1143,24 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
         </div>
       ) : null}
 
-      {saveError ? (
+      {stageError ? (
         <div className="wf-stale-banner wf-save-error" role="alert">
           <div className="wf-stale-banner-main">
             <AppIcon name="alert" className="wf-stale-banner-icon h-4 w-4" />
-            <span>保存失败：{saveError}（修改仍在本地，可重试）</span>
+            {stageError.kind === 'save'
+              ? <span>保存失败：{stageError.message}（修改仍在本地，可重试）</span>
+              : <span>执行失败：{stageError.message}（请先核对任务状态，避免重复生成）</span>}
           </div>
           <div className="wf-stale-banner-actions">
-            <button
+            {stageError.kind === 'save' && <button
               type="button"
               className="wf-btn wf-btn-warning wf-btn-xs"
               disabled={saving || running}
               onClick={() => void handleSave()}
             >
               <AppIcon name="refresh" className="h-3 w-3" />重试保存
-            </button>
-            <button type="button" className="wf-btn wf-btn-ghost wf-btn-xs" onClick={() => setSaveError(null)}>
+            </button>}
+            <button type="button" className="wf-btn wf-btn-ghost wf-btn-xs" onClick={() => setStageError(null)}>
               关闭
             </button>
           </div>
@@ -1184,6 +1198,7 @@ export const Stage4StoryboardView = memo(function Stage4StoryboardView({
       })()}
 
       {!isTrialView && <BoardModeControl item={item} mode={stageParams?.boardMode} min={durationBounds.min} max={durationBounds.max}
+        params={stageParams ?? {}} update={onUpdateStageParams} shots={draft?.shots.map(s=>s.durationSec)}
         options={videoCapabilities.durationOptions} disabled={running||saving} reviewed={!!currentReview} hasDraft={!!draft} issues={diagnostics.length}
         modelMax={modelDurationBounds.max} setCap={onUpdateStageParams ? cap=>onUpdateStageParams({maxShotDurationSec:cap}) : undefined}
         save={onUpdateStageParams ? boardMode=>onUpdateStageParams({boardMode}) : undefined}/>}

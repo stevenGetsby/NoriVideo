@@ -3,6 +3,9 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Stage1ScriptAnalysisView } from '@/components/batch-workflow/stages/Stage1ScriptAnalysisView'
+import { MemberAgentControl } from '@/components/batch-workflow/MemberAgentControl'
+import { executionChoices } from '@/components/batch-workflow/ExecutionBar'
+import type { WorkflowSkillDTO } from '@/lib/batch-workflow/types'
 import { Stage4StoryboardView } from '@/components/batch-workflow/stages/Stage4StoryboardView'
 import { Stage5ScreeningRoomView } from '@/components/batch-workflow/stages/Stage5ScreeningRoomView'
 import { ModelConfigPopover } from '@/components/batch-workflow/ModelConfigPopover'
@@ -464,6 +467,70 @@ describe('stage view local state', () => {
     expect(modal.textContent).toContain('第二镜')
     const modalTextarea = modal.querySelector('textarea')!
     expect(modalTextarea.value).toContain('第二镜提示词')
+  })
+
+  it.each([true, false])('member Agent sends the selected S4 parallel flag (%s) once', async parallelScenes => {
+    const skill = { id: 'bound', version: 2, stage: 'storyboard' } as WorkflowSkillDTO
+    const current = item('agent')
+    const run = vi.fn(async () => {})
+    await act(async () => root.render(<MemberAgentControl item={current} skill={skill} onRun={run}
+      control={{ value: executionChoices(skill, current, { parallelScenes }), change: vi.fn() }} />))
+    await act(async () => container.querySelector('button')!.click())
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="安装包执行"] .wf-btn-primary')!.click())
+    expect(run).toHaveBeenCalledOnce()
+    expect(run).toHaveBeenCalledWith({ packageAgentV2: {
+      id: 'bound', version: 2, serverMaterials: true, instruction: '', limit: 16,
+      smart: true, planBoard: true, stagedReview: false, parallelScenes,
+    } })
+  })
+
+  it.each(['clean', 'saved', 'failed', 'edited during save', 'local save failed'] as const)('S4 separates draft and execution errors (%s)', async scenario => {
+    const save = vi.fn(async () => {})
+    if (scenario === 'local save failed') save.mockRejectedValueOnce(Error('草稿冲突'))
+    const run = vi.fn(async () => { throw Error('执行设置被拒绝') })
+    const flush = vi.fn(async () => {
+      if (scenario === 'failed') throw Error('草稿冲突')
+      if (scenario === 'edited during save') container.querySelector<HTMLButtonElement>('[data-testid="wf-s4-bottom-add-shot"]')!.click()
+    })
+    const board: StoryboardArtifact = {
+      aspectRatio: '16:9', totalDurationSec: 5, pacingStyle: '普通', videoModelKey: 'model',
+      supportsFirstLastFrame: false, allowedDurationRange: { min: 4, max: 15 },
+      shots: [{ shotId: 's1', shotIndex: 1, sceneIndex: 1, title: '开场', durationSec: 5,
+        shotType: '中景', cameraMovement: '固定', visualDescription: '原稿', videoPrompt: '原稿',
+        referencedAssetIds: [], referencedAssetNames: [], inputMode: 'text', negativeConstraints: '' }],
+    }
+    await act(async () => root.render(<Stage4StoryboardView item={item('s4')} assetsArtifact={null} hasUpstreamScript
+      videoCapabilities={{ supportsFirstLastFrame: false, supportsFirstFrame: false, minDurationSec: 4, maxDurationSec: 15 }}
+      artifact={board} modelConfig={DEFAULT_WORKFLOW_MODEL_CONFIG} isTrialView={false} stageState={stageState}
+      running={false} saving={false} canManageSkills={false} onRunStage={run}
+      onFlushBeforeRun={scenario === 'local save failed' ? undefined : flush}
+      onUpdateModelConfig={vi.fn()} onSaveDraft={save} onApproveAndNext={vi.fn()} />))
+    const click = (id: string) => act(async () => container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!.click())
+    expect(flush).not.toHaveBeenCalled()
+    expect(run).not.toHaveBeenCalled()
+    if (scenario !== 'clean') await click('wf-s4-bottom-add-shot')
+    const button = container.querySelector<HTMLButtonElement>('[data-testid="wf-s4-regenerate"]')!
+    await act(async () => { button.click(); button.click() })
+    expect(save).toHaveBeenCalledTimes(scenario === 'local save failed' ? 1 : 0)
+    if (scenario === 'edited during save') {
+      expect(container.textContent).toContain('保存期间分镜有新修改')
+      expect(container.textContent).toContain('有未保存修改')
+      expect(run).not.toHaveBeenCalled()
+    } else if (scenario === 'failed' || scenario === 'local save failed') {
+      save.mockClear()
+      expect(container.textContent).toContain('保存失败：草稿冲突')
+      expect(container.textContent).toContain('有未保存修改')
+      await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('重试保存'))!.click())
+      expect(save).toHaveBeenCalledOnce()
+      expect(save).toHaveBeenCalledWith(expect.objectContaining({ shots: expect.arrayContaining([expect.objectContaining({ shotIndex: 2 })]) }))
+      expect(run).not.toHaveBeenCalled()
+    } else {
+      expect(run).toHaveBeenCalledOnce()
+      expect(container.textContent).not.toContain('有未保存修改')
+      expect(container.textContent).toContain('执行失败：执行设置被拒绝')
+      expect(container.textContent).not.toContain('保存失败')
+      expect(container.textContent).not.toContain('重试保存')
+    }
   })
 
   it('S4 drives firstlastframe/image dynamically from live videoCapabilities (no one-way artifact lock) and adapts incompatible shots', async () => {

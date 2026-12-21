@@ -64,7 +64,12 @@ describe('/api/frameos/generation-config real model names', () => {
     audioAvailabilityMock.mockResolvedValue({ modes: ['tts'], available: false, unavailableReason: 'not under test', runtimeModelKey: null })
   })
 
-  it('keeps historical saved keys while displaying their actual routed model ids with provider names', async () => {
+  it('returns only the published customer names for enabled catalog routes', async () => {
+    const config = configMock()
+    configMock.mockReturnValue({ ...config, catalogRoutes: [
+      {key:'nori::norivideo2.5',type:'video',displayName:'视频增强',targetModelKey:config.modelRouting['nori::norivideo2.5'],enabled:true,sortOrder:0},
+      {key:'nori::nori-image-pro',type:'image',displayName:'图片增强',targetModelKey:config.modelRouting['nori::nori-image-pro'],enabled:true,sortOrder:1},
+    ] })
     const { GET } = await import('@/app/api/frameos/generation-config/route')
     const response = await GET(buildMockRequest({ path: '/api/frameos/generation-config', method: 'GET' }), { params: Promise.resolve({}) })
     expect(response.status).toBe(200)
@@ -72,24 +77,26 @@ describe('/api/frameos/generation-config real model names', () => {
     expect(body.videoModels).toHaveLength(1)
     expect(body.videoModels[0]).toMatchObject({
       modelKey: 'nori::norivideo2.5',
-      name: 'Kuaizi · doubao-seedance-2-5-260628',
-      runtimeModelKey: 'kuaizi::doubao-seedance-2-5-260628',
+      name: '视频增强',
     })
     expect(body.imageModels).toHaveLength(1)
     expect(body.imageModels[0]).toMatchObject({
       modelKey: 'nori::nori-image-pro',
-      name: 'OpenLux · gpt-image-2.5-sunburst',
-      runtimeModelKey: 'openlux::gpt-image-2.5-sunburst',
+      name: '图片增强',
     })
     for (const model of [...body.videoModels, ...body.imageModels]) {
+      expect(model).not.toHaveProperty('runtimeModelKey')
       expect(model).not.toHaveProperty('provider')
       expect(model).not.toHaveProperty('tier')
       expect(model.name).not.toMatch(/LanMiaoTV|nori-image-pro| · (?:Mini|Fast|标准|Pro)/i)
     }
   })
 
-  it('lists Kuaizi and AILink video models side by side, each labelled with its own provider', async () => {
+  it('lists keyed provider models only for an explicitly authorized internal viewer', async () => {
     configMock.mockReturnValue({
+      internalModelViewUserIds: ['user-1'],
+      internalModelTeamOwnerIds: [],
+      modelEnabled: { 'kuaizi::doubao-seedance-2-5-260628':true, 'ailink::seedance_v2.5_full':true, 'ailink::vig-S2.5-480-秒':true },
       sourceFile: 'fixture.json',
       updatedAt: null,
       providers: [
@@ -118,9 +125,9 @@ describe('/api/frameos/generation-config real model names', () => {
     const response = await GET(buildMockRequest({ path: '/api/frameos/generation-config', method: 'GET' }), { params: Promise.resolve({}) })
     const body = await response.json() as { videoModels: Array<Record<string, unknown>> }
     expect(body.videoModels.map((model) => [model.modelKey, model.name])).toEqual([
-      ['nori::norivideo2.5', 'Kuaizi · doubao-seedance-2-5-260628'],
-      ['nori::seedance2.0', 'AILink · seedance_v2.5_full'],
-      ['nori::seedance2.0-fast', 'AILink · vig-S2.5-480-秒'],
+      ['kuaizi::doubao-seedance-2-5-260628', 'Kuaizi · doubao-seedance-2-5-260628'],
+      ['ailink::seedance_v2.5_full', 'ailink · seedance_v2.5_full'],
+      ['ailink::vig-S2.5-480-秒', 'ailink · vig-S2.5-480-秒'],
     ])
   })
 })

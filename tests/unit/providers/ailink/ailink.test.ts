@@ -36,12 +36,12 @@ describe('ailink catalog', () => {
     expect(() => getAilinkModelDefinition('doubao-seedance-2-0')).toThrow(/AILINK_MODEL_UNSUPPORTED/)
   })
 
-  it('exposes the ailink models in fixed platform models only when priced', () => {
+  it('keeps legacy AILink catalog metadata without offering delisted models for new tasks', () => {
     const selectable = listAilinkSelectableModels().map((model) => model.modelId)
     const fixed = fixedPlatformModels()
       .filter((model) => model.provider === 'ailink')
       .map((model) => model.modelKey)
-    expect(fixed).toEqual(selectable.map((modelId) => `ailink::${modelId}`))
+    expect(fixed).toEqual([]) // BILL-037
     expect(selectable).toContain('doubao-seedance-2-5')
   })
 })

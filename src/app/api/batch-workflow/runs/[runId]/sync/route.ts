@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest } from 'next/server'
+import { workflowJson } from '@/lib/batch-workflow/workflow-response'
 import { apiHandler, ApiError } from '@/lib/api-errors'
 import { isErrorResponse, requireUserAuth } from '@/lib/api-auth'
 import { setAccountActorContext } from '@/lib/account/request-context'
@@ -46,5 +47,5 @@ export const POST = apiHandler(async (
     throw new ApiError('NOT_FOUND', { message: '工作流批次不存在或无权访问。' })
   }
 
-  return NextResponse.json({ run })
+  return workflowJson(authResult.session, { run })
 })

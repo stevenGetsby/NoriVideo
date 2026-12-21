@@ -9,15 +9,40 @@ const db = vi.hoisted(() => ({
   teamProfiles: new Map<string, Row>(),
   teamInviteCodes: new Map<string, Row>(),
   balances: new Map<string, Row>(),
+  events: [] as Row[],
   lockQueries: [] as string[],
   idSeq: 1,
 }))
 
 const prismaMock = vi.hoisted(() => {
   const tx = {
-    $queryRaw: vi.fn(async (sqlObj: { strings?: readonly string[] }) => {
-      db.lockQueries.push((sqlObj?.strings || []).join(' '))
-      return [{ id: 'locked' }]
+    opsAuditLog: { create: vi.fn(async ({ data }) => db.events.push(data)) },
+    work: {
+      findFirst: vi.fn(async ({ where }) =>
+        where.id === 'own' && where.workspaceOwnerId === 'school' ? { id: 'own' } : null,
+      ),
+    },
+    workMember: { create: vi.fn(async ({ data }) => db.events.push(data)) },
+    $queryRaw: vi.fn(async (sqlObj: { strings?: readonly string[]; values?: unknown[] }) => {
+      const query = (sqlObj.strings || []).join(' ')
+      const [key, excluded, deleted] = sqlObj.values || []
+      db.lockQueries.push(query)
+      const row = (value?: Row) => (value ? [{ ...value }] : [])
+      if (query.includes('FROM works ')) return key === 'own' && excluded === 'school' ? [{ id: key }] : []
+      if (query.includes('FROM team_invite_codes')) return row(db.teamInviteCodes.get(String(key)))
+      if (query.includes('FROM workspace_team_profiles')) return row(db.teamProfiles.get(String(key)))
+      if (query.includes('FROM membership_subscriptions')) return row(db.users.get(String(key))?.membershipSubscription)
+      if (query.includes('FROM user') && query.includes('COUNT(*)')) {
+        return [
+          {
+            cnt: [...db.users.values()].filter(
+              (u) => u.workspaceOwnerId === key && u.id !== excluded && u.status !== deleted,
+            ).length,
+          },
+        ]
+      }
+      if (query.includes('FROM user')) return row(db.users.get(String(key)))
+      throw new Error('Unexpected team lookup in test')
     }),
     user: {
       findUnique: vi.fn(async ({ where }: { where: { id?: string; name?: string } }) => {
@@ -106,6 +131,7 @@ import {
   formatTeamInviteCode,
   normalizeTeamInviteCode,
   previewTeamInviteCode,
+  changeTeamInvite,
   revokeTeamInviteCode,
 } from '@/lib/team/invite-codes'
 
@@ -114,17 +140,105 @@ describe('Team Invite Codes (T-prefix, zero distribution coupling, seat locking)
     db.users.clear()
     db.teamProfiles.clear()
     db.teamInviteCodes.clear()
+    db.events.length = 0
     db.balances.clear()
     db.lockQueries = []
     db.idSeq = 1
   })
 
   it('issues a school invite for 150 students without enabling manager top-ups', async () => {
-    db.users.set('school', { id: 'school', role: 'admin', accountLayer: 'team_admin', billingOrigin: 'b2b_managed', status: 'active' })
+    db.users.set('school', {
+      id: 'school',
+      role: 'admin',
+      accountLayer: 'team_admin',
+      billingOrigin: 'b2b_managed',
+      status: 'active',
+    })
     db.teamProfiles.set('school', { userId: 'school', mode: 'team', seatLimit: 151, teamSeatsFrozen: false })
-    const params = { workspaceOwnerId: 'school', createdByUserId: 'school', maxUses: 150, defaultPointMode: 'allocated' }
+    const params = {
+      workspaceOwnerId: 'school',
+      createdByUserId: 'school',
+      maxUses: 150,
+      defaultPointMode: 'allocated',
+    }
     expect(await createTeamInviteCode(params)).toMatchObject({ maxUses: 150, defaultPointMode: 'allocated' })
     await expect(createTeamInviteCode({ ...params, maxUses: 201 })).rejects.toMatchObject({ code: 'INVALID_PARAMS' })
+  })
+
+  it('validates shared spending, terms, work scope and elevated roles before issuing', async () => {
+    db.teamProfiles.set('school', { mode: 'team', seatLimit: 3, teamSeatsFrozen: false })
+    const base = { workspaceOwnerId: 'school', createdByUserId: 'school' }
+    for (const bad of [
+      { defaultPointMode: 'unlimited' },
+      { projectLeader: true },
+      { memberDays: 0 },
+      { workId: 'other' },
+      { defaultDailyLimit: -1 },
+      { memberControls: { viewer: true } },
+    ]) {
+      await expect(createTeamInviteCode({ ...base, ...bad })).rejects.toThrow()
+    }
+    expect(db.teamInviteCodes.size).toBe(0)
+    const code = await createTeamInviteCode(base)
+    expect(code.defaultPointMode).toBe('allocated')
+    await expect(changeTeamInvite('other', code.id, 'pause')).rejects.toThrow()
+    await changeTeamInvite('school', code.id, 'pause')
+    expect((await previewTeamInviteCode(code.code)).valid).toBe(false)
+    await changeTeamInvite('school', code.id, 'resume')
+    await changeTeamInvite('school', code.id, 'revoke')
+    await expect(changeTeamInvite('school', code.id, 'resume')).rejects.toThrow()
+  })
+
+  it('applies viewer controls, daily cap, term and work membership and records the join', async () => {
+    db.teamProfiles.set('school', { mode: 'team', seatLimit: 4, teamSeatsFrozen: false })
+    db.users.set('school', { id: 'school', status: 'active', role: 'admin', billingOrigin: 'b2b_managed' })
+    const code = await createTeamInviteCode({
+      workspaceOwnerId: 'school',
+      createdByUserId: 'school',
+      workId: 'own',
+      memberDays: 7,
+      memberControls: { viewer: true, trashOwn: false, trashShared: false, trashBulk: false },
+    })
+    const now = new Date()
+    const result = await acceptTeamInviteCode(
+      { rawCode: code.code, username: 'viewer', password: 'test-password' },
+      now,
+    )
+    const id = result.user.id
+    expect(db.users.get(id)).toMatchObject({
+      dailyPointLimit: 0,
+      pointMode: 'allocated',
+      projectLeader: false,
+      permissions: expect.arrayContaining(['memberViewer', `memberUntil:${+now + 604800000}`]),
+    })
+    expect(db.events).toContainEqual({ workId: 'own', userId: id, role: 'member', canManage: false })
+    expect(db.events).toContainEqual(
+      expect.objectContaining({ operatorUserId: id, action: 'invite.join', targetId: code.id }),
+    )
+  })
+
+  it('keeps legacy team codes creative and honors their stored payment mode', async () => {
+    db.teamProfiles.set('school', { mode: 'team', seatLimit: 4, teamSeatsFrozen: false })
+    db.users.set('school', { id: 'school', status: 'active', role: 'admin', billingOrigin: 'b2b_managed' })
+    db.teamInviteCodes.set('TABCDEFG', {
+      id: 'old',
+      code: 'TABCDEFG',
+      workspaceOwnerId: 'school',
+      permissions: null,
+      usedCount: 0,
+      maxUses: 3,
+      status: 'active',
+      expiresAt: null,
+      pointMode: 'unlimited',
+      dailyPointLimit: 100,
+    })
+    const result = await acceptTeamInviteCode({ rawCode: 'TABCDEFG', username: 'olduser', password: 'test-password' })
+    expect(db.users.get(result.user.id)).toMatchObject({
+      pointMode: 'unlimited',
+      dailyPointLimit: 100,
+      projectLeader: false,
+      permissions: expect.not.arrayContaining(['memberViewer']),
+    })
   })
 
   it('keeps team invite domain physically isolated from src/lib/distribution/*', () => {
@@ -142,6 +256,7 @@ describe('Team Invite Codes (T-prefix, zero distribution coupling, seat locking)
       role: 'personal',
       accountLayer: 'personal_user',
       billingOrigin: 'self_serve',
+      membershipSubscription: { status: 'active', currentPeriodEnd: new Date(Date.now() + 86400000) },
       status: 'active',
     })
     // Seat limit = 2 (1 owner + 1 member slot)
@@ -198,6 +313,21 @@ describe('Team Invite Codes (T-prefix, zero distribution coupling, seat locking)
       code: 'CONFLICT',
       details: expect.objectContaining({ code: 'TEAM_SEAT_LIMIT_REACHED' }),
     })
+  })
+
+  it('rejects missing, expired and inactive self-service subscriptions before issuing an invite', async () => {
+    db.teamProfiles.set('studio', { mode: 'team', seatLimit: 2, teamSeatsFrozen: false })
+    for (const membershipSubscription of [
+      null,
+      { status: 'active', currentPeriodEnd: new Date(0) },
+      { status: 'expired', currentPeriodEnd: new Date(Date.now() + 86400000) },
+    ]) {
+      db.users.set('studio', { id: 'studio', role: 'personal', billingOrigin: 'self_serve', membershipSubscription })
+      await expect(
+        createTeamInviteCode({ workspaceOwnerId: 'studio', createdByUserId: 'studio', maxUses: 1 }),
+      ).rejects.toMatchObject({ code: 'FORBIDDEN', details: { code: 'TEAM_SUBSCRIPTION_EXPIRED' } })
+    }
+    expect(db.teamInviteCodes.size).toBe(0)
   })
 
   it('blocks frozen teams and revoked invite codes', async () => {

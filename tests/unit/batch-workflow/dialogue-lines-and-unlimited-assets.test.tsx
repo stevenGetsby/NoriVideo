@@ -1703,7 +1703,7 @@ describe('Long-form S1 pasted-script parsing and S2 12-minute rewrite fidelity',
     for (const p of chunkPrompts) {
       expect(p.system).toContain('±15%')
       expect(p.user).toContain('±15%')
-      expect(p.user).toContain('6–12 秒')
+      expect(p.user).toContain('优先选择 10、11、12、13、14、15 秒')
     }
   })
 
@@ -1782,7 +1782,7 @@ describe('Long-form S1 pasted-script parsing and S2 12-minute rewrite fidelity',
     expect(singleSys).toContain('±15%')
     expect(singleSys).toContain('34–46 秒')
     expect(singleUser).toContain('34–46 秒')
-    expect(singleUser).toContain('6–12 秒')
+    expect(singleUser).toContain('优先选择 10、11、12、13、14、15 秒')
     expect(singleUser).toContain('"durationSec":8')
   })
 })

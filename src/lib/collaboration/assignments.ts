@@ -1,3 +1,4 @@
+import { accountIdentity } from '@/lib/account/identity'
 import type { Prisma } from '@prisma/client'
 import type { AuthSession } from '@/lib/api-auth'
 import { ApiError } from '@/lib/api-errors'
@@ -637,7 +638,7 @@ export async function listAssignmentCandidates(
     prisma.user.findMany({
       where: { status: 'active', ...workspaceUserWhere(actor.workspaceOwnerId) },
       orderBy: { createdAt: 'asc' },
-      select: { id: true, name: true, role: true, roleLabel: true, permissions: true, status: true },
+      select: { id: true, name: true, role: true, roleLabel: true, permissions: true, projectLeader: true, status: true },
     }),
     prisma.projectMember.findMany({
       where: { projectId },
@@ -652,6 +653,7 @@ export async function listAssignmentCandidates(
       userId: user.id,
       name: user.name,
       role: user.role,
+      identity: accountIdentity(user),
       roleLabel: user.roleLabel,
       status: user.status,
       isWorkspaceOwner: user.id === actor.workspaceOwnerId,

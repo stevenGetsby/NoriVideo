@@ -230,6 +230,11 @@ describe('Admin System Prompt & Skill Studio (SkillLibraryModal)', () => {
     expect(publishSkillBtn()?.disabled).toBe(false)
 
     // AI Optimizer pane posts to /api/batch-workflow/skills/refine
+    const aiToggle = document.querySelector<HTMLButtonElement>('[data-testid="wf-studio-ai-toggle"]')!
+    if (aiToggle.getAttribute('aria-pressed') === 'false') {
+      await act(async () => { aiToggle.click() })
+    }
+    expect(aiToggle.getAttribute('aria-pressed')).toBe('true')
     const aiInput = document.querySelector<HTMLTextAreaElement>('.wf-studio-ai-input')!
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set

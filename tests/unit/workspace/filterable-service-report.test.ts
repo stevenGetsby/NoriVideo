@@ -95,12 +95,19 @@ describe('filterable team service report', () => {
     prismaMock.frameosToolboxAsset.findMany.mockResolvedValue([])
   })
 
+  it('removes the historical cutoff only on an explicit all-time request', async () => {
+    await buildServiceRecordsOverview('owner', { reportPeriod: {} })
+    expect(prismaMock.serviceUsageRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: { in: ['owner', 'child'] } }, take: 5001,
+    }))
+  })
+
   it('uses each management and child account exact billing bucket', async () => {
     const report = (await buildServiceRecordsOverview('owner')).report
 
     expect(report.options.accounts).toEqual([
       { id: 'owner', name: '蓝喵', role: '管理账号' },
-      { id: 'child', name: '分镜师', role: '分镜师' },
+      { id: 'child', name: '分镜师', role: '创作成员' },
     ])
     expect(prismaMock.serviceUsageRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { userId: { in: ['owner', 'child'] }, createdAt: { gte: expect.any(Date) } },
@@ -158,7 +165,7 @@ describe('filterable team service report', () => {
     expect(prismaMock.serviceUsageRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { userId: 'child', createdAt: { gte: expect.any(Date) } },
     }))
-    expect(overview.report.options.accounts).toEqual([{ id: 'child', name: '分镜师', role: '分镜师' }])
+    expect(overview.report.options.accounts).toEqual([{ id: 'child', name: '分镜师', role: '创作成员' }])
     expect(overview.report.records.map((row) => row.id)).toEqual(['2'])
     expect(overview.report.records[0]).toMatchObject({ accountId: 'child', accountName: '分镜师' })
     expect(overview.transactions).toEqual([expect.objectContaining({

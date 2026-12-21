@@ -21,6 +21,7 @@ export interface AccountConcurrencyTarget {
   id: string
   username: string
   role?: string
+  identity?: string
   roleLabel?: string | null
   accountType?: ConcurrencyAccountType
   managerName?: string | null
@@ -143,7 +144,7 @@ export function AccountConcurrencyModal({
     )
   }
 
-  const typeLabel = target.accountType ? ACCOUNT_TYPE_BADGE[target.accountType] : (target.roleLabel || target.role || '独立账号')
+  const typeLabel = target.identity || (target.accountType ? ACCOUNT_TYPE_BADGE[target.accountType] : '独立账号')
 
   return createPortal(
     <div className="fos-viewport-theme nori-admin-portal">

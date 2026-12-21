@@ -4,6 +4,7 @@ import { apiHandler, ApiError } from '@/lib/api-errors'
 import { isErrorResponse, requireUserPermission } from '@/lib/api-auth'
 import { projectReadWhere } from '@/lib/collaboration/access'
 import { getWorkspaceActor } from '@/lib/collaboration/access'
+import { mayTrash } from '@/lib/account/member-controls'
 import { canActorAccessMaterial, PERSONAL_MATERIAL_PROJECT_ID } from '@/lib/frameos/material-ownership'
 import { ACCOUNT_MATERIAL_PROJECT_IDS, requireMaterialProjectAccess } from '@/lib/frameos/material-access'
 import {
@@ -22,7 +23,9 @@ import {
 import { MAX_MATERIAL_TITLE_LENGTH } from '@/lib/frameos/upload-file-policy'
 import { characterVoiceMaterialId, withCharacterVoiceMaterial } from '@/lib/frameos/character-voice-reference'
 import { assertCharacterVoiceNotBound } from '@/lib/frameos/character-voice-service'
-import { isUserManagedMaterial } from '@/lib/frameos/material-inherit'
+import { canTrashMaterial, isUserManagedMaterial } from '@/lib/frameos/material-inherit'
+import { mediaConflicts, workflowMediaLinks } from '@/lib/frameos/workflow-media-trash'
+import { workflowClipConflicts } from '@/lib/frameos/workflow-clip-conflicts'
 import { materialNodeSyncPatch } from '@/lib/canvas/material-node-sync'
 import { syncMaterialToCanvasNodes } from '@/lib/canvas/sync-material-to-canvas-nodes'
 
@@ -119,6 +122,7 @@ export const PATCH = apiHandler(async (
       : null
     const shareClearedVoice = Boolean(previousVoiceId && sharingPersonalMaterial && material.type === 'image' && !sharedVoice)
 
+    if (body.restore === true && !mayTrash(actor, material)) throw new ApiError('FORBIDDEN', { message: '当前成员没有恢复此素材的权限。' })
     if (body.restore === true && !material.deletedAt) return { material, projectName: null, shareClearedVoice: false, metadataChanged: false }
     if (body.restore !== true && material.deletedAt) throw new ApiError('NOT_FOUND')
 
@@ -218,6 +222,13 @@ export const PATCH = apiHandler(async (
     if (result.count !== 1) {
       throw new ApiError('CONFLICT', { message: '素材已发生变化，请刷新后重试。' })
     }
+    if (body.restore === true || body.voiceMaterialId !== undefined) {
+      await tx.opsAuditLog.create({ data: {
+        operatorUserId: actor.actorId, scope: 'materials', targetType: 'material', targetId: material.id,
+        action: body.restore === true ? 'material.restore' : 'material.voice',
+        afterJson: { projectId: targetProjectId },
+      } })
+    }
     const nextMaterial = await tx.frameosMaterial.findFirst({
       where: { id: material.id, userId: actor.workspaceOwnerId, ...(body.restore === true ? {} : { deletedAt: null }) },
     })
@@ -295,10 +306,15 @@ export const DELETE = apiHandler(async (
     })
     if (!material || !canActorAccessMaterial(session, material)) throw new ApiError('NOT_FOUND')
     await requireMaterialProjectAccess(tx, session, material.projectId)
+    if (!mayTrash(actor, material)) throw new ApiError('FORBIDDEN', { message: '当前成员没有移除此素材的权限。' })
     if (material.deletedAt) return material
-    if (!isUserManagedMaterial(material)) {
-      throw new ApiError('FORBIDDEN', { message: '这里只能删除本地上传或继承的素材；项目产物请在对应工作流中管理。' })
+    const links = await workflowMediaLinks(tx, actor.workspaceOwnerId, [material])
+    if (!canTrashMaterial({ ...material, businessSource: links.has(material.id) ? 'batch_workflow' : undefined })) {
+      throw new ApiError('FORBIDDEN', { message: '仅支持移除上传、继承、截取音频和已结束生成的工作流图片或视频。' })
     }
+    const media = await mediaConflicts(tx, session, actor.workspaceOwnerId, [material], links)
+    const held = media.get(material.id) || (await workflowClipConflicts(tx, actor.workspaceOwnerId, [material])).get(material.id)
+    if (held) throw new ApiError('CONFLICT', { message: held })
     if (material.type === 'audio') await assertCharacterVoiceNotBound(tx, actor.workspaceOwnerId, [material.id])
 
     const references = await findCanvasMaterialReferences(tx, actor.workspaceOwnerId, material, { includeHistory: false })
@@ -329,6 +345,10 @@ export const DELETE = apiHandler(async (
     if (result.count !== 1) {
       throw new ApiError('CONFLICT', { message: '素材已发生变化，请刷新后重试。' })
     }
+    await tx.opsAuditLog.create({ data: {
+      operatorUserId: actor.actorId, scope: 'materials', action: 'material.trash', targetType: 'material', targetId: material.id,
+      afterJson: { projectId: material.projectId },
+    } })
     const nextMaterial = await tx.frameosMaterial.findFirst({
       where: { id: material.id, userId: actor.workspaceOwnerId },
     })

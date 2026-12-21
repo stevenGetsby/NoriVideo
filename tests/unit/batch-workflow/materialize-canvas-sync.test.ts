@@ -30,7 +30,7 @@ function item(): BatchItemDTO {
       video_gen: {
         modelKey: '', aspectRatio: '9:16', resolution: '720p', generateAudio: true, inputMode: 'text', readyCount: 1, totalCount: 1, pendingCount: 0, failedCount: 0,
         shots: [{ shotId: 'shot-1', shotIndex: 1, title: '开场', durationSec: 5, prompt: '', referencedAssetIds: ['asset-1'], selectedTakeIndex: 0,
-          takes: [{ takeIndex: 0, videoUrl: 'a.mp4', prompt: '', modelKey: '', inputMode: 'text', aspectRatio: '9:16', resolution: '720p', durationSec: 5, generateAudio: true, status: 'ready', submittedAt: '' }] }],
+          takes: [{ takeIndex: 0, videoUrl: 'a.mp4', prompt: 'old prompt', modelKey: '', inputMode: 'text', aspectRatio: '9:16', resolution: '720p', durationSec: 5, generateAudio: true, status: 'ready', submittedAt: '' }] }],
       },
     },
   } as unknown as BatchItemDTO

@@ -182,7 +182,7 @@ describe('GET /api/batch-workflow/skills/[skillId] non-admin degradation', () =>
     expect(JSON.stringify(body)).not.toContain('SECRET_PROMPT')
   })
 
-  it('masks persistedPackage for admins other than WORKFLOW_PACKAGE_AGENT_ACTOR symmetrically with list route', async () => {
+  it('exposes installed package capability to both existing and newly enabled administrators', async () => {
     const prevActor = process.env.WORKFLOW_PACKAGE_AGENT_ACTOR
     process.env.WORKFLOW_PACKAGE_AGENT_ACTOR = 'only-actor-id'
     try {
@@ -194,8 +194,8 @@ describe('GET /api/batch-workflow/skills/[skillId] non-admin degradation', () =>
         params: Promise.resolve({ skillId: 'skill-1' }),
       })
       const nonActorBody = await nonActorRes.json()
-      expect(nonActorBody.skill.persistedPackage).toBe(false)
-      expect(nonActorBody.versions[0].persistedPackage).toBe(false)
+      expect(nonActorBody.skill.persistedPackage).toBe(true)
+      expect(nonActorBody.versions[0].persistedPackage).toBe(true)
 
       mockAuth({ ...adminUser, id: 'only-actor-id' })
       const actorRes = await skillByIdGET(new NextRequest('http://localhost/api/batch-workflow/skills/skill-1'), {

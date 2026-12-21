@@ -1,5 +1,7 @@
 'use client'
 
+import { accountIdentity } from '@/lib/account/identity'
+import { memberControls, defaultControls, trashRights, type MemberControls } from '@/lib/account/member-controls'
 import { confirmAction } from '@/lib/ui/feedback'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
@@ -44,6 +46,8 @@ interface ManagedAccount {
   id: string
   username: string
   role: AccountRole
+  permissions?: string[]
+  billingOrigin?: string
   status: AccountStatus
   projectLeader: boolean
   isPlatformAdmin: boolean
@@ -56,6 +60,7 @@ interface ManagedAccount {
   usageToday?: DailyUsagePayload | null
   createdAt: string
   updatedAt: string
+  memberUntil?: number | null
   lastLoginAt: string | null
   usage: ModelUsageSummary
   managerPaid90dPoints?: number
@@ -77,10 +82,27 @@ interface AccountDraft {
   coinCredits: string
   pointCredits: string
   dailyPointLimit: string
+  memberControls?: MemberControls
+  memberUntil?: number | null
+  extendDays?: string
   pointMode: PointMode
 }
 
 const points = (value: number) => value.toLocaleString('zh-CN', {maximumFractionDigits: 6})
+
+function MemberPolicySummary({account}: {account: ManagedAccount}) {
+  const viewer = memberControls(account.permissions).viewer || (account.memberUntil ?? Infinity) <= Date.now()
+  const rights = trashRights({actorId:account.id, isManagement:false, projectLeader:account.projectLeader, accountPermissions:account.permissions})
+  const price = account.billingOrigin === 'b2b_managed' ? '优先使用本团队协议价，未配置时使用零售价' : account.billingOrigin === 'self_serve' ? '自助版零售价' : '按所属工作区定价'
+  return <div className="w-full min-w-0 text-xs leading-5 text-[var(--fos-text-2)]">
+    <strong>成员权限与计费</strong> · {accountIdentity(account)}
+    {account.memberUntil != null && <span> · {account.memberUntil <= Date.now() ? '已到期' : '到期转只读'} {new Date(account.memberUntil).toLocaleString('zh-CN')}</span>}
+    {account.status !== 'active' ? <p>账号已停用</p> : viewer ? <p>仅可查看授权内容，不能编辑、生成或删除。</p> : <>
+      <p>{account.projectLeader ? '可立项和管理项目成员' : '仅参与获授权项目'} · {rights.own ? '可删除本人素材' : '不能删除素材'}{rights.shared && '、他人项目素材'}{rights.bulk && ' · 可批量删除'}，仍受引用保护。</p>
+      <p>{price} · {account.pointMode === 'allocated' ? '仅用本人积分' : '本人不足时由管理员补足'} · {account.dailyLimitPoints == null ? '每日不限额' : account.dailyLimitPoints === 0 ? '禁止生成' : `每日上限 ${account.dailyLimitPoints} 积分`}</p>
+    </>}
+  </div>
+}
 
 const NEW_ACCOUNT_DRAFT: AccountDraft = {
   accountType: 'subaccount',
@@ -88,11 +110,12 @@ const NEW_ACCOUNT_DRAFT: AccountDraft = {
   username: '',
   password: '',
   projectLeader: false,
+  memberControls: defaultControls,
   status: 'active',
   coinCredits: '0',
   pointCredits: '0',
   dailyPointLimit: 'unlimited',
-  pointMode: 'unlimited',
+  pointMode: 'allocated',
 }
 
 function formatDate(value: string | null) {
@@ -204,6 +227,8 @@ export function FosAccountManagementClient() {
       username: account.username,
       password: '',
       projectLeader: account.projectLeader,
+      memberControls: memberControls(account.permissions),
+      memberUntil: account.memberUntil,
       status: account.status,
       coinCredits: String(account.credits.coins),
       pointCredits: String(account.credits.points),
@@ -219,6 +244,11 @@ export function FosAccountManagementClient() {
     setDialogError('')
     try {
       const isCreate = mode === 'create'
+      if (draft.pointMode === 'unlimited' && (isCreate || target?.pointMode === 'allocated') && !await confirmAction({
+        title: '允许使用管理员积分？',
+        message: `「${draft.username.trim()}」本人积分不足时会从管理员余额补足差额。每日积分上限仍然生效。`,
+        confirmLabel: '允许补足',
+      })) return
       const response = await apiFetch(
         isCreate ? '/api/admin/accounts' : `/api/admin/accounts/${target?.id || ''}`,
         {
@@ -228,6 +258,9 @@ export function FosAccountManagementClient() {
             ...(isCreate ? { accountType: 'subaccount' } : {}),
             username: draft.username.trim(),
             projectLeader: draft.projectLeader,
+            memberControls: draft.memberControls,
+            expectedUpdatedAt: target?.updatedAt,
+            extendMemberDays: !isCreate && draft.extendDays ? Number(draft.extendDays) : undefined,
             dailyPointLimit: draft.dailyPointLimit === 'unlimited' ? 'unlimited' : Number(draft.dailyPointLimit),
             pointMode: draft.pointMode,
             ...(!isCreate ? { status: draft.status } : {}),
@@ -481,7 +514,7 @@ export function FosAccountManagementClient() {
                       <div className="flex min-w-0 items-center gap-2">
                         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fos-primary-soft)] text-[var(--fos-primary-text)]"><AppIcon name="user" className="h-4 w-4" /></span>
                         <div className="min-w-0"><strong className="block truncate" title={account.username}>{account.username}</strong>
-                          <small>{account.projectLeader ? '项目组长' : '创作成员'} · <span className={account.status === 'active' ? 'text-[var(--fos-success)]' : ''}>{account.status === 'active' ? '启用' : '停用'}</span></small>
+                          <small>{accountIdentity(account)} · <span className={account.status === 'active' ? 'text-[var(--fos-success)]' : ''}>{account.status === 'active' ? '启用' : '停用'}</span></small>
                         </div>
                       </div>
                       <div data-label="个人积分"><strong>{points(account.credits.points)}</strong>
@@ -495,6 +528,7 @@ export function FosAccountManagementClient() {
                         <button type="button" className="fos-btn fos-btn-ghost fos-btn-sm" aria-expanded={expanded === account.id} onClick={() => setExpanded(expanded === account.id ? null : account.id)}>{expanded === account.id ? '收起' : '管理'}</button>
                       </div>
                       {expanded === account.id && <div className="member-detail">
+                      <MemberPolicySummary account={account} />
                       <span>最后登录 {formatDate(account.lastLoginAt)}</span>
                       <span className="flex items-center gap-2" data-testid={`subaccount-concurrency-cell-${account.id}`}>
                         {(() => {
@@ -502,7 +536,7 @@ export function FosAccountManagementClient() {
                           return (
                             <>
                               <span className="text-[11px] font-medium tabular-nums text-[var(--fos-text-2)]">{c.analysis}/{c.image}/{c.video} · 上限{c.cap}</span>
-                              <button type="button" data-testid={`subaccount-concurrency-${account.id}`} className="fos-btn fos-btn-ghost fos-btn-sm w-fit" onClick={() => setConcurrencyTarget({ id: account.id, username: account.username, role: account.role, accountType: 'subaccount', managerName: workspace?.manager.username ?? null, concurrency: c })}>并发</button>
+                              <button type="button" data-testid={`subaccount-concurrency-${account.id}`} className="fos-btn fos-btn-ghost fos-btn-sm w-fit" onClick={() => setConcurrencyTarget({ id: account.id, username: account.username, role: account.role, identity: accountIdentity(account), accountType: 'subaccount', managerName: workspace?.manager.username ?? null, concurrency: c })}>并发</button>
                             </>
                           )
                         })()}

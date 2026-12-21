@@ -83,12 +83,13 @@ function formatBytes(bytes: number | null | undefined): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
 }
 
-function formatDurationMs(ms: number | null | undefined): string {
+export function formatDurationMs(ms: number | null | undefined): string {
   if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return ''
   const totalSec = ms / 1000
-  if (totalSec < 60) return `${totalSec.toFixed(1)}s`
-  const minutes = Math.floor(totalSec / 60)
-  const seconds = Math.round(totalSec % 60)
+  if (Math.round(ms / 100) < 600) return `${totalSec.toFixed(1)}s`
+  const rounded = Math.round(totalSec)
+  const minutes = Math.floor(rounded / 60)
+  const seconds = rounded % 60
   return `${minutes}分${String(seconds).padStart(2, '0')}秒`
 }
 

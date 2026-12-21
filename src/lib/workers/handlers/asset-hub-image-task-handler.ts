@@ -69,7 +69,7 @@ export async function handleAssetHubImageTask(job: Job<TaskJobData>) {
   const db = prisma as unknown as AssetHubImageDb
   const payload = (job.data.payload || {}) as AnyObj
   const userId = job.data.userId
-  const userModels = await getUserModels(userId)
+  const userModels = await getUserModels(userId, 'assets')
   const artStyle = getArtStylePrompt(
     typeof payload.artStyle === 'string' ? payload.artStyle : undefined,
     job.data.locale,

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Daily safe disk & image maintenance for LanMiaoTV / NoriVideo.
-# Keeps the 5 newest release & backup directories, keeps the 3 newest norivideo:release-*
+# Keeps recent legacy directories and all retained release trees. The protected list
+# comes from verified acceptance order, never from a release directory timestamp.
 # rollback images (+ latest, base-*, and in-use images), prunes dangling images and
 # Docker build cache >72h, and logs disk + memory status to /var/log/norivideo-disk-check.log.
 # NEVER touches /data/mysql-data, /opt/norivideo/.env, or /opt/norivideo/data/services.prod.json.
@@ -11,6 +12,13 @@ TS="$(date '+%Y-%m-%d %H:%M:%S')"
 KEEP_COUNT=5
 KEEP_IMAGES=3
 
+# Serialize with accept. Missing, corrupt or incomplete retention state must fail closed.
+exec 8>/run/norivideo-cleanup.lock
+flock -n 8 || exit 0
+mountpoint -q /data || { logger -p user.crit -t norivideo-disk 'Missing data mount, skipping cleanup'; exit 1; }
+protected=$(/usr/local/sbin/norivideo-build-space protected)
+[[ -n "$protected" ]] || exit 1
+
 prune_keep_newest() {
   local dir="$1"
   [ -d "$dir" ] || return 0
@@ -20,6 +28,9 @@ prune_keep_newest() {
   while IFS= read -r entry; do
     [ -n "$entry" ] || continue
     idx=$((idx + 1))
+    local name=${entry%/}
+    name=${name##*/}
+    if grep -Fxq -- "$name" <<< "$protected"; then continue; fi
     if [ "$idx" -le "$KEEP_COUNT" ]; then
       if [ "$dir" = "/opt/norivideo/releases" ]; then
         rm -rf "${entry}build/app" "${entry}build/artifacts" "${entry}artifacts"
@@ -48,6 +59,7 @@ prune_old_release_images() {
     if [ "$idx" -le "$KEEP_IMAGES" ]; then
       continue
     fi
+    if grep -Fxq -- "${tag#norivideo:release-}" <<< "$protected"; then continue; fi
     local img_id
     img_id=$(docker image inspect --format '{{.Id}}' "$tag" 2>/dev/null || true)
     if [ -n "$img_id" ] && { [ "$img_id" = "$latest_id" ] || grep -qxF "$img_id" <<< "$active_ids"; }; then

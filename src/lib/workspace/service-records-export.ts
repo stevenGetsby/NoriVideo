@@ -56,7 +56,7 @@ function aggregateKey(record: ServiceUsageRecord) {
   const model = record.modelKey && record.modelKey !== 'unknown'
     ? record.modelKey
     : `unknown:${record.serviceType}`
-  return JSON.stringify([account, model])
+  return JSON.stringify([account, model, record.serviceType])
 }
 
 export function buildAccountModelUsageRows(records: ServiceUsageRecord[]): AccountModelUsageRow[] {
@@ -129,6 +129,7 @@ function exportTime(value: string) {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
   return new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -141,7 +142,7 @@ function exportTime(value: string) {
 
 export function buildAccountModelUsageCsv(rows: AccountModelUsageRow[]) {
   const headers = [
-    '账号', '岗位', '模型', '服务类型', '调用次数', '成功次数', '失败次数',
+    '账号', '当前身份', '模型', '服务类型', '调用次数', '成功次数', '失败次数',
     'Input Token', 'Output Token', 'Total Token', '生成单位', '积分消耗',
     '作品数', '最近使用时间',
   ]

@@ -13,6 +13,10 @@ import type { WorkflowSkillDTO, BatchItemDTO, WorkflowStage } from './types'
 
 export type PackageQuestion = { id: string; text: string; action: string; inputHash: string }
 export type PackageAudit = {
+  // Summary-only fields. Never used to authorize a replay.
+  freeAssembly?: boolean
+  preloadCount?: number
+  deliveryCount?: number
   segments?: { index:number; key:string; shots:Record<string,unknown>[]; pacingStyle:string }[]
   durationExceptions?: number[]
   sceneBudget?: boolean
@@ -20,7 +24,9 @@ export type PackageAudit = {
   segmentCount?: number
   checkpointExecution?: string
   planBoard?: boolean
+  parallelScenes?: boolean
   directions?: Direction[]
+  directionNotices?: string[]
   boundaries?: number[]
   steps?: string[]
   stepResults?: StepResult[]
@@ -47,6 +53,7 @@ export type PackageAudit = {
   failureCostCny?: number
   contextKey?: string
   fingerprintVersion?: 2
+  pacingVersion?: 1
   contractVersion?: 1 | 2
   guide?: { required?: string[]; missing?: string[]; responses?: string[]; steps: string[]; linked: string[]; deliveries: { action:string; paths:string[] }[] }
 }
@@ -131,6 +138,7 @@ export function preparePackageSession(
     paths: string[]
     instruction?: string
     planBoard?: boolean
+    parallelScenes?: boolean
     steps?: string[]
     reuse?: AssetReuse
     replyTo?: string
@@ -141,10 +149,8 @@ export function preparePackageSession(
   }
   const pkg = skill?.skillPackage
   if (
-    process.env.WORKFLOW_PACKAGE_AGENT_ACTOR !== actor ||
-    !actor ||
+    !actor?.trim() ||
     !skill?.persistedPackage ||
-    !process.env.WORKFLOW_PACKAGE_AGENT_IDS?.split(',').includes(skill.id) ||
     !pkg ||
     skill.stage !== stage ||
     !['script_rewrite', 'asset_extraction', 'storyboard'].includes(stage) ||
@@ -153,7 +159,7 @@ export function preparePackageSession(
     options.id !== skill.id ||
     options.version !== skill.version
   )
-    throw Error('安装包版本或账号未获启用，请检查当前项目的 Skill 绑定。')
+    throw Error('安装包与当前环节或绑定版本不符，请检查 Skill 设置。')
   if (
     !Number.isInteger(options.limit) ||
     options.limit < 1 ||
@@ -186,6 +192,8 @@ export function preparePackageSession(
   if (body.length > 200000) throw Error('预载资料超过 20 万字符，请调整选项，不会截断文件。')
   const continuing = options.replyTo || options.resume
   const planBoard = continuing ? previous?.planBoard : options.planBoard
+  const parallelScenes = continuing ? previous?.parallelScenes : options.parallelScenes
+  if (parallelScenes !== undefined && (typeof parallelScenes !== 'boolean' || (parallelScenes && !planBoard))) throw Error('按场景并行需要开启全剧预规划。')
   if (planBoard !== undefined && (typeof planBoard !== 'boolean' || stage !== 'storyboard')) throw Error('全剧预规划只适用于分镜。')
   const steps = continuing ? previous?.steps : options.steps
   const reuse = continuing ? previous?.reuse : options.reuse
@@ -203,7 +211,9 @@ export function preparePackageSession(
   const audit: PackageAudit = {
     ...(guide ? {contractVersion,guide:{...evidence,steps:guide.steps,linked:guide.linked,deliveries:[...(continuing ? previous?.guide?.deliveries ?? [] : [])]}} : {}),
     ...(stage==='script_rewrite' && (!continuing || previous?.sceneBudget) ? {sceneBudget:true} : {}),
+    ...(stage === 'storyboard' && (!continuing || previous?.pacingVersion) ? { pacingVersion: 1 as const } : {}),
     ...(planBoard ? {planBoard:true} : {}),
+    ...(parallelScenes ? {parallelScenes:true} : {}),
     ...(steps ? {steps,stepResults:[]} : {}),
     ...(reuse ? {reuse} : {}),
     skillId: skill.id,
@@ -367,12 +377,17 @@ export async function runPackageRequest(
         throw new PackageQuotaExceededError('安装包已暂停或达到阶段调用上限，未切换到其他 Skill。')
       }
       if (!saved) {
+        if (audit.parallelScenes && session.stopped) throw new PackageQuotaExceededError('并行分镜已停止，未继续请求。')
         if (audit.requests >= audit.limit) {
           session.stopped = true
           throw new PackageQuotaExceededError('安装包已暂停或达到阶段调用上限，未切换到其他 Skill。')
         }
         audit.requests++
         if (session.onRequest) await session.onRequest(action,audit.requests,audit.limit)
+        if (audit.parallelScenes && session.stopped) {
+          audit.requests--
+          throw new PackageQuotaExceededError('并行分镜已停止，未继续请求。')
+        }
       }
       const result = saved ? { ...saved, chargedCostCny: 0, usage: undefined } : await invoke(context)
       if (!saved) audit.guide?.responses?.push(action)

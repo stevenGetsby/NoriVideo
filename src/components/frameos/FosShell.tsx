@@ -9,6 +9,7 @@ import { Link, useRouter } from '@/i18n/navigation'
 import { AppIcon, KeyRound, type AppIconName } from '@/components/ui/icons'
 import { apiFetch } from '@/lib/api-fetch'
 import { prefetchProjectDirectory, projectDirectoryScope } from './works/project-directory-prefetch'
+import { accountIdentity } from '@/lib/account/identity'
 import { hasAccountPermissions, isManagementRole } from '@/lib/account/permissions'
 import {
   canAccessTeamWorkspaceManagement,
@@ -311,9 +312,7 @@ export function FosHeader({ canvasMode = false, navigation, studio = false }: { 
       ? '个人空间'
       : isPureB2b
         ? '团队工作区'
-        : session?.user?.projectLeader
-          ? '项目组长'
-          : '团队成员'
+        : accountIdentity(session?.user || {})
   return (
     <div className="fos-header">
       {!canvasMode && (navigation ?? <WorkspaceLogo />)}
@@ -512,7 +511,7 @@ function Sidebar({
       : isPureB2bAdmin ? '团队工作区' : '个人空间'
     : isPersonalUser
       ? (inStudioTeamView ? '我的工作室' : '个人空间')
-      : session?.user?.projectLeader ? '项目组长' : '团队成员'
+      : accountIdentity(session?.user || {})
   const canUseToolbox = hasAccountPermissions(session?.user || {}, ['toolboxUse'])
   const canUseCanvas = hasAccountPermissions(session?.user || {}, ['canvasWrite'])
   const canUseWriterWorkbench = hasAccountPermissions(session?.user || {}, ['scriptWrite'])

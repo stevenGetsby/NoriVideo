@@ -150,7 +150,7 @@ function SegmentedCapsule({ options, value, onChange }: {
   onChange: (v: string) => void
 }) {
   return (
-    <div className="flex items-center gap-1.5 p-1 rounded-full bg-[rgb(var(--nori-s-f5f5f7))]/80 dark:bg-[rgb(var(--nori-s-1c1c1e))]/80 backdrop-blur-sm border border-[rgb(var(--nori-s-e5e5ea))]/60 dark:border-[rgb(var(--nori-s-38383a))]/60">
+    <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-full bg-[rgb(var(--nori-s-f5f5f7))]/80 dark:bg-[rgb(var(--nori-s-1c1c1e))]/80 backdrop-blur-sm border border-[rgb(var(--nori-s-e5e5ea))]/60 dark:border-[rgb(var(--nori-s-38383a))]/60">
       {options.map((opt) => (
         <button
           key={opt.value}
@@ -691,7 +691,7 @@ export default function SegmentedControlTestPage() {
   const [vF2c, setVF2c] = useState('all')
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-[#f5f5f7] to-[#e8e8ed] dark:from-[#0a0a0c] dark:to-[#141418] p-8">
+    <div className="min-h-screen bg-gradient-to-br from-[#f5f5f7] to-[#e8e8ed] dark:from-[#0a0a0c] dark:to-[#141418] p-3 sm:p-8">
       <div className="max-w-4xl mx-auto space-y-16">
         {/* 页面标题 */}
         <div className="text-center space-y-2">

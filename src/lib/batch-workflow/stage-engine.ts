@@ -2,15 +2,17 @@ import type { WorkflowSkillDTO, WorkflowStage, SkillSourceMode } from './types'
 import { collectRequirements, collectSkillLinks } from './skill-references'
 
 export type StageEngine = 'package_agent' | 'system_prompt' | 'legacy'
-export const ENGINE_LABELS = { package_agent: '安装包 Agent', system_prompt: 'System Prompt', legacy: '旧版兼容模式' }
+export const ENGINE_LABELS = { package_agent: '安装包 Agent', system_prompt: 'System Prompt', legacy: '系统提示词' }
 
-// The API only exposes persistedPackage to the enabled actor. The executor also rechecks the allowlist.
+// Summary readers only receive a capability flag. The executor separately checks
+// the actual workspace package, stage, actor, files and version on every request.
 export function stageEngine(skill: WorkflowSkillDTO | null | undefined, stage: WorkflowStage,
   source: SkillSourceMode | undefined, manual: boolean): StageEngine {
   if (source === 'system_prompt') return 'system_prompt'
-  if (manual && skill?.stage === stage && skill.persistedPackage && skill.skillPackage &&
+  if (manual && skill?.stage === stage && skill.persistedPackage &&
       skill.packageOrigin !== 'generated' && skill.packageOrigin !== 'builtin' &&
-      ['script_rewrite', 'asset_extraction', 'storyboard'].includes(stage) && skill.skillPackage.files['SKILL.md']?.trim()) return 'package_agent'
+      ['script_rewrite', 'asset_extraction', 'storyboard'].includes(stage) &&
+      (skill.skillPackage ? skill.skillPackage.files['SKILL.md']?.trim() : skill.packageOrigin === 'stored')) return 'package_agent'
   return 'legacy'
 }
 

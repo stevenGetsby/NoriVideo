@@ -536,6 +536,7 @@ describe('works service behavior', () => {
         userId: 'candidate-11',
         name: '候选成员',
         role: 'asset',
+        identity: '创作成员',
         roleLabel: '视觉资产师',
         permissions: ['read', 'projectCreate', 'scriptWrite', 'assetWrite', 'storyboardWrite', 'toolboxUse', 'canvasWrite'],
         status: 'active',

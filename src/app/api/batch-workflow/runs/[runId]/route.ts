@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { workflowJson } from '@/lib/batch-workflow/workflow-response'
 import { apiHandler, ApiError } from '@/lib/api-errors'
 import { isErrorResponse, requireUserAuth, type AuthSession } from '@/lib/api-auth'
 import { hasAccountPermissions, isManagementRole, normalizeAccountRole } from '@/lib/account/permissions'
@@ -143,7 +144,7 @@ export const GET = apiHandler(async (
     throw new ApiError('NOT_FOUND', { message: '工作流批次不存在或无权访问。' })
   }
 
-  return NextResponse.json({ run })
+  return workflowJson(authResult.session, { run })
 })
 
 export const PATCH = apiHandler(async (
@@ -317,7 +318,7 @@ export const PATCH = apiHandler(async (
     if (!result.count) throw new ApiError('CONFLICT', { message: '工作流已变化，请刷新后重试。' })
     const renamed = await getBatchRunById({workspaceOwnerId: actor.workspaceOwnerId, runId: trimmedId, includeItems: true})
     if (!renamed) throw new ApiError('NOT_FOUND')
-    return NextResponse.json({run: renamed})
+    return workflowJson(authResult.session, { run: renamed })
   }
 
   let run = null
@@ -378,7 +379,7 @@ export const PATCH = apiHandler(async (
     }
   }
 
-  return NextResponse.json({ run })
+  return workflowJson(authResult.session, { run })
 })
 
 export const DELETE = apiHandler(async (

@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client'
 import { normalizeAccountCredit, normalizeAccountPointCredit } from '@/lib/account/credits'
 import { cnyToPoints } from '@/lib/billing/credit-policy'
 import { normalizeDailyPointLimit } from '@/lib/billing/daily-limit'
+import { accountIdentity } from '@/lib/account/identity'
 import { normalizePointMode } from '@/lib/billing/point-mode'
 import {
   effectiveAccountPermissions,
@@ -9,6 +10,7 @@ import {
   isWorkspaceOwnerRole,
   normalizeAccountRole,
 } from '@/lib/account/permissions'
+import { memberControls, memberUntil } from '@/lib/account/member-controls'
 import { deriveAccountHierarchy, normalizeOpsScopes } from '@/lib/account/hierarchy'
 
 export const managedAccountSelect = {
@@ -51,6 +53,7 @@ export function serializeManagedAccount(account: ManagedAccountRecord) {
     id: account.id,
     username: account.name,
     role,
+    identity: accountIdentity(account),
     roleLabel: isOwner ? null : account.roleLabel,
     accountLayer: hierarchy.accountLayer,
     billingOrigin: hierarchy.billingOrigin,
@@ -61,7 +64,8 @@ export function serializeManagedAccount(account: ManagedAccountRecord) {
       billingOrigin: hierarchy.billingOrigin,
       opsScopes,
     }),
-    projectLeader: !isOwner && account.projectLeader,
+    memberUntil: memberUntil(account.permissions),
+    projectLeader: !isOwner && account.projectLeader && !memberControls(account.permissions).viewer,
     isPlatformAdmin: role === 'super_admin',
     isManager: isManagementRole(role),
     parentAccountId: account.parentAccountId,

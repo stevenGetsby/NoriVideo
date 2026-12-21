@@ -3,10 +3,14 @@ import { useMemo, useState } from 'react'
 import { activeRewrite } from '@/lib/batch-workflow/stage-integrity'
 import { repairCandidates } from '@/lib/batch-workflow/board-repair'
 import { boardSource, fitTime, groupedConflict, modeFor, modes } from '@/lib/batch-workflow/board-source'
-import type { BatchItemDTO, StoryboardMode } from '@/lib/batch-workflow/types'
+import { ClipStrategy } from './ClipStrategy'
+import type { BatchItemDTO, StoryboardMode, StoryboardStageParams } from '@/lib/batch-workflow/types'
 
 export function BoardModeControl({
   item,
+  params,
+  update,
+  shots,
   mode,
   options,
   min,
@@ -20,6 +24,9 @@ export function BoardModeControl({
   issues,
 }: {
   item: BatchItemDTO
+  params?: StoryboardStageParams
+  update?: (patch:Partial<StoryboardStageParams>)=>Promise<void>
+  shots?: number[]
   mode?: StoryboardMode
   options?: number[]
   min: number
@@ -114,6 +121,9 @@ export function BoardModeControl({
             : '保留剧情与对白，允许重组、拆分和合并镜头。'}
         {timed ? ` 原稿 ${lengths.length} 镜 · ${src?.estimatedDurationSec} 秒。` : ''}
       </p>
+      {update && <ClipStrategy key={`${item.id}-${params?.boardTargetSec}-${current}`} mode={current} params={params ?? {}}
+        allowed={allowed} disabled={disabled || pending} save={update} shots={shots}
+        script={rewrite?.estimatedDurationSec || src?.estimatedDurationSec || lengths.reduce((n,x)=>n+x,0)} />}
       {groups.length > 0 && (
         <details className="wf-group-preview">
           <summary>

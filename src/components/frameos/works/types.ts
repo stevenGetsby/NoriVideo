@@ -81,6 +81,7 @@ export interface WorkMember {
   name: string
   role?: string | null
   accountRole?: string | null
+  identity?: string | null
   roleLabel?: string | null
   status?: string | null
   isCreator?: boolean
@@ -136,6 +137,7 @@ export interface MemberCandidate {
   id: string
   name: string
   role?: string | null
+  identity?: string | null
   roleLabel?: string | null
   permissions?: AccountPermission[]
   status?: string | null
@@ -258,6 +260,7 @@ export function normalizeWorkMember(value: unknown): WorkMember | null {
     name: text(source.name || source.userName || source.user_name || user.name).trim() || userId,
     role: optionalText(source.role),
     accountRole: optionalText(source.accountRole || source.account_role || user.role),
+    identity: optionalText(source.identity),
     roleLabel: optionalText(source.roleLabel || source.role_label || user.roleLabel || user.role_label),
     status: optionalText(source.status || user.status),
     isCreator: bool(source.isCreator ?? source.is_creator) || source.role === 'creator',
@@ -352,6 +355,7 @@ export function normalizeCandidate(value: unknown): MemberCandidate | null {
     id,
     name: text(source.name || source.userName || source.user_name).trim() || id,
     role: optionalText(source.role),
+    identity: optionalText(source.identity),
     roleLabel: optionalText(source.roleLabel || source.role_label),
     permissions: Array.isArray(source.permissions)
       ? source.permissions.filter((permission): permission is AccountPermission => typeof permission === 'string')

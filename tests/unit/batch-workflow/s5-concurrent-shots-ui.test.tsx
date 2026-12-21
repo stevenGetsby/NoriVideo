@@ -72,10 +72,9 @@ vi.mock('@/components/batch-workflow/SkillLibraryModal', () => ({
 vi.mock('@/components/batch-workflow/VisualStylePickerModal', () => ({
   VisualStylePickerModal: () => null,
 }))
-vi.mock('@/components/batch-workflow/WorkflowActionBar', () => ({
-  WorkflowActionBar: () => null,
-}))
 
+
+import { confirmAction } from '@/lib/ui/feedback'
 import { BatchWorkflowClient } from '@/components/batch-workflow/BatchWorkflowClient'
 import { Stage5ScreeningRoomView } from '@/components/batch-workflow/stages/Stage5ScreeningRoomView'
 import {
@@ -261,6 +260,31 @@ async function flushMicrotasks() {
 }
 
 describe('Stage5ScreeningRoomView concurrent per-shot controls', () => {
+  it('requires opt-in, clears selection on cancel and submits only reviewed historical previews once', async () => {
+    const old: VideoShotTake = { takeIndex: 1, status: 'ready', videoUrl: 'a.mp4', prompt: 'old', sourceVersion: 'old', modelKey: 'm', inputMode: 'text', aspectRatio: '9:16', resolution: '480p', durationSec: 5, generateAudio: true, submittedAt: new Date(0).toISOString() }
+    const item = makeItem({ revision: 8, videoArtifact: makeVideoArtifact({ S01: [old], S02: [old], S03: [{ ...old, status: 'queued' }] }) })
+    const accept = vi.fn(async () => {})
+    const generate = vi.fn(async () => {})
+    await act(async () => root.render(<Stage5ScreeningRoomView item={item} storyboardArtifact={item.stageOutputs.storyboard!}
+      artifact={item.stageOutputs.video_gen!} stageState={item.stageStates.video_gen} running={false} materializing={false}
+      onGenerateVideos={generate} onSelectTake={vi.fn()} onMaterializeCanvas={vi.fn()} onJumpToStoryboard={vi.fn()} onAcceptHistory={accept} />))
+    const button = (text: string) => Array.from(document.querySelectorAll('button')).find(b => b.textContent?.startsWith(text))!
+    const click = async (text: string) => act(async () => button(text).click())
+    await click('批量核对')
+    expect(button('确认沿用 0 镜').disabled).toBe(true)
+    await click('全选 2 镜')
+    await click('取消')
+    expect(accept).not.toHaveBeenCalled()
+    await click('批量核对')
+    expect(button('确认沿用 0 镜').disabled).toBe(true)
+    await click('全选 2 镜')
+    await act(async () => document.querySelector<HTMLInputElement>('.wf-history-dialog input')!.click())
+    const submit = button('确认沿用 1 镜')
+    await act(async () => { submit.click(); submit.click() })
+    expect(accept).toHaveBeenCalledTimes(1)
+    expect(accept).toHaveBeenCalledWith([{ shotId: 'S02', takeIndex: 0, acceptVersion: expect.stringMatching(/^v1:/) }], 8)
+    expect(generate).not.toHaveBeenCalled()
+  })
   it('tracks per-shot submitting state independently so clicking S01 does not lock S02, while guarding same-shot double-click', async () => {
     const s1Gate = deferred<void>()
     const s2Gate = deferred<void>()
@@ -382,6 +406,37 @@ describe('Stage5ScreeningRoomView concurrent per-shot controls', () => {
 })
 
 describe('BatchWorkflowClient full S5 concurrent per-shot flow', () => {
+  it('requires consent on both batch buttons, cancels without POST and submits once after approval', async () => {
+    const run = makeRun(makeItem({ revision: 0, videoStatus: 'pending', videoArtifact: null }))
+    const posts: string[] = []
+    apiFetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.includes('/skills')) return jsonResponse({ skills: [] })
+      if (url.includes('/templates')) return jsonResponse({ templates: [run.templateSnapshot] })
+      if (url.includes('/runs?')) return jsonResponse({ runs: [run] })
+      if (url.endsWith('/runs/run-1')) return jsonResponse({ run })
+      if (url.endsWith('/videos') && init?.method === 'POST') posts.push(String(init.body))
+      return jsonResponse({})
+    })
+    await act(async () => { root.render(<BatchWorkflowClient projectId="proj-1" />) })
+    await flushMicrotasks()
+    const buttons = Array.from(container.querySelectorAll('button')).filter(b => b.textContent?.includes('生成全部 3'))
+    expect(buttons).toHaveLength(2)
+    for (const button of buttons) {
+      const gate = deferred<boolean>()
+      const confirm = vi.mocked(confirmAction).mockClear().mockReturnValueOnce(gate.promise)
+      await act(async () => { button.click(); button.click() })
+      expect(confirm).toHaveBeenCalledTimes(1)
+      expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ focusCancel: true, title: expect.stringContaining('全部 3') }))
+      expect(posts).toHaveLength(0)
+      await act(async () => { gate.resolve(false) })
+      expect(posts).toHaveLength(0)
+    }
+    vi.mocked(confirmAction).mockResolvedValueOnce(true)
+    await act(async () => { buttons[0].click() })
+    expect(posts).toHaveLength(1)
+    expect(JSON.parse(posts[0])).toMatchObject({ action:'generate', expectedRevision:0 })
+  })
+
   it('submits S02 while S01 POST /videos is still pending, merges out-of-order responses without losing S01 or S02, and avoids STAGE_ALREADY_RUNNING toast', async () => {
     const initialRun = makeRun(makeItem({ revision: 0, videoStatus: 'pending', videoArtifact: null }))
     const postS1Deferred = deferred<Response>()
@@ -429,6 +484,12 @@ describe('BatchWorkflowClient full S5 concurrent per-shot flow', () => {
     await flushMicrotasks()
     expect(videoPostBodies).toHaveLength(1)
     expect(videoPostBodies[0]).toMatchObject({ action: 'generate', shotIds: ['S01'], expectedRevision: 0 })
+
+    // A remaining-batch click during a pending single-shot request must still ask first.
+    const confirmRemaining = vi.mocked(confirmAction).mockClear().mockResolvedValueOnce(false)
+    await act(async () => { container.querySelector<HTMLButtonElement>('.wf-s5-generate-cta')!.click() })
+    expect(confirmRemaining).toHaveBeenCalledWith(expect.objectContaining({ title: expect.stringContaining('剩余 2') }))
+    expect(videoPostBodies).toHaveLength(1)
 
     // Double-click S01 while S01 POST is pending -> NOT sent twice!
     const s1ReelCard = container.querySelector<HTMLElement>('[data-shot-id="S01"]')!

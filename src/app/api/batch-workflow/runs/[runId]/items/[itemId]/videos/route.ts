@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest } from 'next/server'
+import { workflowJson } from '@/lib/batch-workflow/workflow-response'
 import { apiHandler, ApiError } from '@/lib/api-errors'
 import { isErrorResponse, requireUserAuth } from '@/lib/api-auth'
 import { setAccountActorContext } from '@/lib/account/request-context'
@@ -182,7 +183,7 @@ export const POST = apiHandler(async (
   if (body.action === 'generate') {
     let shotIds: string[] | undefined
     if (body.shotIds !== undefined) {
-      if (!Array.isArray(body.shotIds) || body.shotIds.some((id) => typeof id !== 'string' || !id.trim())) {
+      if (!Array.isArray(body.shotIds) || !body.shotIds.length || body.shotIds.some((id) => typeof id !== 'string' || !id.trim())) {
         throw new ApiError('INVALID_PARAMS', { message: 'shotIds 必须为非空字符串数组。' })
       }
       shotIds = body.shotIds.map((id) => (id as string).trim())
@@ -222,13 +223,33 @@ export const POST = apiHandler(async (
       locale,
     })
 
-    return NextResponse.json({
+    return workflowJson(authResult.session, {
       run: result.run,
       item: result.item,
       stage: result.stage,
       outcome: result.outcome,
       stageOutcome: result.outcome,
     })
+  }
+
+  if (body.action === 'accept_history') {
+    if (typeof body.expectedRevision !== 'number' || !Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 0
+      || !Array.isArray(body.selections) || !body.selections.length) {
+      throw new ApiError('INVALID_PARAMS', { message: '批量沿用需要当前版本和待核对镜头。' })
+    }
+    const selections = body.selections.map((row: unknown) => {
+      if (!isPlainObject(row) || typeof row.shotId !== 'string' || !row.shotId.trim()
+        || typeof row.takeIndex !== 'number' || !Number.isSafeInteger(row.takeIndex) || row.takeIndex < 0
+        || typeof row.acceptVersion !== 'string' || !row.acceptVersion.trim()) {
+        throw new ApiError('INVALID_PARAMS', { message: '镜头或版本信息不完整。' })
+      }
+      return { shotId: row.shotId, takeIndex: row.takeIndex, acceptVersion: row.acceptVersion }
+    })
+    const result = await selectShotTake({
+      workspaceOwnerId: actor.workspaceOwnerId, batchRunId: trimmedRunId, itemId: trimmedItemId,
+      expectedRevision: body.expectedRevision, selections,
+    })
+    return workflowJson(authResult.session, { run: result.run, item: result.item })
   }
 
   if (body.action === 'select_take') {
@@ -247,6 +268,7 @@ export const POST = apiHandler(async (
     }
 
     const result = await selectShotTake({
+      ...(typeof body.acceptVersion === 'string' ? {acceptVersion:body.acceptVersion} : {}),
       workspaceOwnerId: actor.workspaceOwnerId,
       batchRunId: trimmedRunId,
       itemId: trimmedItemId,
@@ -255,11 +277,11 @@ export const POST = apiHandler(async (
       ...(typeof body.expectedRevision === 'number' ? { expectedRevision: body.expectedRevision } : {}),
     })
 
-    return NextResponse.json({
+    return workflowJson(authResult.session, {
       run: result.run,
       item: result.item,
     })
   }
 
-  throw new ApiError('INVALID_PARAMS', { message: 'action 必须为 generate 或 select_take。' })
+  throw new ApiError('INVALID_PARAMS', { message: 'action 必须为 generate、select_take 或 accept_history。' })
 })
