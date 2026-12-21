@@ -140,13 +140,21 @@ export const POST = apiHandler(async (
   const skillSlugOverride = typeof body.skillSlugOverride === 'string'
     ? body.skillSlugOverride.trim() || null
     : null
-  if ((skillIdOverride || skillSlugOverride) && !isWorkflowAdmin(authResult.session)) {
+  const admin = isWorkflowAdmin(authResult.session)
+  if ((skillIdOverride || skillSlugOverride) && !admin) {
     throw new ApiError('FORBIDDEN', { message: '仅管理员可临时覆盖单阶段 Skill 配方。' })
   }
   const packageOptions = isPlainObject(body.stageParamsOverride) ? body.stageParamsOverride.packageAgentV2 : undefined
-  if (packageOptions !== undefined && !isWorkflowAdmin(authResult.session) &&
+  if (isPlainObject(packageOptions) && 'parallelScenes' in packageOptions && (
+    body.stage !== 'storyboard' || packageOptions.planBoard !== true || typeof packageOptions.parallelScenes !== 'boolean' ||
+    packageOptions.resume !== undefined || packageOptions.replyTo !== undefined || packageOptions.assembleOnly !== undefined ||
+    packageOptions.boardCheck !== undefined
+  )) {
+    throw new ApiError(admin ? 'INVALID_PARAMS' : 'FORBIDDEN', { message: '按场景并行仅适用于开启全剧预规划的新分镜生成。' })
+  }
+  if (packageOptions !== undefined && !admin &&
       (!isPlainObject(packageOptions) || packageOptions.serverMaterials !== true ||
-       Object.keys(packageOptions).some(key => !['serverMaterials','id','version','smart','stagedReview','planBoard','instruction','limit','resume','assembleOnly','replyTo'].includes(key)) ||
+       Object.keys(packageOptions).some(key => !['serverMaterials','id','version','smart','stagedReview','planBoard','parallelScenes','instruction','limit','resume','assembleOnly','replyTo'].includes(key)) ||
        (!packageOptions.replyTo && packageOptions.instruction !== ''))) {
     throw new ApiError('FORBIDDEN', { message: '请使用当前工作流绑定的安装包执行设置。' })
   }
