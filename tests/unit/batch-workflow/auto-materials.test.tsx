@@ -6,7 +6,8 @@ import { PackageStageControl } from '@/components/batch-workflow/PackageStageCon
 import { planReferences, suggestReferences } from '@/lib/batch-workflow/reference-plan'
 import { adaptStageRows, PackageFormatError } from '@/lib/batch-workflow/skill-output'
 import { spokenText } from '@/lib/skill-agent/shot-timeline.mjs'
-import type { BatchItemDTO, WorkflowSkillDTO } from '@/lib/batch-workflow/types'
+import type { BatchItemDTO } from '@/lib/batch-workflow/types'
+import { workflowSkill } from './workflow-skill.fixture'
 vi.mock('@/lib/ui/feedback', () => ({ confirmAction: vi.fn(async () => true) }))
 const main = '[cloud](docs/weather.md) for weather scenes'
 const files = {
@@ -25,14 +26,14 @@ it('adds complete local dependencies once or skips the group', () => {
 })
 it('sends only the previewed paths after opt-in and preserves manual settings when turned off', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  const skill = {
+  const skill = workflowSkill({
     id: 'mini',
     stage: 'asset_extraction',
     packageOrigin: 'stored',
     version: 1,
     persistedPackage: true,
     skillPackage: { files },
-  } as WorkflowSkillDTO
+  })
   const item = {
     stageOutputs: {},
     stageStates: {},

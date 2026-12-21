@@ -5,11 +5,12 @@ import { expect, it, vi } from 'vitest'
 import { confirmAction } from '@/lib/ui/feedback'
 vi.mock('@/lib/ui/feedback',()=>({confirmAction:vi.fn()}))
 import { PackageStageControl } from '@/components/batch-workflow/PackageStageControl'
-import type { BatchItemDTO, WorkflowSkillDTO } from '@/lib/batch-workflow/types'
+import type { BatchItemDTO } from '@/lib/batch-workflow/types'
+import { workflowSkill } from './workflow-skill.fixture'
 
 it('keeps the success report visible and requires confirmation before resuming a failed single-file skill', async()=>{
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
-  const skill={id:'mini',name:'Asset tags',stage:'asset_extraction',packageOrigin:'stored',version:1,persistedPackage:true,skillPackage:{files:{'SKILL.md':'Extract tags.'}}} as WorkflowSkillDTO
+  const skill = workflowSkill({id:'mini',name:'Asset tags',stage:'asset_extraction',packageOrigin:'stored',version:1,persistedPackage:true,skillPackage:{files:{'SKILL.md':'Extract tags.'}}})
   const previous={skillId:'mini',version:1,preloaded:['SKILL.md'],events:[],turns:[{action:'a',text:'old'}],issues:[],requests:1}
   const failure={...previous,failure:'bad data',instruction:'red only',requests:3,turns:[{action:'a',text:'failed raw'}]}
   const item={stageStates:{asset_extraction:{status:'waiting_review'}},stageOutputs:{packageReports:{asset_extraction:previous},packageFailures:{asset_extraction:failure}}} as unknown as BatchItemDTO
@@ -29,7 +30,7 @@ it('keeps the success report visible and requires confirmation before resuming a
 
 it('keeps paid storyboard planning and independent review separate and cancellable',async()=>{
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
-  const skill={id:'mini',stage:'storyboard',packageOrigin:'stored',version:1,persistedPackage:true,skillPackage:{files:{'SKILL.md':'Direct scenes.'}}} as WorkflowSkillDTO
+  const skill = workflowSkill({id:'mini',stage:'storyboard',packageOrigin:'stored',version:1,persistedPackage:true,skillPackage:{files:{'SKILL.md':'Direct scenes.'}}})
   const item={stageStates:{storyboard:{status:'waiting_review'}},stageOutputs:{storyboard:{shots:[{shotIndex:1,videoPrompt:'窗边站着女孩。'}]},packageReports:{storyboard:{skillId:'mini',version:1,issues:[],preloaded:['SKILL.md'],turns:[],events:[],requests:1}}}} as unknown as BatchItemDTO
   const onRun=vi.fn(async()=>{}),host=document.createElement('div'),root=createRoot(host)
   try {
@@ -47,7 +48,7 @@ it('keeps paid storyboard planning and independent review separate and cancellab
 
 it('selects old costumes and excludes a prop only for this generation', async()=>{
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
-  const skill={id:'mini',stage:'storyboard',packageOrigin:'stored',version:1,persistedPackage:true,skillPackage:{files:{'SKILL.md':'## Workflow\n1. Check locations'}}} as WorkflowSkillDTO
+  const skill = workflowSkill({id:'mini',stage:'storyboard',packageOrigin:'stored',version:1,persistedPackage:true,skillPackage:{files:{'SKILL.md':'## Workflow\n1. Check locations'}}})
   const item={stageStates:{storyboard:{status:'pending'}},stageOutputs:{script_rewrite:{characters:[{name:'Alice'}]},asset_extraction:{items:[{id:'coat',kind:'character',name:'Old costume'},{id:'book',kind:'prop',name:'Book'}]}}} as unknown as BatchItemDTO
   const onRun=vi.fn(async()=>{}),host=document.createElement('div'),root=createRoot(host)
   try {
@@ -68,7 +69,7 @@ it('selects old costumes and excludes a prop only for this generation', async()=
 it('hides synthetic package controls and only runs a stored package after an explicit in-stage action', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const item = { stageStates: { storyboard: { status: 'pending' } }, stageOutputs: {} } as BatchItemDTO
-  const skill = {
+  const skill = workflowSkill({
     id: 'mine',
     version: 1,
     name: '导演',
@@ -77,7 +78,7 @@ it('hides synthetic package controls and only runs a stored package after an exp
       instructions: '必读 references/a.md',
       files: { 'SKILL.md': '主指令', 'references/a.md': '正文' },
     },
-  } as WorkflowSkillDTO
+  })
   const onRun = vi.fn(async () => {})
   const host = document.createElement('div')
   document.body.appendChild(host)

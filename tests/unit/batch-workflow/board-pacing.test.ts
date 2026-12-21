@@ -1,7 +1,7 @@
 import { it, expect } from 'vitest'
 import { clipPlan, pacingInstruction, pacingError, distributeTarget } from '@/lib/batch-workflow/board-pacing'
 import { preparePackageSession } from '@/lib/batch-workflow/package-agent'
-import type { WorkflowSkillDTO } from '@/lib/batch-workflow/types'
+import { workflowSkill } from './workflow-skill.fixture'
 
 const seconds = Array.from({ length: 12 }, (_, i) => 4 + i)
 const range = { clipStrategy: 'range', clipMinSec: 6, clipMaxSec: 8 } as const
@@ -38,13 +38,13 @@ it('allocates the exact target across long-form chunks without changing the sour
   expect(chunks.map((c) => c.targetSec)).toEqual([8, 13, 9])
 })
 it('retains the original prompt generation on old resumptions', () => {
-  const skill = {
+  const skill = workflowSkill({
     id: 'pkg',
     stage: 'storyboard',
     version: 1,
     persistedPackage: true,
     skillPackage: { files: { 'SKILL.md': '# Plan' } },
-  } as WorkflowSkillDTO
+  })
   const opts = { id: 'pkg', version: 1, paths: [], limit: 16, instruction: '' }
   const session = preparePackageSession(skill, 'storyboard', opts, 'operator')!
   expect(session.audit.pacingVersion).toBe(1)

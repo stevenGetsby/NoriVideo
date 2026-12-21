@@ -2,7 +2,7 @@ import { it, expect, vi } from 'vitest'
 import { preparePackageSession, runPackageRequest } from '@/lib/batch-workflow/package-agent'
 import { parseArtifact } from '@/lib/batch-workflow/skill-artifact'
 import { repairCandidates } from '@/lib/batch-workflow/board-repair'
-import type { WorkflowSkillDTO } from '@/lib/batch-workflow/types'
+import { workflowSkill } from './workflow-skill.fixture'
 const text = '{"shots":[{"videoPrompt":"甲说\\"啊，哈\\""，"negativeConstraints":["无字幕","无水印"]}]}'
 it('only repairs a single structural comma in complete storyboard data', () => {
   expect(parseArtifact(text).value.shots[0].videoPrompt).toBe('甲说"啊，哈"')
@@ -18,13 +18,13 @@ it('recovers original response before retry, replays only identical input and ca
   vi.stubEnv('WORKFLOW_PACKAGE_AGENT_ACTOR', 'tester')
   vi.stubEnv('WORKFLOW_PACKAGE_AGENT_IDS', 'custom')
   try {
-    const skill = {
+    const skill = workflowSkill({
       id: 'custom',
       version: 1,
       stage: 'storyboard',
       skillPackage: { files: { 'SKILL.md': 'Make shots.' } },
       persistedPackage: true,
-    } as WorkflowSkillDTO
+    })
     const opts = { id: 'custom', version: 1, limit: 16, instruction: '', paths: [] }
     const session = preparePackageSession(skill, 'storyboard', opts, 'tester')!
     const action = 'batch-workflow.storyboard.chunk_2'

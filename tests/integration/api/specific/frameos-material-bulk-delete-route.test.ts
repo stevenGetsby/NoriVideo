@@ -102,7 +102,7 @@ describe('material bulk trash permissions and atomicity', () => {
     const clip = { source: 'creative', type: 'audio', metadata: { originType: 'workflow-voice-clip', createdBy: 'asset-child' } }
     db.frameosMaterial.findMany.mockResolvedValueOnce([material('a', clip), material('b', clip),
       material('c', { ...clip, type: 'video' }), material('d', { ...clip, metadata: {} })])
-    db.$queryRaw.mockResolvedValueOnce([{ id: 'b', bound: 1n }])
+    db.$queryRaw.mockResolvedValueOnce([{ id: 'b', bound: BigInt(1) }])
     const response = await POST(request({ materialIds: ['a', 'b', 'c', 'd'] }), context)
     expect(await response.json()).toMatchObject({ materialIds: ['a'], skippedCount: 3, results: [
       { deleted: true }, { deleted: false, reason: expect.stringContaining('S3') }, { deleted: false }, { deleted: false },
