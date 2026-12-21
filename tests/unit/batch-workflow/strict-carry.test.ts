@@ -2,7 +2,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { verifyStrictShots } from '@/lib/batch-workflow/board-source'
 import { repairCandidates } from '@/lib/batch-workflow/board-repair'
 import { preparePackageSession, runPackageRequest } from '@/lib/batch-workflow/package-agent'
-import type { BatchItemDTO, WorkflowSkillDTO } from '@/lib/batch-workflow/types'
+import type { BatchItemDTO } from '@/lib/batch-workflow/types'
+import { workflowSkill } from './workflow-skill.fixture'
 
 const cuts = [
   { id: 'a', start: 20, end: 21.5, action: '走', line: '甲：“风起了，回家吧。”' },
@@ -39,13 +40,13 @@ afterEach(() => vi.unstubAllEnvs())
 it('rechecks the original return under the exact request hash without a payable fallback', async () => {
   vi.stubEnv('WORKFLOW_PACKAGE_AGENT_ACTOR', 'tester')
   vi.stubEnv('WORKFLOW_PACKAGE_AGENT_IDS', 'custom')
-  const skill = {
+  const skill = workflowSkill({
     id: 'custom',
     version: 1,
     stage: 'storyboard',
     skillPackage: { files: { 'SKILL.md': 'Shots' } },
     persistedPackage: true,
-  } as unknown as WorkflowSkillDTO
+  })
   const opts = { id: 'custom', version: 1, limit: 1, instruction: '', paths: [] }
   const item = {
     stageOutputs: { script_analysis: { beats: [{ cuts }] } },

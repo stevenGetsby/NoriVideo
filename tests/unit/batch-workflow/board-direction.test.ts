@@ -16,7 +16,7 @@ it('matches quoted dialogue text in each segment',()=>{
 })
 it('reports all mismatched quotes including the actual neighboring segment',()=>{
   const plan=[plans[0],{...plans[1],quote:plans[0].quote},{...plans[2],quote:'不存在的台词'}]
-  expect(()=>readDirections({plan},segments)).toThrow(/第 2 段.*第 1 段.*第 3 段/s)
+  expect(()=>readDirections({plan},segments)).toThrow(/第 2 段[\s\S]*第 1 段[\s\S]*第 3 段/)
 })
 it('does not use speaker names, join separate lines or ignore punctuation',()=>{
   for (const quote of ['门外的旅客','今晚有风','明早去看日出！']) {

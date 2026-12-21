@@ -79,11 +79,13 @@ async function open(view, viewport, child = false, initialState = {}) {
     } else if (url.pathname === '/api/assets') payload = { assets: [] }
     else if (url.pathname === '/api/frameos/materials' && req.method() === 'GET') {
       state.reads.push(Object.fromEntries(url.searchParams))
-      const project = url.searchParams.get('projectId')
-      const work = url.searchParams.get('workId')
-      const all = (!project && !work) || (!work && url.searchParams.get('available') === '1')
-      const workProjects = work === 'work-1' ? ['project-1', 'project-shared'] : work === 'work-2' ? ['project-2'] : []
+      const canvas = url.searchParams.get('forCanvas')
+      const onlyWork = url.searchParams.get('onlyWork')
+      const project = onlyWork || url.searchParams.get('projectId')
       const scope = url.searchParams.get('scope')
+      const work = canvas && !onlyWork && scope === 'project' ? 'work-1' : url.searchParams.get('workId')
+      const all = (canvas && scope === 'all') || (!project && !work) || (!work && url.searchParams.get('available') === '1')
+      const workProjects = work === 'work-1' ? ['project-1', 'project-shared'] : work === 'work-2' ? ['project-2'] : []
       const creator = url.searchParams.get('creatorId') === 'creator-b' ? '其他创建人' : url.searchParams.get('creator')
       const source = url.searchParams.get('source')
       let materials = state.materials.filter((item) => (scope === 'personal' ? item.projectId === 'personal' : scope === 'project' ? !item.personal && (all || workProjects.includes(item.projectId) || (!work && item.projectId === project)) : source ? item.projectId === project : (all || workProjects.includes(item.projectId) || (!work && item.projectId === project)))
@@ -272,7 +274,7 @@ try {
     await waitForRead(page, (reads) => reads.at(-1)?.scope === 'personal', 5_000).catch(async (error) => {
     throw new Error(`${error.message}\nReads: ${JSON.stringify(page.state.reads)}\nPage: ${await page.locator('body').innerText()}`)
   })
-    assert.equal(await page.getByText('自己的角色一', { exact: true }).count(), 0)
+    await page.getByText('自己的角色一', { exact: true }).waitFor({ state: 'detached' })
     assert.equal(await page.getByRole('button', { name: '收藏', exact: true }).count(), 0)
     assert.equal(page.state.reads.at(-1).scope, 'personal')
     assert.equal(page.state.reads.at(-1).projectId ?? null, null)
@@ -428,6 +430,12 @@ try {
   assert.equal(library.state.reads[0].projectId, 'project-1', JSON.stringify(library.state.reads))
   assert.equal(await library.getByText('测试项目', { exact: true }).count() > 0, true)
   assert.equal(await library.getByText('其他项目', { exact: true }).count() > 0, true)
+  const openDirectory = async (name) => {
+    await library.getByRole('button', { name: '目录', exact: true }).click()
+    const group = library.locator('.fml-tree details').filter({ hasText: name })
+    if (!(await group.evaluate((element) => element.open))) await group.locator('summary').click()
+  }
+  await openDirectory('其他项目')
   assert.equal(await library.getByRole('button', { name: /同项目第二作品/ }).count(), 1)
   assert.equal(await library.getByRole('button', { name: '当前作品', exact: true }).getAttribute('aria-pressed'), 'true')
   assert.equal(await library.getByRole('button', { name: '其他作品', exact: true }).getAttribute('aria-pressed'), 'false')
@@ -439,10 +447,12 @@ try {
   assert.equal(await library.getByText('自己的角色一', { exact: true }).count(), 0)
   assert.equal(library.state.reads.at(-1).workId ?? null, null, JSON.stringify(library.state.reads))
   assert.equal(library.state.reads.at(-1).projectId, 'project-2')
+  await openDirectory('测试项目')
   await library.getByRole('button', { name: '同项目第二作品', exact: true }).click()
   await library.getByText('同项目共享素材', { exact: true }).waitFor({ state: 'visible', timeout: 10_000 })
   assert.equal(await library.getByText('自己的角色一', { exact: true }).count(), 0)
   assert.equal(library.state.reads.at(-1).projectId, 'project-shared')
+  await openDirectory('测试项目')
   assert.equal(await library.getByRole('button', { name: '同项目第二作品', exact: true }).getAttribute('aria-pressed'), 'true')
   assert.equal(await library.getByRole('button', { name: '当前作品', exact: true }).getAttribute('aria-pressed'), 'false')
   await library.getByRole('button', { name: /当前作品/ }).click()
@@ -650,6 +660,13 @@ try {
   cases.push('replacing-a-library-character-picture-keeps-voice-without-reuploading-audio')
 
   const child = await open('assets', { width: 768, height: 480 }, true)
+  await child.getByRole('button', { name: '重命名资产 账号角色' }).waitFor()
+  assert.equal(await child.getByRole('button', { name: /批量删除/ }).count(), 0)
+  assert.equal(await child.getByRole('checkbox').count(), 0)
+  await child.evaluate(() => window.changeFixtureAccount({
+    id: 'child-1', name: '测试子账号', role: 'storyboard', workspaceOwnerId: 'user-1',
+    permissions: ['canvasWrite', 'toolboxUse', 'bulkMaterialTrash'],
+  }))
   await child.getByRole('checkbox', { name: '选择资产 账号角色' }).waitFor()
   assert.equal(await child.locator('.fal-asset-card').count() > 0, true)
   assert.equal(await child.getByRole('button', { name: '批量上传图片', exact: true }).isEnabled(), true)
@@ -658,7 +675,7 @@ try {
   assert.equal(await child.getByRole('button', { name: '重命名资产', exact: false }).count() > 0, true)
   assert.equal(await child.getByRole('button', { name: /^替换图片/ }).count() > 0, true)
   await child.close()
-  cases.push('active-subaccount-retains-shared-asset-editing-without-functional-role-templates')
+  cases.push('active-subaccount-can-edit-but-needs-explicit-bulk-trash-permission')
 
   {
   const canvasAssets = await open('canvas-assets', { width: 1024, height: 900 }, false, {
@@ -699,14 +716,17 @@ try {
 
   const canvasAssets = await open('canvas-assets', { width: 1024, height: 600 })
   await canvasAssets.getByText('自己的角色一', { exact: true }).waitFor()
-  assert.equal(canvasAssets.state.reads[0].workId, 'work-1')
-  assert.equal(canvasAssets.state.reads[0].available, '1')
-  assert.equal(canvasAssets.state.reads[0].projectId ?? null, null)
+  const canvasRead = (page) => page.state.reads.filter((read) => read.limit === '48').at(-1)
+  assert.equal(canvasRead(canvasAssets).forCanvas, 'canvas-1')
+  assert.equal(canvasRead(canvasAssets).scope, 'project')
+  assert.equal(canvasRead(canvasAssets).projectId, 'project-1')
+  assert.equal(canvasRead(canvasAssets).onlyWork, undefined)
+  await canvasAssets.getByText('同项目共享素材', { exact: true }).waitFor()
   await canvasAssets.getByRole('combobox', { name: '来源作品', exact: true }).selectOption('project-1')
   await canvasAssets.waitForFunction(() => document.querySelector('.nori-canvas-project-assets-list')?.textContent?.includes('自己的角色一'))
-  assert.equal(await canvasAssets.getByText('同项目共享素材', { exact: true }).count(), 0)
-  assert.equal(canvasAssets.state.reads.at(-1).projectId, 'project-1')
-  assert.equal(canvasAssets.state.reads.at(-1).available, '0')
+  await canvasAssets.getByText('同项目共享素材', { exact: true }).waitFor({ state: 'detached' })
+  assert.equal(canvasRead(canvasAssets).onlyWork, 'project-1')
+  assert.equal(canvasRead(canvasAssets).scope, 'project')
   assert.equal(canvasAssets.state.reads.at(-1).workId ?? null, null)
   await canvasAssets.getByRole('button', { name: '全选已加载', exact: true }).click()
   const dragHandle = canvasAssets.getByRole('button', { name: '拖拽全部已选素材', exact: true })
@@ -721,8 +741,10 @@ try {
   await canvasAssets.getByRole('combobox', { name: '来源作品', exact: true }).selectOption('all')
   await canvasAssets.getByText('别的作品素材', { exact: true }).waitFor()
   assert.equal(canvasAssets.state.reads.at(-1).workId ?? null, null)
-  assert.equal(canvasAssets.state.reads.at(-1).projectId ?? null, null)
-  assert.equal(canvasAssets.state.reads.at(-1).available, '1')
+  assert.equal(canvasRead(canvasAssets).projectId, 'project-1')
+  assert.equal(canvasRead(canvasAssets).forCanvas, 'canvas-1')
+  assert.equal(canvasRead(canvasAssets).scope, 'all')
+  assert.equal(canvasRead(canvasAssets).onlyWork, undefined)
   await canvasAssets.close()
   cases.push('canvas-side-library-scopes-project-shared-single-project-and-explicit-accessible')
 
@@ -731,13 +753,13 @@ try {
   racing.state.holdNextRead = true
   const heldSingleProjectRead = racing.waitForRequest((request) => {
     const url = new URL(request.url())
-    return url.pathname === '/api/frameos/materials' && url.searchParams.get('projectId') === 'project-1'
+    return url.pathname === '/api/frameos/materials' && url.searchParams.get('onlyWork') === 'project-1'
   })
   await racing.getByRole('combobox', { name: '来源作品', exact: true }).selectOption('project-1')
   await heldSingleProjectRead
   const accessibleRead = racing.waitForResponse((response) => {
     const url = new URL(response.url())
-    return url.pathname === '/api/frameos/materials' && !url.searchParams.has('projectId') && !url.searchParams.has('workId')
+    return url.pathname === '/api/frameos/materials' && url.searchParams.get('scope') === 'all' && url.searchParams.get('forCanvas') === 'canvas-1'
   })
   await racing.getByRole('combobox', { name: '来源作品', exact: true }).selectOption('all')
   await accessibleRead
@@ -745,21 +767,23 @@ try {
   racing.state.releaseRead()
   await racing.waitForTimeout(100)
   assert.equal(racing.state.reads.at(-1).workId ?? null, null)
-  assert.ok(racing.state.abortedReads.some((read) => read.projectId === 'project-1'), JSON.stringify(racing.state.abortedReads))
+  assert.ok(racing.state.abortedReads.some((read) => read.onlyWork === 'project-1'), JSON.stringify(racing.state.abortedReads))
   assert.equal(await racing.getByText('别的作品素材', { exact: true }).count(), 1)
   await racing.close()
   cases.push('late-single-project-response-cannot-replace-newer-accessible-scope')
 
   const unavailableCanvasScope = await open('canvas-assets', { width: 390, height: 700 }, false, { projectDetailFailures: 1 })
   await unavailableCanvasScope.getByText('模拟项目归属读取失败', { exact: true }).waitFor()
-  assert.equal(unavailableCanvasScope.state.reads.length, 0)
+  assert.equal(canvasRead(unavailableCanvasScope), undefined)
+  assert.ok(unavailableCanvasScope.state.reads.every((read) => read.limit === '1' && read.forCanvas === 'canvas-1' && read.projectId === 'project-1'))
   await unavailableCanvasScope.getByRole('button', { name: '重新加载项目归属', exact: true }).click()
   await unavailableCanvasScope.getByText('自己的角色一', { exact: true }).waitFor()
   await bounded(unavailableCanvasScope.getByRole('button', { name: '刷新资产列表', exact: true }))
   await bounded(unavailableCanvasScope.getByRole('combobox', { name: '来源作品', exact: true }))
   await unavailableCanvasScope.screenshot({ path: path.join(output, 'canvas-assets-mobile.png') })
-  assert.equal(unavailableCanvasScope.state.reads.filter((read) => !read.projectId).at(-1)?.workId ?? null, 'work-1')
-  assert.equal(unavailableCanvasScope.state.reads[0].available, '1')
+  assert.equal(canvasRead(unavailableCanvasScope).forCanvas, 'canvas-1')
+  assert.equal(canvasRead(unavailableCanvasScope).scope, 'project')
+  assert.equal(canvasRead(unavailableCanvasScope).projectId, 'project-1')
   assert.equal(await unavailableCanvasScope.getByRole('button', { name: '缺音色 (3)', exact: true }).count(), 1)
   unavailableCanvasScope.state.materials.push(material('sibling-voice', 'project-shared', '同项目角色音色', { type: 'audio' }))
   unavailableCanvasScope.state.materials = unavailableCanvasScope.state.materials.map((item) => item.id === 'shared'
@@ -891,8 +915,11 @@ try {
     await role.getByRole('button', { name: '管理角色音色', exact: true }).click()
     const voice = paired.getByRole('dialog', { name: '设置角色音色 关羽', exact: true })
     await bounded(voice)
-    await bounded(voice.getByRole('button', { name: '确定并关闭', exact: true }))
-    await voice.getByRole('button', { name: '解除音色', exact: true }).click()
+    await bounded(voice.getByRole('button', { name: '保存绑定', exact: true }))
+    const writesBeforeClear = paired.state.writes.length
+    await voice.getByRole('button', { name: '解除绑定', exact: true }).click()
+    assert.equal(paired.state.writes.length, writesBeforeClear, 'unbind requires confirmation')
+    await voice.getByRole('button', { name: '确认解除', exact: true }).click()
     await voice.waitFor({ state: 'hidden' })
     await role.getByRole('button', { name: '设置角色音色', exact: true }).waitFor()
     await paired.close()
@@ -978,6 +1005,7 @@ try {
   const personalLibrary = await open('materials', { width: 1280, height: 900 }, false, {
     materials: [material('personal-a', 'personal', '私人角色', { metadata: { assetCategory: 'character', voiceMaterialId: 'private-voice' } }), material('private-voice', 'personal', '私人音色', { type: 'audio', metadata: { assetCategory: 'character' } }), material('own-b', 'project-1', '被引用项目素材')],
   })
+  await personalLibrary.getByRole('button', { name: '目录', exact: true }).click()
   await personalLibrary.getByRole('button', { name: '个人素材', exact: true }).click()
   await personalLibrary.getByRole('button', { name: '编辑素材 私人角色', exact: true }).click()
   const personalEditor = personalLibrary.getByRole('dialog', { name: '编辑素材', exact: true })
@@ -991,6 +1019,9 @@ try {
   const moveWrite = personalLibrary.state.writes.find((write) => write.method === 'PATCH' && write.body.projectId === 'project-1')
   assert.deepEqual(moveWrite.body, { title: '共享角色', projectId: 'project-1' })
   assert.equal(personalLibrary.state.materials.find((item) => item.id === 'personal-a').personalOwnerId, null)
+  await personalLibrary.getByRole('button', { name: '目录', exact: true }).click()
+  const projectGroup = personalLibrary.locator('.fml-tree details').filter({ hasText: '测试项目' })
+  if (!(await projectGroup.evaluate((element) => element.open))) await projectGroup.locator('summary').click()
   await personalLibrary.getByRole('button', { name: '当前作品', exact: true }).click()
   await personalLibrary.getByText('共享角色', { exact: true }).waitFor()
   await personalLibrary.getByRole('button', { name: '全选上传素材', exact: true }).click()
