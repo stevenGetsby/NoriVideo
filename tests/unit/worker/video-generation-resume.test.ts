@@ -99,6 +99,39 @@ describe('worker utils video generation resume', () => {
     expect(generatorApiMock.generateVideo).not.toHaveBeenCalled()
   })
 
+  it('polls BOP every five seconds, honors throttling and returns downloaded bytes on resume', async () => {
+    vi.useFakeTimers()
+    try {
+      const externalId = 'BOPBOP:VIDEO:provider:model:t'
+      prismaMock.task.findUnique.mockResolvedValueOnce({ externalId })
+      const buffer = Buffer.from('video')
+      asyncPollMock.pollAsyncTask
+        .mockResolvedValueOnce({ status: 'pending' })
+        .mockResolvedValueOnce({ status: 'pending', transient: true, retryAfterMs: 12_000 })
+        .mockResolvedValueOnce({ status: 'completed', videoUrl: 'https://cdn.test/t', downloadVideo: async () => buffer })
+      const result = resolveVideoSourceFromGeneration(buildJob(), {
+        userId: 'user-1', modelId: 'bopbop::seedance2.5', imageUrl: '',
+      })
+      await vi.advanceTimersByTimeAsync(4999)
+      expect(asyncPollMock.pollAsyncTask).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(12000)
+      expect(asyncPollMock.pollAsyncTask).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(1)
+      expect((await result).videoBuffer).toBe(buffer)
+      expect(generatorApiMock.generateVideo).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not resubmit when externalId lookup fails', async () => {
+    prismaMock.task.findUnique.mockRejectedValueOnce(new Error('DB offline'))
+    await expect(resolveVideoSourceFromGeneration(buildJob(), {
+      userId: 'user-1', modelId: 'bopbop::seedance2.5', imageUrl: '',
+    })).rejects.toThrow('DB offline')
+    expect(generatorApiMock.generateVideo).not.toHaveBeenCalled()
+  })
+
   it('times out a hung status query and resumes polling without resubmitting', async () => {
     vi.useFakeTimers()
     try {
