@@ -535,6 +535,38 @@ describe('CreateProjectDialog S2 stageSkillOverrides RBAC & fallback->live sync'
     expect((onCreate.mock.calls[2]?.[0] as CreateProjectDraft).batchWorkflow?.stageSkillOverrides).toBeUndefined()
   })
 
+  it('prefers server canManageSkills=false over a stale canManageSkills=true prop', async () => {
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url.includes('/api/batch-workflow/templates')) return jsonResponse(PROD_OVERLAID_TEMPLATES_PAYLOAD)
+      if (url.includes('/api/batch-workflow/skills')) return jsonResponse({ skills: S2_SKILLS_LIST, canManageSkills: false })
+      if (url.includes('/api/frameos/generation-config')) return jsonResponse(GEN_CONFIG_PAYLOAD)
+      return jsonResponse({})
+    })
+
+    const onCreate = vi.fn<(draft: CreateProjectDraft) => Promise<boolean>>(async () => true)
+    await act(async () => {
+      root.render(
+        <CreateProjectDialog
+          workName="测试项目"
+          canManageSkills={true}
+          onClose={vi.fn()}
+          onCreate={onCreate}
+        />,
+      )
+    })
+    await flushRender()
+
+    openAdvancedDetails()
+    expect(host.querySelector('select[aria-label="改编风格"]')).toBeNull()
+
+    const nameInput = host.querySelector<HTMLInputElement>('input[aria-label="作品名称"]')!
+    setInputValue(nameInput, '降权后提交项目')
+    await submitForm()
+
+    expect(onCreate).toHaveBeenCalledTimes(1)
+    expect((onCreate.mock.calls[0]?.[0] as CreateProjectDraft).batchWorkflow?.stageSkillOverrides).toBeUndefined()
+  })
+
   it('prefills all four workflow choices while retaining a manual video change', async () => {
     const workflowDefaults={textModel:'nori::other',imageModel:'bopbop::gpt-image-2.5',videoModel:'bopbop::seedance2.5',videoUnderstandingModel:'gemini-3.8-flash'}
     apiFetchMock.mockImplementation(async (url:string)=>{

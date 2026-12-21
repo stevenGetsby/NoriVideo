@@ -270,5 +270,68 @@ describe('canvas preview slot loading & reference strip previews', () => {
     expect(img).not.toBeNull()
     expect(img?.getAttribute('src')).toBe('/api/storage/sign?key=video%2Fref-vid.mp4&poster=480')
     expect(img?.getAttribute('loading')).toBe('eager')
+
+    await act(async () => {
+      img?.dispatchEvent(new Event('error'))
+    })
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.querySelector('video')).toBeNull()
+    expect(container.querySelector('svg')).not.toBeNull()
+  })
+
+  it('falls back to media icons when image thumbnail and fallback both fail or video lacks a poster', async () => {
+    const { container, rerender } = await renderIntoDom(
+      createElement(ReferencePreview, {
+        reference: {
+          id: 'ref-img-broken',
+          title: '失效图片',
+          type: 'image',
+          previewUrl: '/api/storage/sign?key=images%2Fbroken.jpg&expires=3600',
+        },
+      }),
+    )
+
+    await act(async () => {
+      container.querySelector('img')?.dispatchEvent(new Event('error'))
+    })
+    expect(container.querySelector('img')?.getAttribute('src')).toBe(
+      '/api/storage/sign?key=images%2Fbroken.jpg&expires=3600',
+    )
+
+    await act(async () => {
+      container.querySelector('img')?.dispatchEvent(new Event('error'))
+    })
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.querySelector('svg')).not.toBeNull()
+
+    await rerender(
+      createElement(ReferencePreview, {
+        reference: {
+          id: 'ref-img-direct',
+          title: '外链图片',
+          type: 'image',
+          previewUrl: 'https://cdn.example.com/direct.png',
+        },
+      }),
+    )
+    await act(async () => {
+      container.querySelector('img')?.dispatchEvent(new Event('error'))
+    })
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.querySelector('svg')).not.toBeNull()
+
+    await rerender(
+      createElement(ReferencePreview, {
+        reference: {
+          id: 'ref-vid-no-poster',
+          title: '外链视频',
+          type: 'video',
+          previewUrl: 'https://cdn.example.com/no-poster.mp4',
+        },
+      }),
+    )
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.querySelector('video')).toBeNull()
+    expect(container.querySelector('svg')).not.toBeNull()
   })
 })

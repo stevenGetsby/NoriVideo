@@ -406,11 +406,13 @@ export function CreateProjectDialog({
   // Step 1: Templates, Skills & Work-level Model Defaults
   const [templates, setTemplates] = useState<WorkflowTemplateDTO[]>([])
   const [allSkills, setAllSkills] = useState<WorkflowSkillDTO[]>([])
-  const [apiCanManageSkills, setApiCanManageSkills] = useState(false)
+  const [apiCanManageSkills, setApiCanManageSkills] = useState<boolean | null>(null)
   const [batchMetaLoading, setBatchMetaLoading] = useState(false)
   const [selectedTemplateId, setSelectedTemplateId] = useState('')
   const [s2SkillOverrideSlug, setS2SkillOverrideSlug] = useState('')
-  const effectiveCanManageSkills = canManageSkillsProp ?? apiCanManageSkills
+  const effectiveCanManageSkills = apiCanManageSkills !== null
+    ? apiCanManageSkills
+    : Boolean(canManageSkillsProp)
   const [batchRunMode, setBatchRunMode] = useState<BatchRunMode>('gated')
   const [videoUnderstandingModels, setVideoUnderstandingModels] = useState<GenerationConfigOption[]>([])
   const [textModels, setTextModels] = useState<GenerationConfigOption[]>([])
@@ -503,7 +505,12 @@ export function CreateProjectDialog({
         const nextSkills = Array.isArray(skillPayload.skills) ? skillPayload.skills : []
         setTemplates(liveTemplates)
         setAllSkills(nextSkills)
-        setApiCanManageSkills(Boolean(skillPayload.canManageSkills))
+        if (typeof skillPayload.canManageSkills === 'boolean') {
+          setApiCanManageSkills(skillPayload.canManageSkills)
+          if (!skillPayload.canManageSkills) {
+            s2SkillUserSelectedRef.current = false
+          }
+        }
         setSelectedTemplateId((curr) => (
           candidateTemplates.some((t) => t.id === curr)
             ? curr

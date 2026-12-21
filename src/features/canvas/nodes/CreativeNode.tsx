@@ -114,34 +114,55 @@ export function ReferencePreview({ reference }: { reference: CanvasGenerationRef
     ? toCanvasDisplayImageUrl(reference.previewUrl || null, 480)
     : null
   const fallbackUrl = toDisplayImageUrl(reference.previewUrl || null)
+  const posterUrl = reference.type === 'video'
+    ? toVideoPosterUrl(reference.previewUrl, 480)
+    : null
   const [failedThumbnailUrl, setFailedThumbnailUrl] = useState<string | null>(null)
+  const [failedFallbackUrl, setFailedFallbackUrl] = useState<string | null>(null)
+  const [failedPosterUrl, setFailedPosterUrl] = useState<string | null>(null)
   useEffect(() => {
     setFailedThumbnailUrl(null)
+    setFailedFallbackUrl(null)
+    setFailedPosterUrl(null)
   }, [reference.previewUrl])
 
   if (thumbnailUrl && reference.type === 'image') {
-    const src = failedThumbnailUrl === thumbnailUrl && fallbackUrl ? fallbackUrl : thumbnailUrl
+    const hasDistinctFallback = Boolean(fallbackUrl && fallbackUrl !== thumbnailUrl)
+    const usingFallback = failedThumbnailUrl === thumbnailUrl && hasDistinctFallback
+    const src = usingFallback ? fallbackUrl! : thumbnailUrl
+    const exhausted = usingFallback
+      ? failedFallbackUrl === fallbackUrl
+      : failedThumbnailUrl === thumbnailUrl
+    if (!exhausted) {
+      return (
+        <CanvasPreviewImage
+          priority
+          src={src}
+          alt=""
+          fill
+          sizes="34px"
+          style={{ objectFit: 'cover' }}
+          onError={() => {
+            if (usingFallback) {
+              setFailedFallbackUrl(fallbackUrl)
+            } else {
+              setFailedThumbnailUrl(thumbnailUrl)
+            }
+          }}
+        />
+      )
+    }
+  }
+  if (reference.type === 'video' && posterUrl && failedPosterUrl !== posterUrl) {
     return (
-      <CanvasPreviewImage
+      <CanvasPosterImage
         priority
-        src={src}
+        src={posterUrl}
         alt=""
-        fill
-        sizes="34px"
-        style={{ objectFit: 'cover' }}
-        onError={() => {
-          if (fallbackUrl && fallbackUrl !== thumbnailUrl) {
-            setFailedThumbnailUrl(thumbnailUrl)
-          }
-        }}
+        decoding="async"
+        onError={() => setFailedPosterUrl(posterUrl)}
       />
     )
-  }
-  if (fallbackUrl && reference.type === 'video') {
-    const poster = toVideoPosterUrl(reference.previewUrl, 480)
-    return poster
-      ? <CanvasPosterImage priority src={poster} alt="" decoding="async" />
-      : <video src={toPlayableVideoUrl(reference.previewUrl) || fallbackUrl} muted playsInline preload="none" />
   }
   const Icon = reference.type === 'audio' ? Music2 : reference.type === 'video' ? Film : ImageIcon
   return <Icon />
