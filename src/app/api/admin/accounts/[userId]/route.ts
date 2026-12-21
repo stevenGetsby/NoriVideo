@@ -132,7 +132,8 @@ export const PATCH = apiHandler(async (
   if (leader && (controls ?? memberControls(current.permissions)).viewer) {
     throw new ApiError('INVALID_PARAMS', { message: '只读成员不能同时担任项目组长。' })
   }
-  if (controls && body.expectedUpdatedAt !== undefined && body.expectedUpdatedAt !== current.updatedAt.toISOString()) {
+  const guardAccessUpdate = Boolean(controls || projectLeader !== undefined)
+  if (guardAccessUpdate && body.expectedUpdatedAt !== undefined && body.expectedUpdatedAt !== current.updatedAt.toISOString()) {
     throw new ApiError('CONFLICT', { message: '成员资料已更新，请刷新后重新设置。' })
   }
   const status: AccountStatus | null | undefined = body.status === undefined
@@ -176,7 +177,7 @@ export const PATCH = apiHandler(async (
     const account = await prisma.$transaction(async (tx) => {
       if (policy) await updateTeamPolicy(tx, current.id, operatorId, policy)
       await tx.user.update({
-        where: { id: current.id, ...(controls ? { updatedAt: current.updatedAt } : {}) },
+        where: { id: current.id, ...(guardAccessUpdate ? { updatedAt: current.updatedAt } : {}) },
         data: {
           ...(username !== undefined ? { name: username } : {}),
           ...(controls ? { permissions } : {}),
@@ -221,8 +222,13 @@ export const PATCH = apiHandler(async (
       headers: { 'Cache-Control': 'private, no-store, max-age=0' },
     })
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-      throw new ApiError('CONFLICT', { message: '该账号已存在。' })
+    if (error instanceof Prisma.PrismaClientKnownRequestError) {
+      if (error.code === 'P2002') {
+        throw new ApiError('CONFLICT', { message: '该账号已存在。' })
+      }
+      if (error.code === 'P2025' && guardAccessUpdate) {
+        throw new ApiError('CONFLICT', { message: '成员资料已更新，请刷新后重新设置。' })
+      }
     }
     throw error
   }

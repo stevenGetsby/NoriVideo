@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest, NextResponse } from 'next/server'
 
@@ -66,7 +67,10 @@ describe('project leader account administration', () => {
       const response = await PATCH(request({ projectLeader }), { params: Promise.resolve({ userId: 'child-1' }) })
       const payload = await response.json()
       expect(response.status).toBe(200)
-      expect(prismaMock.user.update).toHaveBeenLastCalledWith({ where: { id: 'child-1' }, data: { projectLeader } })
+      expect(prismaMock.user.update).toHaveBeenLastCalledWith({
+        where: { id: 'child-1', updatedAt: new Date('2026-11-01T00:00:00.000Z') },
+        data: { projectLeader },
+      })
       expect(payload.account.projectLeader).toBe(projectLeader)
     }
     expect(prismaMock.user.update).toHaveBeenCalledTimes(2)
@@ -112,6 +116,27 @@ describe('project leader account administration', () => {
     expect((await PATCH(request({ memberControls, projectLeader: true }), context)).status).toBe(400)
     expect((await PATCH(request({ memberControls: { viewer: true } }), context)).status).toBe(400)
     expect(prismaMock.user.update).toHaveBeenCalledTimes(1)
+  })
+
+  it('guards projectLeader updates with updatedAt and maps concurrent P2025 conflicts to 409', async () => {
+    const { PATCH } = await import('@/app/api/admin/accounts/[userId]/route')
+    const context = { params: Promise.resolve({ userId: 'child-1' }) }
+    const stale = await PATCH(request({ projectLeader: true, expectedUpdatedAt: '2026-10-31T00:00:00.000Z' }), context)
+    expect(stale.status).toBe(409)
+    expect(prismaMock.user.update).not.toHaveBeenCalled()
+
+    prismaMock.user.update.mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError('Record to update not found.', {
+      code: 'P2025',
+      clientVersion: 'test',
+    }))
+    const race = await PATCH(request({ projectLeader: true }), context)
+    expect(race.status).toBe(409)
+    expect(prismaMock.user.update).toHaveBeenCalledWith({
+      where: { id: 'child-1', updatedAt: new Date('2026-11-01T00:00:00.000Z') },
+      data: { projectLeader: true },
+    })
+    expect(prismaMock.opsAuditLog.create).not.toHaveBeenCalled()
+    expect((await race.json()).error?.code).toBe('CONFLICT')
   })
 
   it('creates multiple subaccounts with the same creative permissions and an explicit leader flag', async () => {
