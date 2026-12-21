@@ -1,3 +1,4 @@
+import { isReverseLocation } from '@/lib/batch-workflow/asset-safety'
 import { formatPointsFromCny, formatRemaining } from '@/lib/batch-workflow/progress-estimate'
 import type { BatchItemDTO, WorkflowStage } from '@/lib/batch-workflow/types'
 import {
@@ -252,8 +253,7 @@ function deriveCore(input: DeriveActionBarInput): CoreState {
 
   if (stage === 'asset_extraction') {
     const s3 = item.stageOutputs.asset_extraction
-    const hasAssetList = Boolean(s3 && s3.items.length > 0)
-    if (!hasAssetList) {
+    if (!s3?.items.length) {
       const blockReason = getStageRunBlockReason(item, stage)
       return {
         summary,
@@ -265,7 +265,8 @@ function deriveCore(input: DeriveActionBarInput): CoreState {
         },
       }
     }
-    const missing = Math.max(0, (s3?.totalCount ?? 0) - (s3?.readyCount ?? 0))
+    const manualOnly = s3.items.filter(a => isReverseLocation(a) && a.status !== 'ready' && a.status !== 'reused').length
+    const missing = Math.max(0, s3.totalCount - s3.readyCount - manualOnly)
     if (missing > 0) {
       return {
         summary,

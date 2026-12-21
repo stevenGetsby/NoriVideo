@@ -222,6 +222,7 @@ async function open({ admin = false, empty = false, project = '', posts = null, 
   if (expert) await page.addInitScript(() => { try { window.localStorage.setItem('wf-expert', '1') } catch {} })
   const query = new URLSearchParams({ theme, ...(admin ? { admin: '1' } : {}), ...(project ? { project } : {}) })
   await page.goto(`${base}/?${query}`)
+  if (process.env.BW_ONLY === 'workflow-safety') await page.getByText('进入工作台', { exact: true }).click({ timeout: 5000 })
   try {
     await page.waitForSelector(empty ? '.wf-empty' : '.wf-stage-node', { timeout: 15000 })
   } catch (error) {
@@ -242,6 +243,11 @@ const want = (name) => only.length === 0 || only.some((prefix) => name.startsWit
 const stages = ['script_analysis', 'script_rewrite', 'asset_extraction', 'storyboard', 'video_gen']
 
 try {
+  if (only.includes('workflow-safety')) {
+    const { checkWorkflowSafety } = await import('./workflow-safety.mjs')
+    await checkWorkflowSafety({ open, run, fullItem, snapshot, asset, skills: BUILTIN_WORKFLOW_SKILLS })
+    if (issues.length) throw Error(issues.join('\n'))
+  }
   if (want('simple')) {
     const page = await open({ expert: false })
     const bar = page.locator('.wf-action-bar')

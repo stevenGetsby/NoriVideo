@@ -9,6 +9,7 @@ import { prisma } from '@/lib/prisma'
 import { resolveVoiceLibraryPlan } from '@/lib/batch-workflow/voice-library'
 import { getBatchRunById } from '@/lib/batch-workflow/service'
 import {
+  deleteImageLessAssets,
   bindBatchItemAssetMaterial,
   generateBatchItemAssets,
   generateBatchItemReverseAngleAsset,
@@ -56,6 +57,50 @@ export const POST = apiHandler(async (
 
   if (body.expectedRevision !== undefined && (typeof body.expectedRevision !== 'number' || !Number.isInteger(body.expectedRevision) || body.expectedRevision < 0)) {
     throw new ApiError('INVALID_PARAMS', { message: 'expectedRevision 必须为非负整数。' })
+  }
+
+  // Uploading to the material library precedes binding and does not yet advance the item revision.
+  // Serialize that gap with cleanup across tabs and app replicas. Never release another request's lease.
+  if (body.action === 'begin_upload' || body.action === 'end_upload' || body.action === 'delete_imageless') {
+    const { redis } = await import('@/lib/redis')
+    const key = `workflow:asset-edit:${JSON.stringify([actor.workspaceOwnerId, trimmedRunId, trimmedItemId])}`
+    const release = (token: string) => redis.eval(
+      'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) end return 0', 1, key, token,
+    )
+    if (body.action === 'end_upload') {
+      if (typeof body.token !== 'string') throw new ApiError('INVALID_PARAMS')
+      await release(body.token)
+      return Response.json({ ok: true })
+    }
+    const ids = body.assetItemIds
+    if (body.action === 'delete_imageless' && (body.confirmed !== true || typeof body.expectedRevision !== 'number' ||
+      !Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string' || !id))) {
+      throw new ApiError('INVALID_PARAMS', { message: '请重新确认无图资产清单。' })
+    }
+    const token = crypto.randomUUID()
+    const upload = body.action === 'begin_upload'
+    if (!await redis.set(key, token, 'EX', upload ? 1800 : 60, 'NX')) {
+      throw new ApiError('STAGE_ALREADY_RUNNING', { message: '本条目正在上传图片或清理资产，请稍后重试。' })
+    }
+    let keepLease = false
+    try {
+      if (upload) {
+        const current = await getBatchRunById({ workspaceOwnerId: actor.workspaceOwnerId, runId: trimmedRunId, includeItems: true })
+        const item = current?.items?.find(entry => entry.id === trimmedItemId)
+        if (!item?.stageOutputs.asset_extraction?.items.some(asset => asset.id === body.assetItemId)) {
+          throw new ApiError('NOT_FOUND', { message: '目标资产已变化，未开始上传。' })
+        }
+        keepLease = true
+        return Response.json({ token })
+      }
+      const result = await deleteImageLessAssets({
+        workspaceOwnerId: actor.workspaceOwnerId, batchRunId: trimmedRunId, itemId: trimmedItemId,
+        expectedRevision: body.expectedRevision as number, ids: ids as string[],
+      })
+      return workflowJson(authResult.session, result)
+    } finally {
+      if (!keepLease) await release(token)
+    }
   }
 
   if (body.action === 'generate') {

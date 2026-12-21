@@ -30,6 +30,8 @@ vi.mock('@/lib/model-capabilities/lookup', async (importOriginal) => {
   }
 })
 import {
+  deleteImageLessAssets,
+  normalizeStage3Assets,
   generateBatchItemAssets,
   generateBatchItemReverseAngleAsset,
   generateBatchItemVideos,
@@ -77,6 +79,65 @@ beforeEach(() => {
   vi.mocked(resolveModelKeyForViewer).mockImplementation((_c, key) => ({ allowed: true, modelKey: key, runtimeModelKey: key }))
 })
 function videos(overrides: Record<string, unknown> = {}) { return generateBatchItemVideos({ workspaceOwnerId: 'ws', actorId: 'ws', batchRunId: 'run', itemId: 'item', ...overrides }) }
+
+describe('S3 scoped cleanup and manual views', () => {
+  const clean = { workspaceOwnerId: 'ws', batchRunId: 'run', itemId: 'item', expectedRevision: 0, ids: ['blank'] }
+  const blank = { id: 'blank', kind: 'location', name: '街道', status: 'pending', versions: [], selectedVersionIndex: -1 }
+  function mixed() {
+    const kept = [
+      { imageUrl: 'uploaded' }, { materialId: 'm' }, { storageKey: 's' }, { referenceImageUrl: 'ref' },
+      { versions: [{ status: 'ready', source: 'generated', imageUrl: 'older' }] }, { views: [{ imageUrl: 'side' }] },
+      { status: 'queued' }, { status: 'processing' }, { awaitingSourceAsset: true }, { versions: [{ status: 'queued' }] },
+      { sourceAssetId: 'a11' }, {}, { voiceMaterialId: 'v' }, { uploadTaskId: 'task' }, {},
+    ].map((patch, i) => ({ ...blank, name: `asset${i}`, id: `a${i}`, ...patch }))
+    setup(1, { asset_extraction: { items: [blank, ...kept] }, storyboard: { shots: [{ ...shot(1), referencedAssetIds: ['a14'] }] } })
+    db.items[0].status = 'waiting_review'
+    db.items[0].currentStage = 'asset_extraction'
+    return kept
+  }
+  it('does not write during queued or active generation', async () => {
+    mixed()
+    await expect(deleteImageLessAssets(clean)).rejects.toMatchObject({ code: 'STAGE_ALREADY_RUNNING' })
+    expect(prismaMock.batchItem.updateMany).not.toHaveBeenCalled()
+  })
+  it('removes only the confirmed blank and leaves mixed assets, views and references intact', async () => {
+    const kept = mixed()
+    for (const asset of db.items[0].stageOutputs.asset_extraction.items) {
+      if (asset.status === 'queued' || asset.status === 'processing') asset.status = 'ready'
+      if (asset.awaitingSourceAsset) Object.assign(asset, { awaitingSourceAsset: false, status: 'ready' })
+      if (asset.versions[0]?.status === 'queued') asset.versions[0].status = 'ready'
+    }
+    const result = await deleteImageLessAssets(clean)
+    expect(result.removed).toBe(1)
+    expect(result.item.stageOutputs.asset_extraction?.items).toEqual(kept)
+    expect(result.item.stageOutputs.asset_extraction?.totalCount).toBe(kept.length)
+    expect(submitMock.submitTask).not.toHaveBeenCalled()
+  })
+  it('rechecks the database, the exact candidate set and the final revision write', async () => {
+    setup(1, { asset_extraction: { items: [{ ...blank, imageUrl: 'just-bound' }] } })
+    await expect(deleteImageLessAssets(clean)).rejects.toMatchObject({ code: 'STALE_REVISION' })
+    setup(1, { asset_extraction: { items: [blank] } })
+    await expect(deleteImageLessAssets({ ...clean, ids: ['foreign'] })).rejects.toMatchObject({ code: 'STALE_REVISION' })
+    await expect(deleteImageLessAssets({ ...clean, expectedRevision: 1 })).rejects.toMatchObject({ code: 'STALE_REVISION' })
+    expect(prismaMock.batchItem.updateMany).not.toHaveBeenCalled()
+    prismaMock.batchItem.updateMany.mockResolvedValueOnce({ count: 0 })
+    await expect(deleteImageLessAssets(clean)).rejects.toThrow()
+    expect(db.items[0].stageOutputs.asset_extraction.items).toEqual([blank])
+  })
+  it('ignores extracted reverse views, retains manual images and allows real scene changes', async () => {
+    const old = { ...blank, id: 'rev', name: '街道反打', sourceAssetId: 'blank', imageUrl: 'existing', status: 'ready' }
+    setup(1, { asset_extraction: { items: [blank, old] } })
+    const result = normalizeStage3Assets({ raw: { items: [blank, { ...blank, name: '街道反打2' },
+      { ...blank, id: 'night', name: '街道夜景', sourceAssetId: 'blank' }] }, previous: db.items[0].stageOutputs.asset_extraction,
+      projectId: 'p', videoAspectRatio: '16:9', preferWorkspaceReuse: false, workspaceImageMaterials: [], workspaceAudioById: new Map() })
+    expect(result.items.map(a => a.name)).toEqual(['街道', '街道夜景', '街道反打'])
+    expect(result.items.at(-1)).toMatchObject(old)
+    setup(1, { asset_extraction: { items: [{ ...blank, imagePrompt: 'street' }, { ...blank, id: 'rev', name: '街道反打' }] } })
+    await generateBatchItemAssets({ workspaceOwnerId: 'ws', actorId: 'ws', batchRunId: 'run', itemId: 'item' })
+    expect(submitMock.submitTask).toHaveBeenCalledOnce()
+    expect(db.items[0].stageOutputs.asset_extraction.items[1].status).toBe('pending')
+  })
+})
 
 describe('S5 skill precedence and bounded submission', () => {
   it('applies skill/template < run modelConfig < per-shot override and clamps durations', async () => {

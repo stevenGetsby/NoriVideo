@@ -939,11 +939,12 @@ export const Stage2ScriptRewriteView = memo(function Stage2ScriptRewriteView({
             </div>
 
             {originalArtifact?.chapters && originalArtifact.chapters.length > 1 ? (
-              <div className="wf-param-group">
+              <div className="wf-param-group wf-chapter-range" role="group" aria-label="洗稿范围">
                 <span className="wf-param-label">洗稿范围</span>
                 <div className="wf-param-pills">
                   <button
                     type="button"
+                    aria-pressed={selectedChapterIndices.length === 0}
                     className={`wf-param-pill${selectedChapterIndices.length === 0 ? ' is-active' : ''}`}
                     onClick={() => setSelectedChapterIndices([])}
                   >
@@ -954,6 +955,7 @@ export const Stage2ScriptRewriteView = memo(function Stage2ScriptRewriteView({
                     return (
                       <button
                         key={`s2-ch-${chapter.chapterIndex}`}
+                        aria-pressed={active}
                         type="button"
                         className={`wf-param-pill${active ? ' is-active' : ''}`}
                         title={`第${chapter.chapterIndex}章 · ${chapter.title}（${chapter.timecode}）`}
