@@ -10,6 +10,7 @@ import { AppIcon, KeyRound, type AppIconName } from '@/components/ui/icons'
 import { apiFetch } from '@/lib/api-fetch'
 import { prefetchProjectDirectory, projectDirectoryScope } from './works/project-directory-prefetch'
 import { accountIdentity } from '@/lib/account/identity'
+import { memberControls } from '@/lib/account/member-controls'
 import { hasAccountPermissions, isManagementRole } from '@/lib/account/permissions'
 import {
   canAccessTeamWorkspaceManagement,
@@ -49,6 +50,7 @@ export type FosNavKey =
   | 'partner'
   | 'ops'
   | 'accounts'
+  | 'leaderCredits'
   | 'computeLedger'
   | 'records'
   | 'feedback'
@@ -498,6 +500,12 @@ function Sidebar({
   const inPersonalExperienceView = isPersonalUser && (!isStudioPersonal || studioSpaceView === 'personal')
   const inStudioTeamView = isStudioPersonal && studioSpaceView === 'studio'
   const showTeamManagementNav = isPureB2bAdmin || inStudioTeamView
+  const showLeaderCreditsNav = Boolean(
+    session?.user
+    && isTeamMemberAccount(session.user)
+    && session.user.projectLeader === true
+    && !memberControls(session.user.permissions).viewer,
+  )
   const showSelfServeBillingNav = Boolean(session?.user)
   const isInviteIssuer =
     Boolean(inviteIssuerEnabled)
@@ -689,6 +697,12 @@ function Sidebar({
             <Link href={{ pathname: '/account-management' }} className={`fos-nav-item${activeKey === 'accounts' ? ' active' : ''}`}>
               <AppIcon name="userRoundCog" className="h-4 w-4 shrink-0" />
               <span className="min-w-0 truncate">团队管理</span>
+            </Link>
+          ) : null}
+          {showLeaderCreditsNav ? (
+            <Link href={{ pathname: '/leader-credits' }} className={`fos-nav-item${activeKey === 'leaderCredits' ? ' active' : ''}`}>
+              <AppIcon name="coins" className="h-4 w-4 shrink-0" />
+              <span className="min-w-0 truncate">积分分发</span>
             </Link>
           ) : null}
           {!isPureB2bAdmin ? (

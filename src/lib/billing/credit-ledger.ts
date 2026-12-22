@@ -1,4 +1,5 @@
-import { SUBACCOUNT_ROLES } from '@/lib/account/permissions'
+import { SUBACCOUNT_ROLES, isSubaccountRole, normalizeAccountRole } from '@/lib/account/permissions'
+import { memberControls } from '@/lib/account/member-controls'
 import { TEAM_BATCH_LIMIT } from '@/lib/account/team-limits'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
@@ -538,6 +539,133 @@ export async function adjustPlatformWallet(operatorId: string, userId: string, c
     if (!previous) await tx.balanceTransaction.create({ data: { ...where, amount: -amountCny, balanceAfter: balance, operatorId, description: change.note || '平台收回固定积分' } })
     return { amountCny, target: snapshot(userId, balance), idempotent: !!previous }
   })
+}
+
+export async function allocateLeaderPointsBulk(input: {
+  leaderUserId: string
+  targetUserIds: string[]
+  points: number
+  idempotencyKey: string
+  note?: string | null
+}) {
+  const points = readPositiveIntegerPoints(input.points)
+  const amountCny = pointsToCny(points)
+  const targetUserIds = Array.from(new Set(input.targetUserIds))
+  if (!targetUserIds.length) throw new CreditLedgerError('INVALID_POINTS', '请至少选择一个分配成员。')
+  if (targetUserIds.length > TEAM_BATCH_LIMIT || targetUserIds.includes(input.leaderUserId)) {
+    throw new CreditLedgerError('INVALID_POINTS', '分配成员名单无效（不能包含自己）。')
+  }
+  const keys = targetUserIds.map((userId) => `ldr:${input.idempotencyKey}:${userId}`)
+  const existingRows = await prisma.balanceTransaction.findMany({
+    where: { userId: input.leaderUserId, type: 'allocate_out', idempotencyKey: { in: keys } },
+    select: { relatedId: true, amount: true },
+  })
+  const existingAmounts = new Map<string, Prisma.Decimal>()
+  for (const row of existingRows) {
+    if (!row.relatedId || !targetUserIds.includes(row.relatedId)) continue
+    assertIdempotentAmount(row.amount, amountCny)
+    existingAmounts.set(row.relatedId, row.amount)
+  }
+
+  const execute = async (attempt: number) => {
+    try {
+      return await prisma.$transaction(async (tx) => {
+        await lockAccounts(tx, [input.leaderUserId, ...targetUserIds])
+        const leader = await tx.user.findUnique({
+          where: { id: input.leaderUserId },
+          select: { id: true, status: true, role: true, projectLeader: true, permissions: true, workspaceOwnerId: true },
+        })
+        const ownerId = leader?.workspaceOwnerId?.trim() || ''
+        if (
+          !leader
+          || leader.status !== 'active'
+          || !isSubaccountRole(normalizeAccountRole(leader.role))
+          || !leader.projectLeader
+          || memberControls(leader.permissions).viewer
+          || !ownerId
+        ) {
+          throw new CreditLedgerError('ACCOUNT_NOT_FOUND', '当前账号不是启用的项目组长，无法分发积分。')
+        }
+
+        const members = await tx.user.findMany({
+          where: {
+            id: { in: targetUserIds },
+            status: 'active',
+            role: { in: [...SUBACCOUNT_ROLES] },
+            OR: [{ workspaceOwnerId: ownerId }, { workspaceOwnerId: null, parentAccountId: ownerId }],
+          },
+          select: { id: true },
+        })
+        if (members.length !== targetUserIds.length) {
+          throw new CreditLedgerError('ACCOUNT_NOT_FOUND', '目标成员已停用或不属于同一团队工作区，请刷新后重试。')
+        }
+
+        if (hasBucketDelegate(tx)) {
+          await expireUserDueBucketsInTx(tx, input.leaderUserId)
+        }
+        const replayRows = await tx.balanceTransaction.findMany({
+          where: { userId: input.leaderUserId, type: 'allocate_out', idempotencyKey: { in: keys } },
+          select: { relatedId: true, amount: true },
+        })
+        const replayed = new Set(existingAmounts.keys())
+        for (const row of replayRows) {
+          if (!row.relatedId || !targetUserIds.includes(row.relatedId)) continue
+          assertIdempotentAmount(row.amount, amountCny)
+          replayed.add(row.relatedId)
+        }
+        const remaining = targetUserIds.filter((userId) => !replayed.has(userId))
+        // Strictly debits the leader's own wallet balance; never auto-pulls from owner/platform.
+        const leaderBalance = await readBalanceInTransaction(tx, input.leaderUserId)
+        const requiredAmount = toAmountDecimal(amountCny).mul(remaining.length)
+        const availableAmount = toAmountDecimal(toMoneyNumber(leaderBalance.balance))
+        if (availableAmount.lt(requiredAmount)) {
+          throw new CreditLedgerError(
+            'INSUFFICIENT_POINTS',
+            `本人钱包可用积分不足：需要 ${cnyToPoints(requiredAmount.toNumber())} 积分，当前可用 ${cnyToPoints(availableAmount.toNumber())} 积分。`,
+          )
+        }
+        for (const userId of remaining) {
+          await transferPointsInTx(tx, {
+            operation: 'allocate',
+            sourceUserId: input.leaderUserId,
+            targetUserId: userId,
+            points,
+            amountCny,
+            operatorId: input.leaderUserId,
+            idempotencyKey: `ldr:${input.idempotencyKey}:${userId}`,
+            note: input.note,
+          })
+        }
+        if (remaining.length > 0) {
+          await tx.opsAuditLog.createMany({
+            data: remaining.map((userId) => ({
+              operatorUserId: input.leaderUserId,
+              scope: 'team',
+              action: 'credit.leader_allocate',
+              targetType: 'user',
+              targetId: userId,
+              beforeJson: Prisma.JsonNull,
+              afterJson: {
+                points,
+                amountCny,
+                sourceUserId: input.leaderUserId,
+                idempotencyKey: input.idempotencyKey,
+                note: input.note?.trim() || null,
+              },
+            })),
+          })
+        }
+        return {
+          allocated: targetUserIds.map((userId) => ({ userId, points, idempotent: replayed.has(userId) })),
+          leaderBalancePoints: cnyToPoints(availableAmount.minus(requiredAmount).toNumber()),
+        }
+      }, { maxWait: 10_000, timeout: targetUserIds.length > 100 ? 60_000 : 30_000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
+    } catch (error) {
+      if (isDeadlockOrSerializationError(error) && attempt < 2) return await execute(attempt + 1)
+      throw error
+    }
+  }
+  return await execute(0)
 }
 
 export async function reclaimAccountPoints(

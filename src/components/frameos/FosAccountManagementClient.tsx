@@ -158,6 +158,7 @@ export function FosAccountManagementClient() {
   const accountsRequests = useRef(createLatestRequestTracker())
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [bulkAllocating, setBulkAllocating] = useState(false)
+  const [bulkLeaderSaving, setBulkLeaderSaving] = useState(false)
   const [bulkSaving, setBulkSaving] = useState(false)
   const [bulkError, setBulkError] = useState('')
   const [bulkRequestKey, setBulkRequestKey] = useState('')
@@ -419,6 +420,43 @@ export function FosAccountManagementClient() {
       setBulkSaving(false)
     }
   }
+  const bulkSetLeader = async (projectLeader: boolean) => {
+    if (!selectedAccounts.length || bulkLeaderSaving) return
+    const verb = projectLeader ? '设为项目组长' : '取消项目组长'
+    const confirmed = await confirmAction({
+      title: `批量${verb}`,
+      message: projectLeader
+        ? `确定将所选 ${selectedAccounts.length} 名启用成员设为项目组长？设为组长后，他们可以立项、管理项目成员，并可将管理员下发到其个人钱包的积分分配给同工作区成员（不会动用管理账号或平台积分）。`
+        : `确定取消所选 ${selectedAccounts.length} 名成员的项目组长身份？取消后他们将不再拥有组长管理及积分分发权限。`,
+      confirmLabel: `确认${verb}`,
+      cancelLabel: '取消',
+    })
+    if (!confirmed) return
+    setBulkLeaderSaving(true)
+    setPageError('')
+    try {
+      const response = await apiFetch('/api/workspace/team-overview/batch-leader', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userIds: selectedAccounts.map((account) => account.id),
+          projectLeader,
+        }),
+      })
+      if (!response.ok) {
+        throw new Error(response.status === 403 ? '没有权限执行这个操作。' : await readApiErrorMessage(response, `批量${verb}失败`))
+      }
+      const result = await response.json() as { updatedCount: number; skippedCount: number }
+      const skippedText = result.skippedCount ? `（其中 ${result.skippedCount} 人原本已符合目标状态，未重复变更）` : ''
+      setPageNotice(`已将 ${result.updatedCount} 名成员${verb}${skippedText}`)
+      setSelectedIds(new Set())
+      await loadAccounts(true)
+    } catch (error) {
+      setPageError(error instanceof Error ? error.message : '网络异常，请重试。')
+    } finally {
+      setBulkLeaderSaving(false)
+    }
+  }
   const toggleSelected = (id: string) => setSelectedIds((current) => {
     const next = new Set(current)
     if (next.has(id)) next.delete(id)
@@ -488,7 +526,9 @@ export function FosAccountManagementClient() {
                   filteredCount={filteredSubaccounts.length}
                 />
                 <button type="button" className="fos-btn fos-btn-ghost" disabled={!visibleActiveSubaccounts.length} onClick={toggleSelectAllVisible}>{allVisibleActiveSelected ? '取消全选' : '全选启用成员'}（{visibleActiveSubaccounts.length}）</button>
-                <button type="button" data-testid="bulk-allocate-open" className="fos-btn fos-btn-ghost" disabled={!selectedIds.size} onClick={openBulkAllocate}>批量分配（{selectedIds.size}）</button>
+                <button type="button" data-testid="bulk-allocate-open" className="fos-btn fos-btn-ghost" disabled={!selectedIds.size || bulkLeaderSaving} onClick={openBulkAllocate}>批量分配（{selectedIds.size}）</button>
+                <button type="button" data-testid="bulk-leader-enable" className="fos-btn fos-btn-ghost" disabled={!selectedIds.size || bulkLeaderSaving} onClick={() => void bulkSetLeader(true)}>设为组长（{selectedIds.size}）</button>
+                <button type="button" data-testid="bulk-leader-disable" className="fos-btn fos-btn-ghost" disabled={!selectedIds.size || bulkLeaderSaving} onClick={() => void bulkSetLeader(false)}>取消组长（{selectedIds.size}）</button>
               </div>
             </div>
             <div className="overflow-x-auto">
