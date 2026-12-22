@@ -5365,6 +5365,11 @@ export function BatchWorkflowClient({
                             onGenerateReverseAngle={handleGenerateReverseAngleAsset}
                             onUploadAssetImage={handleUploadAssetImage}
                             onFlushBeforeRun={flushDirtyDraftBeforeSwitch}
+                            imageAspectRatioOptions={(() => {
+                              const imgKey = activeRun.modelConfig?.imageModelKey
+                              const imgModel = imgKey ? genConfig.imageModels.find((m) => m.modelKey === imgKey) ?? { modelKey: imgKey } : undefined
+                              return resolveImageAspectRatioOptions(imgModel).filter((r): r is Exclude<import('@/lib/batch-workflow/types').VideoAspectRatio, 'adaptive'> => r !== '3:2' && r !== '2:3')
+                            })()}
                             onBindAssetMaterial={handleBindAssetMaterial}
                             onSaveDraft={(edited) => handleReviewStage('asset_extraction', 'save_draft', edited)}
                             onApproveAndNext={(edited) => handleReviewStage('asset_extraction', 'approve', edited)}

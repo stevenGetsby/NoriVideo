@@ -71,6 +71,8 @@ export interface Stage3AssetsLookbookViewProps {
   onNotify: (msg: string, tone?: 'success' | 'error' | 'info') => void
   /** Optional flush hook supplied by parent (D). */
   onFlushBeforeRun?: () => Promise<void> | void
+  /** Supported concrete image aspect ratios for the active run's image model. */
+  imageAspectRatioOptions?: readonly Exclude<VideoAspectRatio, 'adaptive'>[]
   /** 文稿模式：卡片只留名称与「重做 / 换图」，工具信息隐藏。 */
   simpleMode?: boolean
 }
@@ -204,8 +206,12 @@ export const Stage3AssetsLookbookView = memo(function Stage3AssetsLookbookView({
   onQuoteSnippet,
   onNotify,
   onFlushBeforeRun,
+  imageAspectRatioOptions,
   simpleMode = false,
 }: Stage3AssetsLookbookViewProps) {
+  const selectableAspectRatios = imageAspectRatioOptions && imageAspectRatioOptions.length > 0
+    ? imageAspectRatioOptions
+    : IMAGE_ASPECT_RATIO_VALUES
   const [draft, setDraft] = useState<AssetsArtifact | null>(artifact)
   const [dirty, setDirty] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -960,7 +966,7 @@ export const Stage3AssetsLookbookView = memo(function Stage3AssetsLookbookView({
                 </span>
               </div>
               <div className="wf-cap-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
-                {IMAGE_ASPECT_RATIO_VALUES.map((ratio) => (
+                {selectableAspectRatios.map((ratio) => (
                   <button
                     key={ratio}
                     type="button"
@@ -1871,7 +1877,7 @@ export const Stage3AssetsLookbookView = memo(function Stage3AssetsLookbookView({
                                 </span>
                               </div>
                               <div className="wf-cap-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
-                                {IMAGE_ASPECT_RATIO_VALUES.map((ratio) => {
+                                {selectableAspectRatios.map((ratio) => {
                                   const active = asset.aspectRatio === ratio
                                   return (
                                     <button

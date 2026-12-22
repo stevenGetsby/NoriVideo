@@ -18,34 +18,65 @@ export const GET = apiHandler(async (request: NextRequest, context: { params: Pr
   if (!material) throw new ApiError('NOT_FOUND')
   const personalAccessDenied = !canActorAccessMaterial(auth.session, material)
   if (personalAccessDenied) {
-    // A generated project video can also be filed in its creator's personal library.
+    // A generated project output (image/video/audio/3d) can also be filed in its creator's personal library.
     // Never trust an editable node's materialId alone as evidence of a shared output.
-    const params = request.nextUrl.searchParams
-    const projectId = params.get('projectId')
-    const canvasId = params.get('canvasId')
-    const nodeId = params.get('nodeId')
-    if (!projectId || !canvasId || !nodeId || material.projectId !== PERSONAL_MATERIAL_PROJECT_ID
-      || material.type !== 'video' || material.source !== 'toolbox' || !material.storageKey) {
+    const supportedToolboxTypes = new Set(['video', 'image', 'audio', 'model3d'])
+    if (material.projectId !== PERSONAL_MATERIAL_PROJECT_ID
+      || !supportedToolboxTypes.has(material.type)
+      || material.source !== 'toolbox'
+      || !material.storageKey) {
       throw new ApiError('NOT_FOUND')
     }
-    const project = await prisma.project.findFirst({ where: projectReadWhere(auth.session, projectId), select: { id: true } })
-    if (!project || project.id !== projectId) throw new ApiError('NOT_FOUND')
-    const node = await prisma.canvasNode.findFirst({
-      where: { id: nodeId, canvasId, canvas: { projectId }, type: 'video', data: { path: '$.materialId', equals: material.id } },
-      select: { id: true },
-    })
-    if (!node) throw new ApiError('NOT_FOUND')
-    const output = await prisma.frameosToolboxAsset.findFirst({
-      where: {
-        projectId, userId: material.userId, type: 'video', materialId: material.id, status: 'ready',
-        AND: [
-          { params: { path: '$.canvasId', equals: canvasId } },
-          { params: { path: '$.nodeId', equals: nodeId } },
-        ],
-      },
-      select: { resultUrl: true },
-    })
-    if (output?.resultUrl !== material.storageKey) throw new ApiError('NOT_FOUND')
+    const params = request.nextUrl.searchParams
+    const rawProjectId = params.get('projectId')
+    const projectId = rawProjectId && rawProjectId !== PERSONAL_MATERIAL_PROJECT_ID ? rawProjectId : null
+    const canvasId = params.get('canvasId')
+    const nodeId = params.get('nodeId')
+    const matchesMaterialKey = (resultUrl: string | null | undefined) => {
+      if (!resultUrl) return false
+      return resultUrl === material.storageKey || extractStorageKey(resultUrl) === material.storageKey
+    }
+    if (projectId && canvasId && nodeId) {
+      const project = await prisma.project.findFirst({ where: projectReadWhere(auth.session, projectId), select: { id: true } })
+      if (!project || project.id !== projectId) throw new ApiError('NOT_FOUND')
+      const canvasNodeType = material.type === 'model3d' ? 'model_3d' : material.type
+      const node = await prisma.canvasNode.findFirst({
+        where: { id: nodeId, canvasId, canvas: { projectId }, type: canvasNodeType, data: { path: '$.materialId', equals: material.id } },
+        select: { id: true },
+      })
+      if (!node) throw new ApiError('NOT_FOUND')
+      const output = await prisma.frameosToolboxAsset.findFirst({
+        where: {
+          projectId,
+          userId: material.userId,
+          type: material.type,
+          materialId: material.id,
+          status: 'ready',
+          AND: [
+            { params: { path: '$.canvasId', equals: canvasId } },
+            { params: { path: '$.nodeId', equals: nodeId } },
+          ],
+        },
+        select: { resultUrl: true },
+      })
+      if (!matchesMaterialKey(output?.resultUrl)) throw new ApiError('NOT_FOUND')
+    } else {
+      // Toolbox/material-library downloads do not carry canvasId/nodeId; prove ownership
+      // through the ready toolbox output row and verify the caller can read its project.
+      const output = await prisma.frameosToolboxAsset.findFirst({
+        where: {
+          ...(projectId ? { projectId } : {}),
+          userId: material.userId,
+          type: material.type,
+          materialId: material.id,
+          status: 'ready',
+        },
+        select: { projectId: true, resultUrl: true },
+      })
+      if (!output?.projectId || !matchesMaterialKey(output.resultUrl)) throw new ApiError('NOT_FOUND')
+      const project = await prisma.project.findFirst({ where: projectReadWhere(auth.session, output.projectId), select: { id: true } })
+      if (!project || project.id !== output.projectId) throw new ApiError('NOT_FOUND')
+    }
   }
   if (material.projectId !== PERSONAL_MATERIAL_PROJECT_ID && !['global', 'global-asset-hub'].includes(material.projectId)) {
     const project = await prisma.project.findFirst({ where: projectReadWhere(auth.session, material.projectId), select: { id: true } })
@@ -60,7 +91,8 @@ export const GET = apiHandler(async (request: NextRequest, context: { params: Pr
     const creators = await materialCreators(users.map(user => user.id), { page: [material.id] })
     material.ownerName = creatorDisplay(material, creators, new Map(users.map(user => [user.id, user.name]))).ownerName
   }
-  const name = personalAccessDenied ? `画布视频-${material.id}.${ext}` : (await materialDownloadFileName(material, ext)).replace(/\.mp4$/, `.${ext}`)
+  const fallbackTypeLabel = material.type === 'video' ? '画布视频' : material.type === 'image' ? '画布图片' : material.type === 'audio' ? '画布音频' : material.type === 'model3d' ? '画布3D' : '画布素材'
+  const name = personalAccessDenied ? `${fallbackTypeLabel}-${material.id}.${ext}` : (await materialDownloadFileName(material, ext)).replace(/\.mp4$/, `.${ext}`)
   const disposition = `attachment; filename*=UTF-8''${encodeURIComponent(name)}`
 
   // Direct-connect mode: hand the client a signed object-storage URL so the

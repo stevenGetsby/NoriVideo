@@ -40,6 +40,7 @@ import {
   isSeedance25VideoModelKey,
   resolveVideoModelSurfaceFlags,
 } from '@/lib/canvas/generator-options'
+import { huimengiRatios } from '@/lib/providers/huimengi/image-ratios'
 import {
   listSelectableModelsForViewer,
   resolveModelKeyForViewer,
@@ -2522,7 +2523,7 @@ export function clampImageAspectRatioForCapabilities(params: {
   const fields = getCapabilityOptionFields('image', params.capabilities)
   const allowedAspectRatios = Array.isArray(fields.aspectRatio) && fields.aspectRatio.length > 0
     ? fields.aspectRatio.filter((v): v is string => typeof v === 'string')
-    : params.modelKey && isBopbopGptImageModelKey(params.modelKey)
+    : params.modelKey && (isBopbopGptImageModelKey(params.modelKey) || Boolean(huimengiRatios(params.modelKey)))
       ? [...canvasImageAspectRatioOptions(params.modelKey)]
       : []
   let resolvedAspectRatio: Exclude<ImageAspectRatio, 'auto'> =

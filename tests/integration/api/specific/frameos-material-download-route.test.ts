@@ -7,6 +7,7 @@ const mock = vi.hoisted(() => ({
   novelPromotionProject: { findUnique: vi.fn() },
   frameosMaterial: { findFirst: vi.fn(), count: vi.fn() },
   frameosToolboxAsset: { findFirst: vi.fn(), count: vi.fn() },
+  canvasNode: { findFirst: vi.fn() },
 }))
 const sign = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/prisma', () => ({ prisma: mock }))
@@ -83,5 +84,106 @@ describe('named video downloads', () => {
     expect((await GET(buildMockRequest({ path: '/api/frameos/materials/video-material/download', method: 'GET' }), context)).status).toBe(404)
     expect(fetchMock).not.toHaveBeenCalled()
     expect(sign).not.toHaveBeenCalled()
+  })
+  it('allows admin to download a subaccount-generated image from a readable canvas node', async () => {
+    mock.frameosMaterial.findFirst.mockResolvedValueOnce({
+      id: 'image-material',
+      userId: 'owner',
+      projectId: 'personal',
+      personalOwnerId: 'other-member',
+      title: '子账号生图',
+      type: 'image',
+      source: 'toolbox',
+      createdAt: new Date(),
+      storageKey: 'images/subaccount-output.png',
+      metadata: {},
+    })
+    mock.canvasNode.findFirst.mockResolvedValueOnce({ id: 'node-img-1' })
+    mock.frameosToolboxAsset.findFirst.mockResolvedValueOnce({ resultUrl: 'images/subaccount-output.png' })
+    fetchMock.mockResolvedValueOnce(new Response('test-image', { status: 200, headers: { 'content-length': '10' } }))
+
+    const response = await GET(
+      buildMockRequest({
+        path: '/api/frameos/materials/image-material/download',
+        method: 'GET',
+        query: { projectId: 'project', canvasId: 'canvas-1', nodeId: 'node-img-1' },
+      }),
+      { params: Promise.resolve({ materialId: 'image-material' }) },
+    )
+    expect(response.status).toBe(200)
+    expect(mock.canvasNode.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: 'node-img-1', canvasId: 'canvas-1', type: 'image' }),
+    }))
+    expect(decodeURIComponent(response.headers.get('x-nori-filename')!)).toBe('画布图片-image-material.png')
+    expect(await response.text()).toBe('test-image')
+  })
+  it('allows admin to download a subaccount toolbox output without canvasId/nodeId when backed by a readable project asset', async () => {
+    mock.frameosMaterial.findFirst.mockResolvedValueOnce({
+      id: 'video-material',
+      userId: 'owner',
+      projectId: 'personal',
+      personalOwnerId: 'other-member',
+      title: '子账号成片',
+      type: 'video',
+      source: 'toolbox',
+      createdAt: new Date(),
+      storageKey: 'video/subaccount.mp4',
+      metadata: {},
+    })
+    mock.frameosToolboxAsset.findFirst.mockResolvedValueOnce({ projectId: 'project', resultUrl: 'video/subaccount.mp4' })
+    fetchMock.mockResolvedValueOnce(new Response('test-video', { status: 200, headers: { 'content-length': '10' } }))
+
+    const response = await GET(
+      buildMockRequest({
+        path: '/api/frameos/materials/video-material/download',
+        method: 'GET',
+        query: { projectId: 'personal' },
+      }),
+      context,
+    )
+    expect(response.status).toBe(200)
+    expect(mock.project.findFirst).toHaveBeenCalled()
+    expect(decodeURIComponent(response.headers.get('x-nori-filename')!)).toBe('画布视频-video-material.mp4')
+    expect(await response.text()).toBe('test-video')
+  })
+  it('rejects a subaccount toolbox output when the backing project is unreadable or storageKey mismatches', async () => {
+    mock.frameosMaterial.findFirst.mockResolvedValueOnce({
+      id: 'image-material',
+      userId: 'owner',
+      projectId: 'personal',
+      personalOwnerId: 'other-member',
+      title: '子账号生图',
+      type: 'image',
+      source: 'toolbox',
+      createdAt: new Date(),
+      storageKey: 'images/subaccount-output.png',
+      metadata: {},
+    })
+    mock.frameosToolboxAsset.findFirst.mockResolvedValueOnce({ projectId: 'project', resultUrl: 'images/other.png' })
+    const mismatchRes = await GET(
+      buildMockRequest({ path: '/api/frameos/materials/image-material/download', method: 'GET' }),
+      { params: Promise.resolve({ materialId: 'image-material' }) },
+    )
+    expect(mismatchRes.status).toBe(404)
+
+    mock.frameosMaterial.findFirst.mockResolvedValueOnce({
+      id: 'image-material',
+      userId: 'owner',
+      projectId: 'personal',
+      personalOwnerId: 'other-member',
+      title: '子账号生图',
+      type: 'image',
+      source: 'toolbox',
+      createdAt: new Date(),
+      storageKey: 'images/subaccount-output.png',
+      metadata: {},
+    })
+    mock.frameosToolboxAsset.findFirst.mockResolvedValueOnce({ projectId: 'project-hidden', resultUrl: 'images/subaccount-output.png' })
+    mock.project.findFirst.mockResolvedValueOnce(null)
+    const unreadableRes = await GET(
+      buildMockRequest({ path: '/api/frameos/materials/image-material/download', method: 'GET' }),
+      { params: Promise.resolve({ materialId: 'image-material' }) },
+    )
+    expect(unreadableRes.status).toBe(404)
   })
 })

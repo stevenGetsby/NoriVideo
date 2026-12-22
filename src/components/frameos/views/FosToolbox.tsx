@@ -42,7 +42,6 @@ import {
   resolveToolboxRegenerationModelKey,
 } from './toolbox-regeneration'
 import {
-  CANVAS_IMAGE_ASPECT_RATIOS,
   CANVAS_IMAGE_QUALITIES,
   CANVAS_IMAGE_RESOLUTIONS,
   CANVAS_VIDEO_DURATION_MAX,
@@ -50,7 +49,6 @@ import {
   CANVAS_VIDEO_RESOLUTIONS,
   canvasImageAspectRatioOptions,
   canvasVideoAspectRatioOptions,
-  isBopbopGptImageModelKey,
   isOpenLuxImageModelKey,
   isSeedance25VideoModelKey,
   resolveSupportedResolution,
@@ -79,6 +77,7 @@ interface ModelItem {
   name: string
   description?: string | null
   options: Record<string, Array<string | number | boolean>>
+  imageSizeOptions?: { sizes: Readonly<Record<string, readonly string[]>>; limited: boolean }
   firstLastFrame: boolean
   supportGenerateAudio: boolean
   supportsOmniReferenceTaskMode?: boolean
@@ -455,10 +454,9 @@ export function FosToolbox({ initialTab }: { projectName?: string; initialTab?: 
   }, [activeType, selectedHistoryAsset?.type])
   const imageAspectRatios = useMemo(() => {
     const effectiveKey = (currentModel as { runtimeModelKey?: string | null } | undefined)?.runtimeModelKey || modelKey
-    const explicit = (currentModel?.options?.aspectRatio || []).map(String)
-    return explicit.length > 0 || isBopbopGptImageModelKey(effectiveKey)
-      ? canvasImageAspectRatioOptions(effectiveKey, explicit)
-      : CANVAS_IMAGE_ASPECT_RATIOS
+    const sizeKeys = currentModel?.imageSizeOptions ? Object.keys(currentModel.imageSizeOptions.sizes) : []
+    const explicit = sizeKeys.length > 0 ? sizeKeys : (currentModel?.options?.aspectRatio || []).map(String)
+    return canvasImageAspectRatioOptions(effectiveKey, explicit.length > 0 ? explicit : undefined)
   }, [currentModel, modelKey])
   const videoAspectRatios = useMemo(
     () => canvasVideoAspectRatioOptions(modelKey, apiInputMode, currentModel?.supportsAdaptiveAspectRatio),

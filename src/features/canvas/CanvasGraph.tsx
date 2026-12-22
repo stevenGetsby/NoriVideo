@@ -2644,8 +2644,10 @@ function CanvasEditor({ mode, projectId, projectName, canvases, initialGraph, li
     if (action === 'download') {
       const members = node.type === 'group' ? nodesRef.current.filter((item) => node.data.memberIds?.includes(item.id)) : [node]
       if (members.length === 1 && node.data.materialId) {
-        const canvasVideo = node.type === 'video' ? { canvasId: initialGraph.canvas.id, nodeId } : undefined
-        void downloadFrameosMaterial(session?.user?.id || '', projectId, node.data.materialId, canvasVideo)
+        const canvasContext = (node.type === 'video' || node.type === 'image' || node.type === 'audio' || node.type === 'model_3d')
+          ? { canvasId: initialGraph.canvas.id, nodeId }
+          : undefined
+        void downloadFrameosMaterial(session?.user?.id || '', projectId, node.data.materialId, canvasContext)
           .then((saved) => setToast(`已下载：${saved.name}`)).catch((cause) => setToast(cause instanceof Error ? cause.message : '下载失败'))
         return
       }
