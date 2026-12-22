@@ -8,7 +8,8 @@ const state = vi.hoisted(() => ({
     role: 'storyboard',
     projectLeader: true,
     permissions: [] as string[],
-    workspaceOwnerId: 'owner-1',
+    workspaceOwnerId: 'owner-1' as string | null,
+    parentAccountId: 'owner-1' as string | undefined,
   },
   members: [{ id: 'member-1' }, { id: 'member-2' }],
   balances: new Map<string, number>([
@@ -92,6 +93,7 @@ describe('allocateLeaderPointsBulk (independent zero-sum wallet)', () => {
       projectLeader: true,
       permissions: [],
       workspaceOwnerId: 'owner-1',
+      parentAccountId: 'owner-1',
     }
     state.members = [{ id: 'member-1' }, { id: 'member-2' }]
     state.balances = new Map([
@@ -186,5 +188,18 @@ describe('allocateLeaderPointsBulk (independent zero-sum wallet)', () => {
         idempotencyKey: 'req-self',
       }),
     ).rejects.toMatchObject({ code: 'INVALID_POINTS' })
+  })
+
+  it('accepts a legacy leader that only carries parentAccountId', async () => {
+    state.leader = { ...state.leader, workspaceOwnerId: null, parentAccountId: 'owner-1' }
+    const result = await allocateLeaderPointsBulk({
+      leaderUserId: 'leader-1',
+      targetUserIds: ['member-1'],
+      points: 100,
+      idempotencyKey: 'req-legacy-leader',
+    })
+    expect(result.leaderBalancePoints).toBe(400)
+    expect(state.balances.get('leader-1')).toBeCloseTo(4, 6)
+    expect(state.balances.get('member-1')).toBeCloseTo(2, 6)
   })
 })

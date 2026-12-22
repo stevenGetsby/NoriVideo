@@ -259,14 +259,16 @@ describe('billing/service', () => {
     expect(ledgerMock.freezeBalance).not.toHaveBeenCalled()
   })
 
-  it('maps insufficient balance error to 402 response payload', async () => {
+  it('maps insufficient balance error to 402 response payload in points', async () => {
     const response = handleBillingError(new InsufficientBalanceError(1.2, 0.3))
     expect(response).toBeTruthy()
     expect(response?.status).toBe(402)
     const body = await response?.json()
     expect(body?.code).toBe('INSUFFICIENT_BALANCE')
-    expect(body?.required).toBeCloseTo(1.2, 8)
-    expect(body?.available).toBeCloseTo(0.3, 8)
+    // The 402 details use the product-facing points unit (100 points = ¥1), the
+    // same unit as the admin / leader credit routes.
+    expect(body?.required).toBeCloseTo(120, 8)
+    expect(body?.available).toBeCloseTo(30, 8)
   })
 
   it('returns null for non-billing errors', () => {
